@@ -351,10 +351,14 @@ repopulate run, which is where the "re-run to repopulate" advice came from.)
 ## apps/web — Next.js front-end
 
 ### Search page (`apps/web/src/app/page.tsx`)
-- `/` with no query is the landing page (search box + `LandingNotices`); a query under 3
+- `/` with no query is the landing page (search box + a stats line: scraped store count, cards
+  available, countdown to the next 5 AM store scrape); a query under 3
   characters gets a prompt; anything else renders search v2 below. There is no other search
   page and no toggle — the old card-grained results (`SearchResults.tsx`) were removed when v2
   became the only search. Roll back by pinning the previous image (`./scripts/deploy.sh main-<sha>`).
+  The stats line replaces the old notices strip (`LandingNotices`/`notices.ts`, deleted): its
+  hand-pinned promo line and auto-generated changelog line now live only on `/changelog`. The
+  countdown hour is mirrored in `lib/scrape-schedule.ts` — retime it with `SCRAPE_CRON_STORES`.
 - `/api/search` and `searchCards()` (the old denormalised-column search) survive only for the
   contact form's card lookup.
 - Drag-to-search: drag any Scryfall card image onto the app

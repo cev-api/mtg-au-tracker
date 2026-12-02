@@ -318,6 +318,21 @@ export async function getStores(): Promise<StoreRow[]> {
   `;
 }
 
+/**
+ * Cards with at least one in-stock sell listing somewhere — what the landing page shows
+ * as "cards available". refreshCardPrices() nulls cheapest_price_aud for a card no store
+ * stocks, so the predicate is the availability test, and cards_cheapest_price_idx is a
+ * partial index on exactly this, keeping it an index-only count rather than a table scan.
+ */
+export async function getAvailableCardCount(): Promise<number> {
+  const [row] = await sql<{ count: number }[]>`
+    SELECT COUNT(*)::int AS count
+    FROM cards
+    WHERE cheapest_price_aud IS NOT NULL
+  `;
+  return row?.count ?? 0;
+}
+
 export async function getCardSlugsForSitemap(): Promise<{ slug: string; updated_at: Date }[]> {
   return sql<{ slug: string; updated_at: Date }[]>`
     SELECT slug, updated_at
