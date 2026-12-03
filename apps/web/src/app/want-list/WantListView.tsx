@@ -17,6 +17,7 @@ import type { StoreSummary } from "@/lib/store-shipping";
 import { ImportCards, type ImportSummary } from "./ImportCards";
 import { PrefsBar, PrefsSheet, activePrefCount } from "./PrefsBar";
 import { StoreSection } from "./StoreSection";
+import { usePrintingNames } from "./usePrintingNames";
 import { CardPreviewProvider } from "@/app/CardPreview";
 import { useOptimiser } from "./useOptimiser";
 
@@ -49,6 +50,7 @@ type Optimised = {
  */
 export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates: Record<string, number | null> }) {
   const { items, clearAll, replaceItems, storeShippingOverrides } = useWantList();
+  const printingNames = usePrintingNames(items);
   const [prefs, setPrefs] = useState<SavedPrefs>(() => parseSavedPrefs(null));
   const [optimised, setOptimised] = useState<Optimised | null>(null);
   const [imported, setImported] = useState<ImportSummary | null>(null);
@@ -295,6 +297,7 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
                     store={store}
                     planned={current?.planned ?? null}
                     onExclude={() => handleExclude(store)}
+                    printingNames={printingNames}
                   />
                 </React.Fragment>
               ))}

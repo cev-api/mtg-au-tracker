@@ -128,6 +128,10 @@ export const printings = pgTable(
     setName: text("set_name").notNull(),
     releasedAt: date("released_at").notNull().default("1993-01-01"),
     collectorNumber: text("collector_number").notNull(),
+    // Scryfall's flavor_name: the name printed on a reskin (Star Trek, Godzilla, Secret
+    // Lair, ...). Null for a normal printing. Presentation and search only — the card
+    // keeps its oracle name for rules, matching and identity.
+    flavorName: text("flavor_name"),
     rarity: text("rarity").notNull(),
     isFoil: boolean("is_foil").notNull().default(false),
     finish: text("finish").notNull().default("nonfoil"),           // "nonfoil" | "foil" | "etched"

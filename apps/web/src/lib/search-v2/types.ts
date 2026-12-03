@@ -11,6 +11,8 @@ export type SearchTile = {
   card_id: string;
   slug: string | null;
   name: string;
+  /** The name printed on this tile's printing, when it is a reskin. */
+  flavor_name: string | null;
   printing_id: string;
   set_code: string;
   set_name: string;
@@ -45,6 +47,8 @@ export type UnlistedCard = {
   card_id: string;
   slug: string | null;
   name: string;
+  /** The printed name on its newest printing, when that printing is a reskin. */
+  flavor_name: string | null;
   set_code: string | null;
   set_name: string | null;
   rarity: string | null;

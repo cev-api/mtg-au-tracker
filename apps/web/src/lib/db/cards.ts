@@ -69,6 +69,7 @@ export type PrintingRow = {
   scryfall_uri: string;
   usd_price: string | null;
   released_at: string | null;
+  flavor_name: string | null;
   store_id: string | null;
   store_name: string | null;
   price_aud: string | null;
@@ -97,6 +98,7 @@ export type StoreRow = {
 };
 
 export type PrintingWithPrices = {
+  /** The printing's own name when it is a reskin (Scryfall's flavor_name). */
   displayName?: string;
   id: string;
   setCode: string;
@@ -352,6 +354,7 @@ export async function getPrintingsWithPrices(
       p.set_code,
       p.set_name,
       p.collector_number,
+      p.flavor_name,
       p.rarity,
       p.language,
       p.is_foil,
@@ -386,6 +389,7 @@ export async function getPrintingsWithPrices(
         setCode: row.set_code,
         setName: row.set_name,
         collectorNumber: row.collector_number,
+        displayName: row.flavor_name ?? undefined,
         rarity: row.rarity,
         language: row.language ?? "en",
         isFoil: row.is_foil,

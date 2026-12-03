@@ -109,7 +109,7 @@ export async function getSetChecklist(set: CatalogSet) {
     logger.warn({ set: set.code, err: error }, "Set checklist unavailable from Scryfall");
     const cards = await sql<SetCard[]>`
       SELECT DISTINCT ON (p.collector_number) p.collector_number AS "collectorNumber",
-        c.name, NULL AS "flavorName", p.rarity, c.colors AS colours, c.type_line AS "typeLine", p.image_uri AS "imageUri"
+        c.name, p.flavor_name AS "flavorName", p.rarity, c.colors AS colours, c.type_line AS "typeLine", p.image_uri AS "imageUri"
       FROM printings p JOIN cards c ON c.id = p.card_id
       WHERE p.set_code = ${set.code}
       ORDER BY p.collector_number, (p.language = 'en') DESC, p.id

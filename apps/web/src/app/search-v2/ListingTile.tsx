@@ -7,6 +7,7 @@ import { MTG_CARD_ASPECT_RATIO } from "@/lib/config";
 import { facetValueLabel, DEFAULT_TREATMENT, type SearchView } from "@/lib/search-v2/params";
 import type { SearchTile, UnlistedCard } from "@/lib/search-v2/types";
 import { cardHref, fmtAUD } from "@/lib/utils";
+import { cardNames } from "@/lib/card-names";
 import { track } from "@/lib/analytics";
 import { findWantedItem } from "@/lib/want-list-item";
 import { CardImage } from "@/app/CardImage";
@@ -78,6 +79,8 @@ const TILE_SIZES = "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 20vw";
 export function ListingTile({ tile, view, query, priority = false }: { tile: SearchTile; view: SearchView; query: string; priority?: boolean }) {
   const href = (tile.in_stock === false ? ((url: string) => url + (url.includes("?") ? "&" : "?") + "stock=out") : ((url: string) => url))(cardHref(tile.slug, tile.card_id, { q: query, printing: view === "card" ? undefined : tile.printing_id }));
   const onCardClick = () => track("card-click", { card: tile.name, source: "search-v2" });
+  // A reskin tile leads with the name printed on it, like the card page and catalogues.
+  const names = cardNames(tile.name, tile.flavor_name);
   const badges = [
     tile.in_stock === false && "Out of stock",
     tile.language && tile.language !== "en" && tile.language.toUpperCase(),
@@ -106,9 +109,10 @@ export function ListingTile({ tile, view, query, priority = false }: { tile: Sea
       </a>
 
       <div className="px-2 pt-1.5 pb-2 flex flex-col gap-1 flex-1">
-        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={tile.name}>
-          {tile.name}
+        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={names.primary}>
+          {names.primary}
         </a>
+        {names.secondary && <span className="text-[11px] leading-tight text-cream-dim line-clamp-1" title={names.secondary}>{names.secondary}</span>}
 
         <div className="flex items-center gap-1 text-[11px] text-cream-dim min-w-0">
           <SetSymbol setCode={tile.set_code} setName={tile.set_name} rarity={tile.rarity} size={12} />
@@ -165,6 +169,7 @@ function fmtReleaseDate(date: string): string {
 export function UnlistedTile({ card, query }: { card: UnlistedCard; query: string }) {
   const href = cardHref(card.slug, card.card_id, { q: query });
   const onCardClick = () => track("card-click", { card: card.name, source: "search-v2" });
+  const names = cardNames(card.name, card.flavor_name);
 
   return (
     <div className="flex flex-col rounded-lg overflow-hidden border border-subtle bg-surface hover:border-accent transition-colors group">
@@ -184,9 +189,10 @@ export function UnlistedTile({ card, query }: { card: UnlistedCard; query: strin
       </a>
 
       <div className="px-2 pt-1.5 pb-2 flex flex-col gap-1 flex-1">
-        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={card.name}>
-          {card.name}
+        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={names.primary}>
+          {names.primary}
         </a>
+        {names.secondary && <span className="text-[11px] leading-tight text-cream-dim line-clamp-1" title={names.secondary}>{names.secondary}</span>}
 
         {card.set_code && card.set_name && (
           <div className="flex items-center gap-1 text-[11px] text-cream-dim min-w-0">

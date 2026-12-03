@@ -153,6 +153,13 @@ describe("transform — printingRows finishes", () => {
     const { printingRows } = transform(baseCard({ finishes: ["nonfoil"], prices: {} }));
     expect(printingRows[0].usdPrice).toBeNull();
   });
+
+  it("stores the printed name of a reskinned printing, and null for a normal one", () => {
+    const reskin = transform(baseCard({ name: "Empress Galina", flavor_name: "Empress Sato, Terran Tyrant" }));
+    expect(reskin.printingRows[0].flavorName).toBe("Empress Sato, Terran Tyrant");
+    expect(transform(baseCard()).printingRows[0].flavorName).toBeNull();
+    expect(transform(baseCard({ flavor_name: "   " })).printingRows[0].flavorName).toBeNull();
+  });
 });
 
 describe("transform — image URIs", () => {

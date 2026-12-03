@@ -155,6 +155,13 @@
       "when": 1796215190334,
       "tag": "0021_white_mister_sinister",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796306408643,
+      "tag": "0022_tearful_wasp",
+      "breakpoints": true
     }
   ]
 }
