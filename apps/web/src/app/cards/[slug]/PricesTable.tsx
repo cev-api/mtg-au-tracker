@@ -14,6 +14,14 @@ import { selectPrintings } from "@/lib/printing-selection";
 
 type SortBy = "price_asc" | "price_desc" | "total_asc" | "total_desc" | "newest" | "oldest";
 
+const STOCK_OPTIONS = [
+  { value: "in", label: "In stock" },
+  { value: "out", label: "Out of stock" },
+  { value: "all", label: "All listings" },
+] as const;
+
+type Stock = (typeof STOCK_OPTIONS)[number]["value"];
+
 const SORT_LABELS: Record<SortBy, string> = {
   price_asc: "Price: Low → High",
   price_desc: "Price: High → Low",
@@ -106,7 +114,7 @@ export function PricesTable({
   cardSlug,
   cardName,
 }: {
-  initialStock: "in" | "out" | "all";
+  initialStock: Stock;
   printings: PrintingWithPrices[];
   defaultPrinting: PrintingWithPrices | null;
   onHoverPrinting: (printing: PrintingWithPrices | null) => void;
@@ -116,7 +124,7 @@ export function PricesTable({
   cardSlug: string;
   cardName: string;
 }) {
-  const [stock, setStock] = useState<string>(initialStock);
+  const [stock, setStock] = useState(initialStock);
   const [selectedVariants, setSelectedVariants] = useState<Set<VariantTag>>(new Set());
   const [language, setLanguage] = useState("all");
   const [selectedStores, setSelectedStores] = useState<Set<string>>(new Set());
@@ -248,6 +256,7 @@ export function PricesTable({
   const totalPages = Math.ceil(rows.length / PAGE_SIZE);
   const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const selectedPrinting = printings.find((p) => p.id === selectedPrintingId);
+  const stockLabel = STOCK_OPTIONS.find((option) => option.value === stock)?.label ?? "In stock";
 
   // Build variant chip label
   const variantChipLabel =
@@ -261,10 +270,18 @@ export function PricesTable({
     <div>
       {/* ── Filter bar — always visible, horizontally scrollable ── */}
       <div className="flex items-center gap-2 mb-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <select aria-label="Availability" value={stock} onChange={(e) => { setStock(e.target.value); setPage(0); }}
-          className={pillClass(stock !== "in")}>
-          <option value="in">In stock</option><option value="out">Out of stock</option><option value="all">All listings</option>
-        </select>
+        <Dropdown label={stockLabel} ariaLabel={`Availability: ${stockLabel}`} active={stock !== "in"} rounded closeOnSelect>
+          <div className="py-1">
+            {STOCK_OPTIONS.map(({ value, label }) => (
+              <OptionItem
+                key={value}
+                label={label}
+                checked={stock === value}
+                onClick={() => { setStock(value); setPage(0); }}
+              />
+            ))}
+          </div>
+        </Dropdown>
 
         {/* Variant filter */}
         {selectedPrinting && (
