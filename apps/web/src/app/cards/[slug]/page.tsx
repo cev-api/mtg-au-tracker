@@ -94,13 +94,15 @@ export default async function CardPage({
     getCardTrend(card.id),
     getAudPerUsd(),
   ]);
-  // Alternate names are a property of the exact printing, not of the card, and they are not in
-  // our DB — so every printing's name comes from Scryfall here. Restricting this to inverted
-  // frames used to miss reskins that are marked differently (and would hardcode Star Trek).
-  const nameIds = [...new Set(rawPrintings.map((p) => p.id.split("_")[0]))].sort();
-  if (nameIds.length) {
-    const names = await getPrintingNames(nameIds).catch(() => ({} as Record<string, string>));
-    for (const printing of rawPrintings) printing.displayName = names[printing.id.split("_")[0]];
+  // Alternate names are a property of the exact printing, not of the card. They now come from
+  // printings.flavor_name; the Scryfall lookup is only for rows an import hasn't filled yet,
+  // so the page still names reskins correctly before the first import after a migration.
+  const missingNames = [...new Set(rawPrintings.filter((p) => !p.displayName).map((p) => p.id.split("_")[0]))].sort();
+  if (missingNames.length) {
+    const names = await getPrintingNames(missingNames).catch(() => ({} as Record<string, string>));
+    for (const printing of rawPrintings) {
+      if (!printing.displayName) printing.displayName = names[printing.id.split("_")[0]];
+    }
   }
 
   const printings = sortPrintings(rawPrintings);

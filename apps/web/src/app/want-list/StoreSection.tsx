@@ -4,6 +4,7 @@ import { useState } from "react";
 import { BuyLink } from "@/app/BuyLink";
 import { useWantList, type WantListItem } from "@/app/WantListContext";
 import { cardHref, fmtAUD, fmtCents, plural } from "@/lib/utils";
+import { cardNames } from "@/lib/card-names";
 import { CardThumb } from "@/app/CardThumb";
 import { track } from "@/lib/analytics";
 import { variantBadgeWithFoil } from "@/lib/variant-utils";
@@ -30,12 +31,13 @@ function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags })
  * One card on the list, at the listing it's bought from. The controls edit what
  * the user wants (qty, printing mode); Optimise then finds where to buy it.
  */
-function CardRow({ item, planned }: { item: WantListItem; planned?: PlannedFlags }) {
+function CardRow({ item, planned, printedName }: { item: WantListItem; planned?: PlannedFlags; printedName?: string }) {
   const { updateItem, removeItem } = useWantList();
   const hover = useCardHover()(item.imageUri, item.isFoil);
   const qty = itemQty(item);
   const badge = variantBadgeWithFoil(item);
   const href = cardHref(item.cardSlug, item.cardId, { printing: item.printingId });
+  const names = cardNames(item.cardName, printedName);
 
   function remove() {
     removeItem(item.id);
@@ -50,8 +52,9 @@ function CardRow({ item, planned }: { item: WantListItem; planned?: PlannedFlags
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <a href={href} className="font-medium text-cream hover:text-accent" {...hover}>
-              {item.cardName}
+              {names.primary}
             </a>
+            {names.secondary && <span className="block text-xs text-cream-dim">{names.secondary}</span>}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim">
               <span className="sm:hidden">{item.setName}</span>
               {badge && <span className="text-accent-light">{badge}</span>}
@@ -121,10 +124,13 @@ export function StoreSection({
   store,
   planned,
   onExclude,
+  printingNames,
 }: {
   store: StoreGroup;
   planned: Map<string, PlannedFlags> | null;
   onExclude: () => void;
+  /** Printed names for reskinned printings, keyed by printing id. */
+  printingNames: Record<string, string>;
 }) {
   const { storeShippingOverrides, setStoreShipping } = useWantList();
   const [collapsed, setCollapsed] = useState(false);
@@ -150,7 +156,8 @@ export function StoreSection({
       {!collapsed && (
         <>
           <ul>
-            {store.items.map((item) => <CardRow key={item.id} item={item} planned={planned?.get(item.id)} />)}
+            {store.items.map((item) => <CardRow key={item.id} item={item} planned={planned?.get(item.id)}
+              printedName={printingNames[item.printingId]} />)}
           </ul>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-subtle bg-cream-muted/50 px-3 py-2 rounded-b-lg text-xs">

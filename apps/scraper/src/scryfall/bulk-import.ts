@@ -176,7 +176,7 @@ async function importData(): Promise<void> {
     const batch = uniquePrintings.slice(i, i + BATCH_SIZE);
     await db.insert(schema.printings).values(batch.map((p) => ({
       id: p.id, cardId: p.cardId, language: p.language, setCode: p.setCode, setName: p.setName,
-      releasedAt: p.releasedAt, collectorNumber: p.collectorNumber, rarity: p.rarity,
+      releasedAt: p.releasedAt, collectorNumber: p.collectorNumber, flavorName: p.flavorName, rarity: p.rarity,
       isFoil: p.isFoil, finish: p.finish, borderColor: p.borderColor, frameEffects: p.frameEffects,
       frame: p.frame, fullArt: p.fullArt, promoTypes: p.promoTypes, treatment: p.treatment,
       imageUri: p.imageUri, imageUriBack: p.imageUriBack,
@@ -194,6 +194,7 @@ async function importData(): Promise<void> {
         promoTypes: sql`excluded.promo_types`,
         treatment: sql`excluded.treatment`,
         rarity: sql`excluded.rarity`,
+        flavorName: sql`excluded.flavor_name`,
         imageUri: sql`excluded.image_uri`,
         imageUriBack: sql`excluded.image_uri_back`,
         usdPrice: sql`excluded.usd_price`,

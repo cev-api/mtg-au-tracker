@@ -27,6 +27,7 @@ export interface ScryfallCard {
   set_name: string;
   released_at: string;           // ISO date string e.g. "2022-09-09"
   collector_number: string;
+  flavor_name?: string;          // the printed name on a reskin; absent for a normal printing
   rarity: string;
   finishes: string[];            // e.g. ["nonfoil", "foil"]
   border_color?: string;         // "black" | "white" | "borderless" | "silver" | "gold"
@@ -67,6 +68,7 @@ export interface PrintingRow {
   setName: string;
   releasedAt: string;   // ISO date string "YYYY-MM-DD" — when the set was released
   collectorNumber: string;
+  flavorName: string | null;    // printed name on a reskin; null for a normal printing
   rarity: string;
   isFoil: boolean;
   finish: "nonfoil" | "foil" | "etched";
@@ -194,6 +196,7 @@ export function transform(card: ScryfallCard): {
       setName: card.set_name,
       releasedAt: card.released_at,
       collectorNumber: card.collector_number,
+      flavorName: card.flavor_name?.trim() || null,
       rarity: card.rarity,
       isFoil,
       finish,

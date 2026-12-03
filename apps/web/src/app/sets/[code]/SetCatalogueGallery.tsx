@@ -43,14 +43,18 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
               <span className="truncate" title={setName}>{setName}</span><span className="shrink-0">#{card.collectorNumber}</span>
             </div>
             {badge && <span className="mt-1 w-fit rounded bg-muted px-1.5 py-px text-[10px] text-cream-dim">{badge}</span>}
-            <div className="mt-auto flex flex-wrap items-end justify-between gap-1 pt-3">
-              <a href={href} className="min-w-0 hover:text-accent-light">
-                {price !== null && <span className="block text-sm font-semibold text-price tabular-nums">{fmtAUD(price)}</span>}
-                <span className="block break-words text-xs leading-tight text-cream-dim">
-                  {price !== null && storeName ? storeName : filtered ? "Unavailable here" : "No in-stock listing"}
+            {/* Price and heart share a fixed row so a wrapping store name can't move the heart:
+                the name wraps underneath instead of stretching the row it sits in. */}
+            <div className="mt-auto pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-price tabular-nums">
+                  {price !== null ? fmtAUD(price) : null}
                 </span>
+                <CatalogueWishlistButton item={wishlistItem} />
+              </div>
+              <a href={href} className="mt-0.5 block break-words text-xs leading-tight text-cream-dim [overflow-wrap:anywhere] hover:text-accent-light">
+                {price !== null && storeName ? storeName : filtered ? "Unavailable here" : "No in-stock listing"}
               </a>
-              <CatalogueWishlistButton item={wishlistItem} />
             </div>
           </li>
         );
