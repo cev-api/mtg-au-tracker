@@ -130,6 +130,8 @@ export default async function SetPage({
       imageUri: offer?.imageUri ?? card.imageUri,
       price: offer?.price == null ? null : Number(offer.price),
       storeName: offer?.storeName ?? null,
+      otherStores: offer?.otherStores ?? 0,
+      otherMin: offer?.otherMin == null ? null : Number(offer.otherMin),
       wishlistItem: offer ? toWantListItem({
         printingId: offer.printingId, setCode: set.code, setName: set.name,
         rarity: offer.rarity, isFoil: offer.isFoil, finish: offer.finish,
@@ -335,6 +337,12 @@ export default async function SetPage({
                                     </BuyLink>
                                   ) : offer.storeName}
                                 </span>
+                                {offer.otherStores > 0 && (
+                                  <span className="block text-[10px] text-cream-dim/60">
+                                    +{offer.otherStores} more {offer.otherStores === 1 ? "store" : "stores"}
+                                    {offer.otherMin != null && <> from {fmtAUD(Number(offer.otherMin))}</>}
+                                  </span>
+                                )}
                               </>
                             ) : <span className="text-xs text-cream-dim">{selectedStore ? "Unavailable here" : "No in-stock listing"}</span>}
                           </td>
