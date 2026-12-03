@@ -13,6 +13,7 @@ import { getSetBestPrices, getSetCardOffers, getSetCatalog, getSetChecklist, get
 import { coveragePercent, DEFAULT_GALLERY_DENSITY, filterCatalogue, GALLERY_DENSITIES, summarizeSetMarket, type GalleryDensity } from "@/lib/set-catalogue-view";
 import { CHECKLIST_SORTS, orderChecklist, type ChecklistSort, type SortDirection } from "@/lib/set-checklist-sort";
 import { cardHref, fmtAUD, plural } from "@/lib/utils";
+import { cardNames } from "@/lib/card-names";
 import { ChecklistCardName } from "./ChecklistCardName";
 import { CatalogueMenu } from "./CatalogueMenu";
 import { CatalogueSearchForm } from "./CatalogueSearchForm";
@@ -122,6 +123,7 @@ export default async function SetPage({
     return {
       card,
       offer,
+      names: cardNames(card.name, card.flavorName),
       href: offer
         ? cardHref(offer.slug, offer.cardId, { printing: offer.printingId })
         : `https://scryfall.com/card/${set.code}/${encodeURIComponent(card.collectorNumber)}`,
@@ -304,11 +306,12 @@ export default async function SetPage({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-subtle/60">
-                      {entries.map(({ card, offer, href: link, price, imageUri, wishlistItem }) => (
+                      {entries.map(({ card, offer, names, href: link, price, imageUri, wishlistItem }) => (
                         <tr key={card.collectorNumber} className="hover:bg-muted/40 focus-within:bg-muted/40">
                           <td className="px-3 py-2">
-                            <ChecklistCardName href={link} name={card.name} collectorNumber={card.collectorNumber}
-                              imageUri={imageUri} />
+                            <ChecklistCardName href={link} name={names.primary}
+                              secondaryName={names.secondary}
+                              collectorNumber={card.collectorNumber} imageUri={imageUri} />
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim md:hidden">
                               <CardRarity code={set.code} setName={set.name} rarity={card.rarity} />
                               <CardColours colours={card.colours} />
@@ -326,7 +329,7 @@ export default async function SetPage({
                                 <span className="font-semibold text-price tabular-nums">{fmtAUD(price)}</span>
                                 <span className="block text-xs text-cream-dim">
                                   {offer.url ? (
-                                    <BuyLink href={offer.url} card={card.name} price={price} source="set-browser"
+                                    <BuyLink href={offer.url} card={names.primary} price={price} source="set-browser"
                                       storeId={offer.storeId} printingId={offer.printingId} className="hover:text-accent-light">
                                       {offer.storeName} ↗
                                     </BuyLink>

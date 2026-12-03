@@ -94,9 +94,12 @@ export default async function CardPage({
     getCardTrend(card.id),
     getAudPerUsd(),
   ]);
-  const artworkIds = [...new Set(rawPrintings.filter((p) => p.frameEffects.includes("inverted")).map((p) => p.id.split("_")[0]))].sort();
-  if (artworkIds.length) {
-    const names = await getPrintingNames(artworkIds).catch(() => ({} as Record<string, string>));
+  // Alternate names are a property of the exact printing, not of the card, and they are not in
+  // our DB — so every printing's name comes from Scryfall here. Restricting this to inverted
+  // frames used to miss reskins that are marked differently (and would hardcode Star Trek).
+  const nameIds = [...new Set(rawPrintings.map((p) => p.id.split("_")[0]))].sort();
+  if (nameIds.length) {
+    const names = await getPrintingNames(nameIds).catch(() => ({} as Record<string, string>));
     for (const printing of rawPrintings) printing.displayName = names[printing.id.split("_")[0]];
   }
 

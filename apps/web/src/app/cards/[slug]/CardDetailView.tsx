@@ -14,6 +14,7 @@ import { useWantList, toWantListItem } from "@/app/WantListContext";
 import { findWantedItem } from "@/lib/want-list-item";
 import { track } from "@/lib/analytics";
 import { resolvePrinting } from "@/lib/printing-selection";
+import { cardNames } from "@/lib/card-names";
 import { defaultPrinting as pickDefaultPrinting } from "@/lib/card-image";
 import { pillClass } from "@/app/Dropdown";
 import { PrintingPriceHistory } from "./PrintingPriceHistory";
@@ -98,6 +99,10 @@ export function CardDetailView({
   }
 
   const shownImage = (flipped ? displayPrinting?.imageUriBack : displayPrinting?.imageUri) ?? null;
+  // The title follows the printing the page is scoped to, not the card's oracle name: a
+  // reskinned printing (Star Trek, Godzilla, ...) is what the viewer chose. Hovering a row
+  // previews its art but doesn't retitle the page.
+  const names = cardNames(card.name, (selectedPrinting ?? defaultPrinting)?.displayName);
 
   const snapshot = useMemo(() => {
     const selected = scope;
@@ -185,7 +190,8 @@ export function CardDetailView({
         {/* Title + type/color block left, market snapshot right */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
           <div className="min-w-0">
-            <CardRules card={card} printingId={displayPrinting?.id} flipped={flipped} />
+            <CardRules card={card} printingId={displayPrinting?.id} flipped={flipped}
+              title={names.primary} subtitle={names.secondary} />
             {displayPrinting && (
               <p className="mt-2 text-sm text-cream-dim">
                 <a href={`/sets/${displayPrinting.setCode}`} className="text-accent-light hover:text-cream">{displayPrinting.setName} ↗</a>
@@ -261,12 +267,13 @@ export function CardDetailView({
           <h2 className="text-lg font-semibold text-cream">All printings and variants</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
             {printings.map((printing) => {
-              const artworkName = printing.displayName ?? card.name;
+              const variantNames = cardNames(card.name, printing.displayName);
               return (
                 <a key={printing.id} href={`/cards/${cardSlug}?printing=${encodeURIComponent(printing.id)}&stock=all`}
                   className="rounded-lg border border-subtle bg-surface p-2 hover:border-accent" aria-current={printing.id === selectedPrintingId ? "true" : undefined}>
-                  <CardImage uri={printing.imageUri} alt={artworkName || card.name} foil={printing.isFoil} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
-                  <span className="mt-1 block text-sm capitalize text-cream">{artworkName || card.name}</span>
+                  <CardImage uri={printing.imageUri} alt={variantNames.primary} foil={printing.isFoil} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
+                  <span className="mt-1 block text-sm capitalize text-cream">{variantNames.primary}</span>
+                  {variantNames.secondary && <span className="block text-xs text-cream-dim">{variantNames.secondary}</span>}
                   <span className="block text-xs text-cream-dim">{printing.setName} #{printing.collectorNumber}</span>
                   <span className="block text-xs text-accent-light">{variantBadgeWithFoil(printing) ?? "Standard"} · {(printing.language ?? "en").toUpperCase()}</span>
                 </a>

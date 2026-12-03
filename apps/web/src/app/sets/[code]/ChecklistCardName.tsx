@@ -4,9 +4,11 @@ import { useRef, useState } from "react";
 import { CardImage } from "@/app/CardImage";
 import { useCardHover } from "@/app/CardPreview";
 
-export function ChecklistCardName({ href, name, collectorNumber, imageUri }: {
+export function ChecklistCardName({ href, name, secondaryName, collectorNumber, imageUri }: {
   href: string;
   name: string;
+  /** The oracle name, shown beneath when this entry is a reskin. */
+  secondaryName?: string | null;
   collectorNumber: string;
   imageUri: string | null;
 }) {
@@ -19,6 +21,7 @@ export function ChecklistCardName({ href, name, collectorNumber, imageUri }: {
       <a href={href} {...hover(imageUri, true)} className="font-medium text-cream hover:text-accent-light focus-visible:text-accent-light">
         {name}
       </a>
+      {secondaryName && <span className="block text-xs text-cream-dim">{secondaryName}</span>}
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-cream-dim">
         <span>#{collectorNumber}</span>
         {imageUri && (
