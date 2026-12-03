@@ -1,4 +1,5 @@
 import type { SetCard } from "./set-catalog.js";
+import { cardNames } from "./card-names.js";
 
 export const CHECKLIST_SORTS = [
   { key: "collector", label: "Collector number" },
@@ -38,12 +39,14 @@ export function orderChecklist(
   const colourKeys = sort === "colour"
     ? new Map(cards.map((card) => [card.collectorNumber, colourKey(card.colours)]))
     : null;
+  // Sort by the name shown, so a reskinned entry files under the name the viewer reads.
+  const shownName = (card: SetCard) => cardNames(card.name, card.flavorName).primary;
 
   return [...cards].sort((a, b) => {
     let order = 0;
     switch (sort) {
       case "name":
-        order = alphabetic.compare(a.name, b.name) * sign;
+        order = alphabetic.compare(shownName(a), shownName(b)) * sign;
         break;
       case "rarity":
         order = compareOptional(rarityOrder.get(a.rarity), rarityOrder.get(b.rarity), sign);
@@ -61,6 +64,6 @@ export function orderChecklist(
         order = compareOptional(prices.get(a.collectorNumber), prices.get(b.collectorNumber), sign);
         break;
     }
-    return order || alphabetic.compare(a.name, b.name) || alphabetic.compare(a.collectorNumber, b.collectorNumber);
+    return order || alphabetic.compare(shownName(a), shownName(b)) || alphabetic.compare(a.collectorNumber, b.collectorNumber);
   });
 }

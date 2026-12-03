@@ -16,6 +16,8 @@ export type CatalogSet = {
 export type SetCard = {
   collectorNumber: string;
   name: string;
+  /** The name printed on this entry, when it is a reskin (Scryfall's `flavor_name`). */
+  flavorName: string | null;
   rarity: string;
   colours: string[];
   typeLine: string;
@@ -38,6 +40,7 @@ type ScryfallChecklistPage = {
   data: {
     collector_number: string;
     name: string;
+    flavor_name?: string;
     rarity: string;
     colors?: string[];
     type_line: string;
@@ -83,6 +86,7 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
       cards.set(card.collector_number, {
         collectorNumber: card.collector_number,
         name: card.name,
+        flavorName: card.flavor_name ?? null,
         rarity: card.rarity,
         colours: card.colors ?? card.card_faces?.[0]?.colors ?? [],
         typeLine: card.type_line,
@@ -95,7 +99,7 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
     }
   }
   throw new Error("Scryfall checklist exceeded the page limit");
-}, ["scryfall-set-checklist-colours"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
+}, ["scryfall-set-checklist-names"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
 
 export async function getSetChecklist(set: CatalogSet) {
   if (set.cardCount === 0) return { cards: [], verified: true };
@@ -105,7 +109,7 @@ export async function getSetChecklist(set: CatalogSet) {
     logger.warn({ set: set.code, err: error }, "Set checklist unavailable from Scryfall");
     const cards = await sql<SetCard[]>`
       SELECT DISTINCT ON (p.collector_number) p.collector_number AS "collectorNumber",
-        c.name, p.rarity, c.colors AS colours, c.type_line AS "typeLine", p.image_uri AS "imageUri"
+        c.name, NULL AS "flavorName", p.rarity, c.colors AS colours, c.type_line AS "typeLine", p.image_uri AS "imageUri"
       FROM printings p JOIN cards c ON c.id = p.card_id
       WHERE p.set_code = ${set.code}
       ORDER BY p.collector_number, (p.language = 'en') DESC, p.id

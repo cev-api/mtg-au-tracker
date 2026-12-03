@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { SetCard } from "./set-catalog.js";
 import { orderChecklist, type ChecklistSort, type SortDirection } from "./set-checklist-sort.js";
 
-function card(collectorNumber: string, name: string, rarity: string, colours: string[], typeLine: string): SetCard {
-  return { collectorNumber, name, rarity, colours, typeLine, imageUri: null };
+function card(collectorNumber: string, name: string, rarity: string, colours: string[], typeLine: string, flavorName: string | null = null): SetCard {
+  return { collectorNumber, name, flavorName, rarity, colours, typeLine, imageUri: null };
 }
 
 const cards = [
@@ -38,5 +38,15 @@ describe("set checklist sorting", () => {
     const prices = new Map([["1", 10], ["2", 0.2], ["10", 2]]);
     expect(numbers("price", "asc", prices)).toEqual(["2", "10", "1", "8", "11"]);
     expect(numbers("price", "desc", prices)).toEqual(["1", "10", "2", "8", "11"]);
+  });
+
+  it("sorts by the name shown, so a reskin files under its printed name", () => {
+    // Oracle name "Zeta" would sort last; the printing is named "Alpha Reborn", so it sorts first.
+    const reskins = [
+      card("1", "Zeta", "common", [], "Land", "Alpha Reborn"),
+      card("2", "Beta", "rare", [], "Instant"),
+    ];
+    expect(orderChecklist(reskins, "name", "asc", new Map()).map((entry) => entry.collectorNumber)).toEqual(["1", "2"]);
+    expect(orderChecklist(reskins, "name", "desc", new Map()).map((entry) => entry.collectorNumber)).toEqual(["2", "1"]);
   });
 });

@@ -363,6 +363,24 @@ repopulate run, which is where the "re-run to repopulate" advice came from.)
   contact form's card lookup.
 - Drag-to-search: drag any Scryfall card image onto the app
 
+### Set catalogues (`apps/web/src/app/sets/`, `apps/web/src/lib/set-catalog.ts`, `set-catalogue-view.ts`)
+Browse Sets lists Scryfall sets grouped by parent, with type filters and release/name/size sort.
+Each `/sets/[code]` page is a checklist of the set: list or gallery view, three gallery densities
+(medium default), name/collector search, sorting by name, rarity, actual card colour, type or best
+price (store-scoped when a store is selected), and display preferences saved across sets.
+- Coverage and the market overview are computed from `card_listings` for the set's collector
+  numbers only; `summarizeSetMarket()` (pure, unit-tested) sums the available prices and picks the
+  highest-price card and the fewest-seller card.
+- Market links carry `?printing=`: the printing is the one behind the cheapest in-stock offer for
+  that collector number, ordered by offer price then English then non-foil. That is what makes a
+  Japanese or alternate-art printing open its own version rather than the card page's default.
+  Ties keep the link of the card actually reported.
+- Entries show the name printed on them, with the oracle name beneath (see `cardNames()` below).
+  Search matches either name and the name sort uses the shown one, so a reskin is found and filed
+  under the name a collector reads.
+- `getScryfallChecklist()` caches the Scryfall checklist with request spacing and falls back to
+  tracked printings (coverage marked unverified) when Scryfall is unavailable.
+
 ### Search v2 (`apps/web/src/app/search-v2/`, `apps/web/src/lib/search-v2/`)
 Listing-grained search with a filter sidebar (store, set, condition, finish, treatment, price), sort and three views (`view=card|printing|listings`).
 - Loki `component="search-v2"` logs `ms` per query (warn above 2s). Umami `card-search` fires
@@ -388,6 +406,7 @@ Listing-grained search with a filter sidebar (store, set, condition, finish, tre
 
 ### Card detail page (`apps/web/src/app/cards/[slug]/page.tsx`)
 - Two-column layout: sticky card image + info/table/chart
+- **A printing's own name leads.** Reskins (Star Trek, Godzilla, Jurassic World, Final Fantasy, Secret Lair) print their own name — Scryfall's `flavor_name` — while the card keeps its oracle name. `cardNames()` (`lib/card-names.ts`) returns that pair; the card page titles the *selected* printing's name with the oracle name beneath, and the variants gallery and set catalogues do the same. It is presentation only: ids, slugs, URLs, matching and aggregation stay on the oracle card, and search results keep the oracle name. `flavor_name` is not in the DB, so the card page gets it per printing from Scryfall (`getPrintingNames`) and the set checklist reads it from the Scryfall search response — the DB fallback checklist has none.
 - Card pages use hourly ISR (`revalidate = 3600`, empty `generateStaticParams` for on-demand generation). Never read `searchParams` on this server page: `PrintingParam` reads printing/stock in a small client Suspense boundary. The URL determines the selected printing once in `CardDetailView`, which passes scoped printings and a removable chip to the table. Invalid/stale printing IDs show a fallback notice. JSON-LD and the canonical describe the whole card.
 - Market snapshot: Low / High AUD, USD reference and trend badge; wishlist heart below it
 - Prices table: flat rows (printing × store), filter dropdowns, pagination
