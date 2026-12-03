@@ -92,7 +92,7 @@ export function ListingTile({ tile, view, query, priority = false }: { tile: Sea
         {tile.image_uri ? (
           <CardImage
             uri={tile.image_uri}
-            finish={tile.finish}
+            foil={tile.is_foil}
             alt={tile.name}
             sizes={TILE_SIZES}
             priority={priority}

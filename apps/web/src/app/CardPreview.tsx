@@ -28,26 +28,26 @@ function computePopupPos(rect: DOMRect, popupW: number, popupH: number, placemen
 
 type HoverProps = Pick<HTMLAttributes<HTMLElement>, "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onFocus" | "onBlur">;
 
-const CardHoverContext = createContext<{ hover: (uri: string | null, keyboard?: boolean) => HoverProps; hide: () => void }>({
+const CardHoverContext = createContext<{ hover: (uri: string | null, foil?: boolean) => HoverProps; hide: () => void }>({
   hover: () => ({}),
   hide: () => {},
 });
 
 /**
  * One card-image popup for a list, shown on card names and thumbnails.
- * Spread `useCardHover()(imageUri)` onto anything that should preview a card.
+ * Spread `useCardHover()(imageUri, isFoil)` onto anything that should preview a card.
  */
 export function CardPreviewProvider({ children, placement = "beside" }: { children: ReactNode; placement?: Placement }) {
-  const [preview, setPreview] = useState<{ uri: string; top: number; left: number; width: number } | null>(null);
+  const [preview, setPreview] = useState<{ uri: string; foil: boolean; top: number; left: number; width: number } | null>(null);
   const hide = useCallback(() => setPreview(null), []);
 
-  const hover = useCallback((uri: string | null, keyboard = false): HoverProps => {
+  const hover = useCallback((uri: string | null, foil = false): HoverProps => {
     if (!uri) return {};
     const position = (anchor: HTMLElement, pointer?: PointerPosition) => {
       const width = Math.max(1, Math.min(WIDTH, document.documentElement.clientWidth - 16,
         Math.floor((window.innerHeight - 16) * CARD_IMAGE_WIDTH / CARD_IMAGE_HEIGHT)));
       const height = Math.round(width * CARD_IMAGE_HEIGHT / CARD_IMAGE_WIDTH);
-      return { uri, width, ...computePopupPos(anchor.getBoundingClientRect(), width, height, placement, pointer) };
+      return { uri, foil, width, ...computePopupPos(anchor.getBoundingClientRect(), width, height, placement, pointer) };
     };
     return {
       onMouseEnter: (event) => setPreview(position(event.currentTarget, event)),
@@ -56,10 +56,10 @@ export function CardPreviewProvider({ children, placement = "beside" }: { childr
         setPreview((current) => current?.uri === uri ? next : current);
       } : undefined,
       onMouseLeave: (event) => {
-        if (!keyboard || document.activeElement !== event.currentTarget) hide();
+        if (document.activeElement !== event.currentTarget) hide();
       },
-      onFocus: keyboard ? (event) => setPreview(position(event.currentTarget)) : undefined,
-      onBlur: keyboard ? hide : undefined,
+      onFocus: (event) => setPreview(position(event.currentTarget)),
+      onBlur: hide,
     };
   }, [hide, placement]);
 
@@ -87,6 +87,7 @@ export function CardPreviewProvider({ children, placement = "beside" }: { childr
       {preview && (
         <CardImage
           uri={preview.uri}
+          foil={preview.foil}
           alt=""
           width={preview.width}
           priority

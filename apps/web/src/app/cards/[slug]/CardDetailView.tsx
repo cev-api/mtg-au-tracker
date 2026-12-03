@@ -134,7 +134,7 @@ export function CardDetailView({
                 <CardImage
                   key={shownImage}
                   uri={shownImage}
-                  finish={displayPrinting?.finish}
+                  foil={displayPrinting?.isFoil}
                   alt={card.name}
                   // 200px on phones, the 220px column from lg up. Only the initial image is the LCP;
                   // hovering rows remounts this (key) and mustn't preload each printing at high priority.
@@ -149,7 +149,7 @@ export function CardDetailView({
                 {lightboxOpen && (
                   <button type="button" aria-label="Close enlarged card" onClick={() => lightbox.current?.close()}
                     className="block w-full cursor-zoom-out border-0 bg-transparent p-0">
-                      <CardImage uri={shownImage} finish={displayPrinting?.finish} alt={card.name} width={488}
+                      <CardImage uri={shownImage} foil={displayPrinting?.isFoil} alt={card.name} width={488}
                         className="block w-full rounded-xl" />
                   </button>
                 )}
@@ -265,7 +265,7 @@ export function CardDetailView({
               return (
                 <a key={printing.id} href={`/cards/${cardSlug}?printing=${encodeURIComponent(printing.id)}&stock=all`}
                   className="rounded-lg border border-subtle bg-surface p-2 hover:border-accent" aria-current={printing.id === selectedPrintingId ? "true" : undefined}>
-                  <CardImage uri={printing.imageUri} alt={artworkName || card.name} finish={printing.finish} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
+                  <CardImage uri={printing.imageUri} alt={artworkName || card.name} foil={printing.isFoil} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
                   <span className="mt-1 block text-sm capitalize text-cream">{artworkName || card.name}</span>
                   <span className="block text-xs text-cream-dim">{printing.setName} #{printing.collectorNumber}</span>
                   <span className="block text-xs text-accent-light">{variantBadgeWithFoil(printing) ?? "Standard"} · {(printing.language ?? "en").toUpperCase()}</span>
