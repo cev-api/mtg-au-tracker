@@ -17,6 +17,7 @@ export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
 }
 
+/** `q`: the search the card was reached from (breadcrumb). `printing`: scope the page to one printing. */
 export function cardHref(
   cardSlug: string | null | undefined,
   cardId: string,

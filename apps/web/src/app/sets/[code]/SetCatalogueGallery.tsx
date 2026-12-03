@@ -26,7 +26,7 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
         return (
           <li key={card.collectorNumber} className="group flex min-w-0 flex-col rounded-lg border border-subtle bg-surface p-2 hover:border-accent-border">
             <a href={href} className="relative block overflow-hidden rounded-lg bg-muted focus-visible:outline-2 focus-visible:outline-accent">
-              <CardImage uri={imageUri} alt={card.name} finish={wishlistItem?.finish} sizes={density.sizes} className="block w-full" />
+              <CardImage uri={imageUri} alt={card.name} foil={wishlistItem?.isFoil} sizes={density.sizes} className="block w-full" />
               {!imageUri && <span className="absolute inset-0 grid place-items-center px-1 text-center text-xs text-cream-dim">Artwork unavailable</span>}
             </a>
             <a href={href} className="mt-1.5 break-words text-xs font-medium leading-tight text-cream hover:text-accent-light sm:text-sm">{card.name}</a>
