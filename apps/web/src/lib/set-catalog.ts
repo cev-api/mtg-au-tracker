@@ -193,6 +193,9 @@ export type SetCardOffer = {
   storeName: string | null;
   price: string | null;
   url: string | null;
+  /** Other tracked stores with this printing in stock, and their cheapest price. */
+  otherStores: number;
+  otherMin: string | null;
 };
 
 /** Prices across the checklist for sorting before pagination, in the selected store if applicable. */
@@ -218,7 +221,16 @@ export async function getSetCardOffers(code: string, collectorNumbers: string[],
       c.id AS "cardId", c.slug, p.id AS "printingId", p.image_uri AS "imageUri", offer.store_id AS "storeId",
       s.name AS "storeName", offer.price_aud AS price, offer.url,
       p.rarity, p.is_foil AS "isFoil", p.finish, p.border_color AS "borderColor", p.frame_effects AS "frameEffects",
-      offer.condition, offer.shipping_aud AS "shippingAud"
+      offer.condition, offer.shipping_aud AS "shippingAud",
+      -- Same "+N more stores" the search tiles show, for the printing this row displays.
+      (SELECT count(DISTINCT l2.store_id)::int FROM card_listings l2
+        WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
+          ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
+          AND l2.store_id IS DISTINCT FROM offer.store_id) AS "otherStores",
+      (SELECT MIN(l2.price_aud::numeric) FROM card_listings l2
+        WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
+          ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
+          AND l2.store_id IS DISTINCT FROM offer.store_id) AS "otherMin"
     FROM printings p
     JOIN cards c ON c.id = p.card_id
     LEFT JOIN LATERAL (

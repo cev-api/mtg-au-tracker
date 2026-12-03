@@ -6,6 +6,7 @@ import { createRateLimiter } from "@/lib/rate-limit";
 import { escapeLike } from "@/lib/search-v2/query";
 import { getSetCatalog, getSetChecklist } from "@/lib/set-catalog";
 import { filterCatalogue } from "@/lib/set-catalogue-view";
+import { cardNames } from "@/lib/card-names";
 
 const checkRateLimit = createRateLimiter(RATE_LIMIT_READ_PER_MINUTE, 60_000);
 const LIMIT = 7;
@@ -22,7 +23,10 @@ export async function GET(request: NextRequest) {
       if (!set) return NextResponse.json({ names: [] });
       const { cards } = await getSetChecklist(set);
       const needle = query.toLowerCase();
-      const matched = [...new Set(filterCatalogue(cards, query).map((card) => card.name))];
+      // Match either name, but suggest the name printed on the printing — the same one the
+      // catalogue and search results title it with.
+      const matched = [...new Set(filterCatalogue(cards, query)
+        .map((card) => cardNames(card.name, card.flavorName).primary))];
       names = matched.sort((a, b) => {
         const left = a.toLowerCase();
         const right = b.toLowerCase();
@@ -32,9 +36,16 @@ export async function GET(request: NextRequest) {
       }).slice(0, LIMIT);
     } else {
       const prefix = `${escapeLike(query)}%`;
+      // Both names are searchable, so both must be suggested: a reskin is typed as the name
+      // printed on it, which the cards table does not hold.
       const rows = await sql<{ name: string }[]>`
-        SELECT name FROM cards
-        WHERE name ILIKE ${`%${prefix}`}
+        WITH matches AS (
+          SELECT name FROM cards WHERE name ILIKE ${`%${prefix}`}
+          UNION
+          SELECT flavor_name AS name FROM printings
+          WHERE flavor_name IS NOT NULL AND flavor_name ILIKE ${`%${prefix}`}
+        )
+        SELECT name FROM matches
         GROUP BY name
         ORDER BY (lower(name) = lower(${query})) DESC, (name ILIKE ${prefix}) DESC, length(name), name
         LIMIT ${LIMIT}

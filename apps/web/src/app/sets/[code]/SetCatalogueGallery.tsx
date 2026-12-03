@@ -16,6 +16,9 @@ type GalleryEntry = {
   imageUri: string | null;
   price: number | null;
   storeName: string | null;
+  /** Other tracked stores with this printing in stock, and their cheapest price. */
+  otherStores: number;
+  otherMin: number | null;
   wishlistItem: WantListItem | null;
 };
 
@@ -24,7 +27,7 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
 }) {
   return (
     <ul aria-label="Set catalogue gallery" className={`grid ${density.grid} gap-x-2 gap-y-4 sm:gap-x-3 sm:gap-y-6`}>
-      {entries.map(({ card, names, href, imageUri, price, storeName, wishlistItem }) => {
+      {entries.map(({ card, names, href, imageUri, price, storeName, otherStores, otherMin, wishlistItem }) => {
         const badge = wishlistItem && variantBadgeWithFoil(wishlistItem);
         return (
           <li key={card.collectorNumber} className="group flex min-w-0 flex-col rounded-lg border border-subtle bg-surface p-2 hover:border-accent-border">
@@ -43,18 +46,22 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
               <span className="truncate" title={setName}>{setName}</span><span className="shrink-0">#{card.collectorNumber}</span>
             </div>
             {badge && <span className="mt-1 w-fit rounded bg-muted px-1.5 py-px text-[10px] text-cream-dim">{badge}</span>}
-            {/* Price and heart share a fixed row so a wrapping store name can't move the heart:
-                the name wraps underneath instead of stretching the row it sits in. */}
-            <div className="mt-auto pt-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-price tabular-nums">
-                  {price !== null ? fmtAUD(price) : null}
-                </span>
-                <CatalogueWishlistButton item={wishlistItem} />
+            {/* Same footer as a search tile: price, store, then other stores — with the heart in
+                the bottom corner, so a long store name wraps without moving it. */}
+            <div className="mt-auto flex items-end justify-between gap-1 pt-3">
+              <div className="min-w-0">
+                {price !== null && <div className="text-sm font-semibold text-price tabular-nums">{fmtAUD(price)}</div>}
+                <a href={href} className="block break-words text-xs leading-tight text-cream-dim [overflow-wrap:anywhere] hover:text-accent-light">
+                  {price !== null && storeName ? storeName : filtered ? "Unavailable here" : "No in-stock listing"}
+                </a>
+                {otherStores > 0 && (
+                  <div className="text-[10px] text-cream-dim/60">
+                    +{otherStores} more {otherStores === 1 ? "store" : "stores"}
+                    {otherMin !== null && <> from {fmtAUD(otherMin)}</>}
+                  </div>
+                )}
               </div>
-              <a href={href} className="mt-0.5 block break-words text-xs leading-tight text-cream-dim [overflow-wrap:anywhere] hover:text-accent-light">
-                {price !== null && storeName ? storeName : filtered ? "Unavailable here" : "No in-stock listing"}
-              </a>
+              <CatalogueWishlistButton item={wishlistItem} />
             </div>
           </li>
         );
