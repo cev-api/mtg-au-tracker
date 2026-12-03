@@ -1,5 +1,8 @@
 export const revalidate = 3600;
 
+// Generate each card on its first visit, then serve it from the hourly ISR cache.
+export function generateStaticParams() { return []; }
+
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -9,11 +12,9 @@ import { CardDetailView } from "./CardDetailView";
 import { PriceChartSection, PriceChartSkeleton } from "./PriceChartSection";
 import { CardBreadcrumb } from "@/app/CardBreadcrumb";
 import { Breadcrumb } from "@/app/Breadcrumb";
-import { defaultPrintingImage } from "@/lib/card-image";
+import { defaultPrinting } from "@/lib/card-image";
 import { SITE_URL } from "@/lib/config";
-import { selectPrintings } from "@/lib/printing-selection";
 import { getPrintingNames } from "@/lib/printing-names";
-import { variantBadgeWithFoil } from "@/lib/variant-utils";
 
 function sortPrintings(printings: PrintingWithPrices[]): PrintingWithPrices[] {
   return [...printings].sort((a, b) => {
@@ -78,23 +79,16 @@ export async function generateMetadata({
 
 export default async function CardPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ stock?: string; printing?: string | string[] }>;
 }) {
   const { slug } = await params;
-  const query = await searchParams;
-  const printingId = (Array.isArray(query.printing) ? query.printing[0] : query.printing) || null;
 
   const card = await getCard(slug);
   if (!card) notFound();
 
-  // getCardPriceHistory is deliberately NOT awaited here. It is the only query on
-  // this route that reads price_history (19GB, monthly partitions) instead of
-  // card_listings, and on a cold cache it costs tens of seconds — measured at 58s
-  // for Sol Ring. Everything below renders from printings + card_listings, which is
-  // ~3ms warm, so the chart streams in afterwards rather than holding the page.
+  // Overall history streams separately and is cached with the card. Exact-printing
+  // history loads in the browser through its own cached endpoint after URL selection.
   const [rawPrintings, trend, audPerUsd] = await Promise.all([
     getPrintingsWithPrices(card.id),
     getCardTrend(card.id),
@@ -107,14 +101,12 @@ export default async function CardPage({
   }
 
   const printings = sortPrintings(rawPrintings);
-  const selectedPrintings = selectPrintings(printings, printingId);
-  if (printingId && selectedPrintings.length === 0) notFound();
 
   // Compute price stats for JSON-LD structured data
-  const allInStockPrices = selectedPrintings
+  const allInStockPrices = printings
     .flatMap((p) => p.prices.filter((pr) => pr.inStock).map((pr) => parseFloat(pr.priceAud)));
   const inStockStores = new Set(
-    selectedPrintings.flatMap((p) => p.prices.filter((pr) => pr.inStock).map((pr) => pr.storeId))
+    printings.flatMap((p) => p.prices.filter((pr) => pr.inStock).map((pr) => pr.storeId))
   );
   const cheapestPrice = allInStockPrices.length > 0 ? Math.min(...allInStockPrices) : null;
   const highestPrice = allInStockPrices.length > 0 ? Math.max(...allInStockPrices) : null;
@@ -122,7 +114,7 @@ export default async function CardPage({
   // Scryfall's own URL, not our proxy: robots.txt disallows /api/, and Googlebot fetching
   // the 488px original direct is as fast as it gets. The page's no-hotlinking rule is about
   // what viewers download, which this isn't.
-  const image = defaultPrintingImage(selectedPrintings);
+  const image = defaultPrinting(printings)?.imageUri ?? null;
   const url = cardUrl(card!);
 
   // Only when something is in stock: a Product with no offers, review or rating is invalid,
@@ -158,18 +150,15 @@ export default async function CardPage({
         <CardBreadcrumb cardName={card!.name} />
       </Suspense>
       <CardDetailView
-        key={printingId ?? "all"}
-        initialStock={query.stock === "out" ? "out" : query.stock === "all" ? "all" : "in"}
-        initialPrintingId={printingId}
+        key={card.id}
         card={card!}
         cardSlug={slug}
         printings={printings}
         trend={trend}
         audPerUsd={audPerUsd}
         chart={
-          <Suspense key={printingId ?? "price-chart"} fallback={<PriceChartSkeleton />}>
-            <PriceChartSection cardId={card!.id} printingId={printingId}
-              printingLabel={printingId ? `${selectedPrintings[0].setName} #${selectedPrintings[0].collectorNumber} · ${variantBadgeWithFoil(selectedPrintings[0]) ?? "Standard"}` : undefined} />
+          <Suspense fallback={<PriceChartSkeleton />}>
+            <PriceChartSection cardId={card!.id} printingId={null} />
           </Suspense>
         }
       />

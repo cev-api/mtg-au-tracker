@@ -123,7 +123,7 @@ export default async function SetPage({
       card,
       offer,
       href: offer
-        ? cardHref(offer.slug, offer.cardId, undefined, offer.printingId)
+        ? cardHref(offer.slug, offer.cardId, { printing: offer.printingId })
         : `https://scryfall.com/card/${set.code}/${encodeURIComponent(card.collectorNumber)}`,
       imageUri: offer?.imageUri ?? card.imageUri,
       price: offer?.price == null ? null : Number(offer.price),

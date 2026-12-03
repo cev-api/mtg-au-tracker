@@ -20,13 +20,12 @@ export function plural(n: number, word: string, many = `${word}s`): string {
 export function cardHref(
   cardSlug: string | null | undefined,
   cardId: string,
-  fromQuery?: string,
-  printingId?: string,
+  { q, printing }: { q?: string; printing?: string } = {},
 ): string {
   const base = `/cards/${cardSlug ?? cardId}`;
   const params = new URLSearchParams();
-  if (fromQuery) params.set("q", fromQuery);
-  if (printingId) params.set("printing", printingId);
+  if (q) params.set("q", q);
+  if (printing) params.set("printing", printing);
   return params.size ? `${base}?${params}` : base;
 }
 

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useLayoutEffect, useCallback, Suspense } from "react";
 import type { ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { CardRow, PrintingWithPrices } from "@/lib/db";
 import { PricesTable } from "./PricesTable";
 import { CardRules } from "./CardRules";
@@ -13,8 +13,25 @@ import { CardImage } from "@/app/CardImage";
 import { useWantList, toWantListItem } from "@/app/WantListContext";
 import { findWantedItem } from "@/lib/want-list-item";
 import { track } from "@/lib/analytics";
-import { selectPrintings } from "@/lib/printing-selection";
-import { variantBadgeWithFoil } from "@/lib/variant-utils";
+import { resolvePrinting } from "@/lib/printing-selection";
+import { defaultPrinting as pickDefaultPrinting } from "@/lib/card-image";
+import { pillClass } from "@/app/Dropdown";
+import { PrintingPriceHistory } from "./PrintingPriceHistory";
+import { variantBadgeWithFoil, VARIANT_LABELS } from "@/lib/variant-utils";
+
+type CardParams = { printing: string | null; stock: "in" | "out" | "all" | null };
+
+/** Only this tiny subtree reads the URL, leaving the server-rendered card cached. */
+function PrintingParam({ onChange }: { onChange: (params: CardParams) => void }) {
+  const params = useSearchParams();
+  const printing = params.get("printing") || null;
+  const rawStock = params.get("stock");
+  const stock = rawStock === "in" || rawStock === "out" || rawStock === "all" ? rawStock : null;
+  useLayoutEffect(() => {
+    onChange({ printing, stock });
+  }, [printing, stock, onChange]);
+  return null;
+}
 
 export function CardDetailView({
   card,
@@ -23,8 +40,6 @@ export function CardDetailView({
   trend,
   chart,
   audPerUsd,
-  initialPrintingId,
-  initialStock,
 }: {
   card: CardRow;
   cardSlug: string;
@@ -33,35 +48,40 @@ export function CardDetailView({
   /** Streamed in separately — see PriceChartSection. */
   chart: ReactNode;
   audPerUsd: number;
-  initialPrintingId: string | null;
-  initialStock: "in" | "out" | "all";
 }) {
-  const router = useRouter();
-  const defaultPrinting = printings.find((p) => p.imageUri && !p.isFoil) ?? printings.find((p) => p.imageUri) ?? null;
-  const initialPrinting = printings.find((p) => p.id === initialPrintingId) ?? defaultPrinting;
-  const [selectedPrintingId, setSelectedPrintingId] = useState(initialPrintingId);
-  const [displayPrinting, setDisplayPrinting] = useState(initialPrinting);
+  const [params, setParams] = useState<CardParams>({ printing: null, stock: null });
+  const defaultPrinting = pickDefaultPrinting(printings);
+  const selectedPrinting = resolvePrinting(printings, params.printing);
+  const selectedPrintingId = selectedPrinting?.id ?? null;
+  const scope = useMemo(() => selectedPrinting ? [selectedPrinting] : printings, [selectedPrinting, printings]);
+  const [displayPrinting, setDisplayPrinting] = useState(defaultPrinting);
   const [flipped, setFlipped] = useState(false);
+  const handleParams = useCallback((next: CardParams) => {
+    setParams((current) => current.printing === next.printing && current.stock === next.stock ? current : next);
+  }, []);
+  useLayoutEffect(() => {
+    setDisplayPrinting(selectedPrinting ?? defaultPrinting);
+    setFlipped(false);
+  }, [selectedPrinting, defaultPrinting]);
   const lightbox = useRef<HTMLDialogElement>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   function handleHoverPrinting(printing: PrintingWithPrices | null) {
-    setDisplayPrinting(printing ?? defaultPrinting);
+    setDisplayPrinting(printing ?? selectedPrinting ?? defaultPrinting);
     setFlipped(false);
   }
 
   function clearPrintingSelection() {
-    setSelectedPrintingId(null);
     const url = new URL(window.location.href);
     url.searchParams.delete("printing");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    window.history.replaceState(null, "", url);
   }
 
   const { items, addItem, removeItem } = useWantList();
   const wanted = findWantedItem(items, card.id, selectedPrintingId);
   function toggleWanted() {
     if (wanted) { removeItem(wanted.id); return; }
-    const candidates = selectPrintings(printings, selectedPrintingId);
+    const candidates = scope;
     const offers = candidates.flatMap((printing) => printing.prices.filter((price) => price.inStock)
       .map((price) => ({ printing, price }))).sort((a, b) => Number(a.price.priceAud) - Number(b.price.priceAud));
     const printing = offers[0]?.printing ?? candidates[0];
@@ -80,7 +100,7 @@ export function CardDetailView({
   const shownImage = (flipped ? displayPrinting?.imageUriBack : displayPrinting?.imageUri) ?? null;
 
   const snapshot = useMemo(() => {
-    const selected = selectPrintings(printings, selectedPrintingId);
+    const selected = scope;
     const inStockPrices = selected
       .flatMap((p) => p.prices)
       .filter((p) => p.inStock)
@@ -96,11 +116,12 @@ export function CardDetailView({
       high: Math.max(...inStockPrices),
       usd: usdPrices.length > 0 ? Math.min(...usdPrices) : null,
     };
-  }, [printings, selectedPrintingId]);
+  }, [scope]);
 
 
   return (
     <div className="lg:grid lg:grid-cols-[220px_1fr] lg:gap-8 lg:items-start">
+      <Suspense fallback={null}><PrintingParam onChange={handleParams} /></Suspense>
 
       {/* Left: sticky card image */}
       <div className="lg:sticky lg:top-4 max-w-[200px] mx-auto lg:max-w-none mb-6 lg:mb-0">
@@ -118,7 +139,7 @@ export function CardDetailView({
                   // 200px on phones, the 220px column from lg up. Only the initial image is the LCP;
                   // hovering rows remounts this (key) and mustn't preload each printing at high priority.
                   width={220}
-                  priority={shownImage === initialPrinting?.imageUri}
+                  priority={shownImage === (selectedPrinting ?? defaultPrinting)?.imageUri}
                   className="w-full rounded-xl object-cover shadow-2xl shadow-black/60 transition-opacity duration-150"
                 />
               </button>
@@ -209,22 +230,33 @@ export function CardDetailView({
           </div>
         </div>
 
+        {params.printing && !selectedPrinting && (
+          <p role="status" className="mb-3 text-sm text-cream-dim">The requested printing is no longer available. Showing all printings.</p>
+        )}
         {printings.length === 0 ? (
           <p className="text-cream-dim/50">No printings found for this card.</p>
         ) : (
           <PricesTable
-            initialStock={initialStock}
-            printings={printings}
-            defaultPrinting={defaultPrinting}
+            key={`${selectedPrintingId ?? "all"}:${params.stock ?? "saved"}`}
+            initialStock={params.stock}
+            rememberFilters={!selectedPrinting}
+            printings={scope}
             onHoverPrinting={handleHoverPrinting}
-            selectedPrintingId={selectedPrintingId}
-            onClearPrinting={clearPrintingSelection}
+            scopeChip={selectedPrinting && (
+              <button type="button" onClick={clearPrintingSelection} className={pillClass(true)}
+                title="Show all printings" aria-label="Show all printings" data-selected-printing={selectedPrinting.id}>
+                {selectedPrinting.setName} #{selectedPrinting.collectorNumber} · {variantBadgeWithFoil(selectedPrinting) ?? VARIANT_LABELS.standard} ×
+              </button>
+            )}
             cardId={card.id}
             cardSlug={cardSlug}
             cardName={card.name}
           />
         )}
-        {chart}
+        <PrintingPriceHistory cardId={card.id} printing={selectedPrinting ? {
+          id: selectedPrinting.id,
+          label: `${selectedPrinting.setName} #${selectedPrinting.collectorNumber} · ${variantBadgeWithFoil(selectedPrinting) ?? VARIANT_LABELS.standard}`,
+        } : null}>{chart}</PrintingPriceHistory>
         <section className="mt-8 space-y-3" aria-label="All card variants">
           <h2 className="text-lg font-semibold text-cream">All printings and variants</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">

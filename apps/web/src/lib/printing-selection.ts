@@ -1,4 +1,4 @@
-/** A printing ID identifies its set, collector number, art, treatment and finish. */
-export function selectPrintings<T extends { id: string }>(printings: T[], printingId: string | null): T[] {
-  return printingId === null ? printings : printings.filter((p) => p.id === printingId);
+/** Resolve an exact printing without substituting another card, art or finish. */
+export function resolvePrinting<T extends { id: string }>(printings: T[], printingId: string | null): T | null {
+  return printings.find((printing) => printing.id === printingId) ?? null;
 }

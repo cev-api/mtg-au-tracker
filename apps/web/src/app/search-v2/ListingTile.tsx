@@ -76,7 +76,7 @@ const TILE_SIZES = "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 20vw";
 
 /** `priority`: an above-the-fold tile, loaded at once rather than lazily. */
 export function ListingTile({ tile, view, query, priority = false }: { tile: SearchTile; view: SearchView; query: string; priority?: boolean }) {
-  const href = (tile.in_stock === false ? ((url: string) => url + (url.includes("?") ? "&" : "?") + "stock=out") : ((url: string) => url))(cardHref(tile.slug, tile.card_id, query, view === "card" ? undefined : tile.printing_id));
+  const href = (tile.in_stock === false ? ((url: string) => url + (url.includes("?") ? "&" : "?") + "stock=out") : ((url: string) => url))(cardHref(tile.slug, tile.card_id, { q: query, printing: view === "card" ? undefined : tile.printing_id }));
   const onCardClick = () => track("card-click", { card: tile.name, source: "search-v2" });
   const badges = [
     tile.in_stock === false && "Out of stock",
@@ -163,7 +163,7 @@ function fmtReleaseDate(date: string): string {
 
 /** A matched card no store has in stock — same frame as ListingTile, minus price and buy link. */
 export function UnlistedTile({ card, query }: { card: UnlistedCard; query: string }) {
-  const href = cardHref(card.slug, card.card_id, query);
+  const href = cardHref(card.slug, card.card_id, { q: query });
   const onCardClick = () => track("card-click", { card: card.name, source: "search-v2" });
 
   return (

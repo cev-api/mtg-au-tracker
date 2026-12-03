@@ -388,11 +388,12 @@ Listing-grained search with a filter sidebar (store, set, condition, finish, tre
 
 ### Card detail page (`apps/web/src/app/cards/[slug]/page.tsx`)
 - Two-column layout: sticky card image + info/table/chart
-- Market snapshot: Low / Scrymarket / High AUD, USD reference, trend badge
+- Card pages use hourly ISR (`revalidate = 3600`, empty `generateStaticParams` for on-demand generation). Never read `searchParams` on this server page: `PrintingParam` reads printing/stock in a small client Suspense boundary. The URL determines the selected printing once in `CardDetailView`, which passes scoped printings and a removable chip to the table. Invalid/stale printing IDs show a fallback notice. JSON-LD and the canonical describe the whole card.
+- Market snapshot: Low / High AUD, USD reference and trend badge; wishlist heart below it
 - Prices table: flat rows (printing × store), filter dropdowns, pagination
 - Set symbols: Scryfall SVGs tinted by rarity, `❖` fallback for missing
 - Row hover changes card image to that printing's art
-- Price history chart: an exact printing selection loads its own daily minimum sell prices from `price_history`, preserving the finish suffix. Without a selection, area chart (overall) + line chart **per set** use `set_card_daily`. Streamed behind `<Suspense>` via `PriceChartSection.tsx`.
+- Price history chart: an exact printing selection loads its own daily minimum sell prices from `price_history`, preserving the finish suffix. Without a selection, area chart (overall) + line chart **per set** use `set_card_daily`, streamed behind `<Suspense>` via `PriceChartSection.tsx` and cached with the page. Selected history loads separately in `PrintingPriceHistory` from `/api/cards/price-history`, hourly cached by card ID and full printing ID with ownership validation. Loading/errors never substitute overall prices for a selected printing.
 
 ### Want List (`apps/web/src/app/want-list/WantListView.tsx`)
 - Route: `/want-list`, context: `src/app/WantListContext.tsx`, badge: `src/app/WantListBadge.tsx`
