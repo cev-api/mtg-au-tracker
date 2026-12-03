@@ -11,7 +11,6 @@ import { BuyLink } from "@/app/BuyLink";
 import { HeartIcon } from "@/app/HeartIcon";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
 import { getVariantTags, variantBadge, VARIANT_LABELS, VARIANT_ORDER, type VariantTag } from "@/lib/variant-utils";
-import { selectPrintings } from "@/lib/printing-selection";
 
 type SortBy = "price_asc" | "price_desc" | "total_asc" | "total_desc" | "newest" | "oldest";
 
@@ -109,25 +108,23 @@ function WantListButton({
 export function PricesTable({
   initialStock,
   printings,
-  defaultPrinting,
   onHoverPrinting,
-  selectedPrintingId,
-  onClearPrinting,
+  scopeChip,
+  rememberFilters = true,
   cardId,
   cardSlug,
   cardName,
 }: {
-  initialStock: Stock;
+  initialStock: Stock | null;
   printings: PrintingWithPrices[];
-  defaultPrinting: PrintingWithPrices | null;
   onHoverPrinting: (printing: PrintingWithPrices | null) => void;
-  selectedPrintingId: string | null;
-  onClearPrinting: () => void;
+  scopeChip?: React.ReactNode;
+  rememberFilters?: boolean;
   cardId: string;
   cardSlug: string;
   cardName: string;
 }) {
-  const [stock, setStock] = useState(initialStock);
+  const [stock, setStock] = useState(initialStock ?? "in");
   const [selectedVariants, setSelectedVariants] = useState<Set<VariantTag>>(new Set());
   const [language, setLanguage] = useState("all");
   const [selectedStores, setSelectedStores] = useState<Set<string>>(new Set());
@@ -139,8 +136,8 @@ export function PricesTable({
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(`card-filters:${cardId}`) ?? "null");
-      if (saved && !new URLSearchParams(window.location.search).has("printing")) {
-        if (!new URLSearchParams(window.location.search).has("stock") && STOCK_OPTIONS.some((o) => o.value === saved.stock)) setStock(saved.stock);
+      if (saved && rememberFilters) {
+        if (initialStock === null && STOCK_OPTIONS.some((o) => o.value === saved.stock)) setStock(saved.stock);
         setSelectedVariants(new Set((saved.variants ?? []).filter((v: VariantTag) => VARIANT_ORDER.includes(v))));
         if (["all", "en", "nonenglish"].includes(saved.language)) setLanguage(saved.language);
         setSelectedStores(new Set((saved.stores ?? []).filter((v: unknown) => typeof v === "string")));
@@ -149,15 +146,15 @@ export function PricesTable({
       }
     } catch { /* Browser storage can be disabled. */ }
     setPreferencesReady(true);
-  }, [cardId]);
+  }, [cardId, initialStock, rememberFilters]);
   useEffect(() => {
-    if (!preferencesReady) return;
+    if (!preferencesReady || !rememberFilters) return;
     try {
       localStorage.setItem(`card-filters:${cardId}`, JSON.stringify({
         stock, variants: [...selectedVariants], language, stores: [...selectedStores], sets: [...selectedSets], sort: sortBy,
       }));
     } catch { /* Browser storage can be disabled. */ }
-  }, [preferencesReady, cardId, stock, selectedVariants, language, selectedStores, selectedSets, sortBy]);
+  }, [preferencesReady, rememberFilters, cardId, stock, selectedVariants, language, selectedStores, selectedSets, sortBy]);
 
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -201,7 +198,6 @@ export function PricesTable({
   }, [printings]);
 
   function toggleVariant(tag: VariantTag) {
-    onClearPrinting();
     setPage(0);
     setSelectedVariants((prev) => {
       const next = new Set(prev);
@@ -221,7 +217,7 @@ export function PricesTable({
 
   const rows = useMemo<Row[]>(() => {
     const flat: Row[] = [];
-    for (const printing of selectPrintings(printings, selectedPrintingId)) {
+    for (const printing of printings) {
       if (language !== "all" && ((printing.language ?? "en") === "en" ? "en" : "nonenglish") !== language) continue;
       if (selectedVariants.size > 0) {
         const tags = getVariantTags(printing);
@@ -255,22 +251,21 @@ export function PricesTable({
         case "oldest":       return String(a.printing.releasedAt ?? "").localeCompare(String(b.printing.releasedAt ?? ""));
       }
     });
-  }, [printings, language, selectedPrintingId, stock, selectedVariants, selectedStores, selectedSets, sortBy]);
+  }, [printings, language, stock, selectedVariants, selectedStores, selectedSets, sortBy]);
 
   // When filters change, update the displayed image to the first visible printing
   // (or the selected/default printing when no rows match). Depends on filter state so
   // it fires even when rows stays empty across two different filter combinations.
   useEffect(() => {
     const first = rows[0];
-    onHoverPrinting(first?.printing ?? printings.find((p) => p.id === selectedPrintingId) ?? defaultPrinting);
+    onHoverPrinting(first?.printing ?? null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, selectedPrintingId, stock, sortBy, selectedVariants, selectedStores, selectedSets]);
+  }, [language, stock, sortBy, selectedVariants, selectedStores, selectedSets]);
 
   const filtersNonDefault =
-    language !== "all" || selectedPrintingId !== null || stock !== "in" || selectedVariants.size > 0 || selectedStores.size > 0 || selectedSets.size > 0;
+    language !== "all" || stock !== "in" || selectedVariants.size > 0 || selectedStores.size > 0 || selectedSets.size > 0;
 
   const clearFilters = () => {
-    onClearPrinting();
     setLanguage("all");
     setStock("in");
     setSelectedVariants(new Set());
@@ -282,7 +277,6 @@ export function PricesTable({
   const totalPages = Math.ceil(rows.length / PAGE_SIZE);
   const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const storeCount = new Set(rows.map((row) => row.storeId)).size;
-  const selectedPrinting = printings.find((p) => p.id === selectedPrintingId);
   const stockLabel = STOCK_OPTIONS.find((option) => option.value === stock)?.label ?? "In stock";
 
   // Build variant chip label
@@ -311,18 +305,7 @@ export function PricesTable({
         </Dropdown>
 
         {/* Variant filter */}
-        {selectedPrinting && (
-          <button
-            onClick={() => { onClearPrinting(); setPage(0); }}
-            className={`${pillClass(true)} shrink-0`}
-            aria-label="Show all printings"
-            title="Show all printings"
-            data-selected-printing={selectedPrinting.id}
-          >
-            {selectedPrinting.setName} #{selectedPrinting.collectorNumber}
-            {` · ${variantBadge(selectedPrinting) ?? (selectedPrinting.finish === "nonfoil" ? "Standard" : selectedPrinting.finish === "etched" ? "Etched foil" : "Foil")}`} ×
-          </button>
-        )}
+        {scopeChip}
         {availableVariants.length > 1 && (
           <Dropdown label={variantChipLabel} active={selectedVariants.size > 0} align="left" rounded>
             <div className="py-1 max-h-48 overflow-y-auto">
@@ -349,7 +332,7 @@ export function PricesTable({
           >
             <div className="py-1 max-h-48 overflow-y-auto">
               {allSets.map((set) => (
-                <OptionItem key={set} type="check" label={set} checked={selectedSets.has(set)} onClick={() => { onClearPrinting(); toggleInSet(setSelectedSets, set); }} />
+                <OptionItem key={set} type="check" label={set} checked={selectedSets.has(set)} onClick={() => { toggleInSet(setSelectedSets, set); }} />
               ))}
             </div>
           </Dropdown>
@@ -358,7 +341,7 @@ export function PricesTable({
         <Dropdown label={language === "all" ? "Language" : language === "en" ? "English" : "Non-English"} active={language !== "all"} align="left" rounded>
           {(["all", "en", "nonenglish"] as const).map((value) => (
             <OptionItem key={value} type="check" label={value === "all" ? "All languages" : value === "en" ? "English" : "Non-English"}
-              checked={language === value} onClick={() => { onClearPrinting(); setLanguage(value); setPage(0); }} />
+              checked={language === value} onClick={() => { setLanguage(value); setPage(0); }} />
           ))}
         </Dropdown>
         {/* Store filter */}

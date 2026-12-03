@@ -41,7 +41,7 @@ describe("cardHref", () => {
   });
 
   it("keeps the search query and the exact printing in a shareable link", () => {
-    const href = cardHref("jadzia-dax-living-legacy", "card", "jadzia dax & legacy", "borderless-foil");
+    const href = cardHref("jadzia-dax-living-legacy", "card", { q: "jadzia dax & legacy", printing: "borderless-foil" });
     const url = new URL(href, "https://example.com");
     expect(url.searchParams.get("q")).toBe("jadzia dax & legacy");
     expect(url.searchParams.get("printing")).toBe("borderless-foil");
@@ -49,7 +49,7 @@ describe("cardHref", () => {
 
   it("gives each art and finish its own destination even for the same card", () => {
     const ids = ["standard", "borderless", "foil", "borderless-foil"];
-    const links = ids.map((id) => cardHref("jadzia-dax-living-legacy", "card", undefined, id));
+    const links = ids.map((id) => cardHref("jadzia-dax-living-legacy", "card", { printing: id }));
     expect(new Set(links).size).toBe(4);
     links.forEach((href, i) => expect(new URL(href, "https://example.com").searchParams.get("printing")).toBe(ids[i]));
   });

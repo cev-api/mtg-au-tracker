@@ -278,7 +278,7 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
                 <ul className="text-cream-dim">
                   {unavailable.map((u) => (
                     <li key={u.lineId}>
-                      <a href={cardHref(items.find((i) => i.id === u.lineId)?.cardSlug, u.cardId, undefined, items.find((i) => i.id === u.lineId)?.printingId)} className="text-cream hover:text-accent">{u.cardName}</a>
+                      <a href={cardHref(items.find((i) => i.id === u.lineId)?.cardSlug, u.cardId, { printing: items.find((i) => i.id === u.lineId)?.printingId })} className="text-cream hover:text-accent">{u.cardName}</a>
                       {" "}— {u.reason === "short" ? `${u.missing} short, ` : ""}{UNAVAILABLE_REASON[u.reason]}; left as it was
                     </li>
                   ))}

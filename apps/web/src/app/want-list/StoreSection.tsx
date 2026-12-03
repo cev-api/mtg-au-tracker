@@ -35,7 +35,7 @@ function CardRow({ item, planned }: { item: WantListItem; planned?: PlannedFlags
   const hover = useCardHover()(item.imageUri);
   const qty = itemQty(item);
   const badge = variantBadgeWithFoil(item);
-  const href = cardHref(item.cardSlug, item.cardId, undefined, item.printingId);
+  const href = cardHref(item.cardSlug, item.cardId, { printing: item.printingId });
 
   function remove() {
     removeItem(item.id);

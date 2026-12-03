@@ -161,7 +161,7 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
   ]);
   const hrefs = new Map<string, string>();
   for (const { collectorNumber, cardId, slug, printingId } of links) {
-    hrefs.set(collectorNumber, cardHref(slug, cardId, undefined, printingId));
+    hrefs.set(collectorNumber, cardHref(slug, cardId, { printing: printingId }));
   }
   for (const { id, name, inStock, collectorNumber, price, sellerCount } of rows) {
     if (collectorNumber !== null) {
