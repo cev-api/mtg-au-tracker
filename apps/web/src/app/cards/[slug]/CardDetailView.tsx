@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import type { CardRow, PrintingWithPrices } from "@/lib/db";
 import { PricesTable } from "./PricesTable";
-import { ColorSymbols } from "@/app/ColorSymbols";
+import { CardRules } from "./CardRules";
 import { TrendBadge } from "@/app/TrendBadge";
 import { fmtAUD } from "@/lib/utils";
 import { MTG_CARD_ASPECT_RATIO } from "@/lib/config";
@@ -13,12 +14,7 @@ import { useWantList, toWantListItem } from "@/app/WantListContext";
 import { findWantedItem } from "@/lib/want-list-item";
 import { track } from "@/lib/analytics";
 import { selectPrintings } from "@/lib/printing-selection";
-
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
+import { variantBadgeWithFoil } from "@/lib/variant-utils";
 
 export function CardDetailView({
   card,
@@ -40,11 +36,14 @@ export function CardDetailView({
   initialPrintingId: string | null;
   initialStock: "in" | "out" | "all";
 }) {
+  const router = useRouter();
   const defaultPrinting = printings.find((p) => p.imageUri && !p.isFoil) ?? printings.find((p) => p.imageUri) ?? null;
   const initialPrinting = printings.find((p) => p.id === initialPrintingId) ?? defaultPrinting;
   const [selectedPrintingId, setSelectedPrintingId] = useState(initialPrintingId);
   const [displayPrinting, setDisplayPrinting] = useState(initialPrinting);
   const [flipped, setFlipped] = useState(false);
+  const lightbox = useRef<HTMLDialogElement>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   function handleHoverPrinting(printing: PrintingWithPrices | null) {
     setDisplayPrinting(printing ?? defaultPrinting);
@@ -55,7 +54,7 @@ export function CardDetailView({
     setSelectedPrintingId(null);
     const url = new URL(window.location.href);
     url.searchParams.delete("printing");
-    window.history.replaceState(null, "", url);
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
   }
 
   const { items, addItem, removeItem } = useWantList();
@@ -95,7 +94,6 @@ export function CardDetailView({
     return {
       low: Math.min(...inStockPrices),
       high: Math.max(...inStockPrices),
-      scrymarket: median(inStockPrices),
       usd: usdPrices.length > 0 ? Math.min(...usdPrices) : null,
     };
   }, [printings, selectedPrintingId]);
@@ -108,17 +106,34 @@ export function CardDetailView({
       <div className="lg:sticky lg:top-4 max-w-[200px] mx-auto lg:max-w-none mb-6 lg:mb-0">
         <div className="relative">
           {shownImage ? (
-            <CardImage
-              key={shownImage}
-              uri={shownImage}
-              finish={displayPrinting?.finish}
-              alt={card.name}
-              // 200px on phones, the 220px column from lg up. Only the initial image is the LCP;
-              // hovering rows remounts this (key) and mustn't preload each printing at high priority.
-              width={220}
-              priority={shownImage === initialPrinting?.imageUri}
-              className="w-full rounded-xl object-cover shadow-2xl shadow-black/60 transition-opacity duration-150"
-            />
+            <>
+              <button type="button" onClick={() => { lightbox.current?.showModal(); setLightboxOpen(true); }}
+                aria-label={`View a larger image of ${card.name}`} aria-haspopup="dialog" title="View larger image"
+                className="block w-full cursor-zoom-in rounded-xl border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                <CardImage
+                  key={shownImage}
+                  uri={shownImage}
+                  finish={displayPrinting?.finish}
+                  alt={card.name}
+                  // 200px on phones, the 220px column from lg up. Only the initial image is the LCP;
+                  // hovering rows remounts this (key) and mustn't preload each printing at high priority.
+                  width={220}
+                  priority={shownImage === initialPrinting?.imageUri}
+                  className="w-full rounded-xl object-cover shadow-2xl shadow-black/60 transition-opacity duration-150"
+                />
+              </button>
+              <dialog ref={lightbox} aria-label={`${card.name} artwork`} onClose={() => setLightboxOpen(false)}
+                onClick={(event) => { if (event.target === event.currentTarget) lightbox.current?.close(); }}
+                className="group m-auto max-h-[95dvh] w-[min(30rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-subtle bg-surface p-0 text-cream shadow-2xl backdrop:bg-black/80">
+                {lightboxOpen && (
+                  <button type="button" aria-label="Close enlarged card" onClick={() => lightbox.current?.close()}
+                    className="block w-full cursor-zoom-out border-0 bg-transparent p-0">
+                      <CardImage uri={shownImage} finish={displayPrinting?.finish} alt={card.name} width={488}
+                        className="block w-full rounded-xl" />
+                  </button>
+                )}
+              </dialog>
+            </>
           ) : (
             <div
               className="w-full rounded-xl bg-muted border border-subtle flex items-center justify-center text-cream-dim/50 text-sm"
@@ -127,14 +142,6 @@ export function CardDetailView({
               No image
             </div>
           )}
-          <button type="button" onClick={toggleWanted} disabled={!printings.length} aria-pressed={Boolean(wanted)}
-            aria-label={wanted ? "Remove from want list" : "Add to want list"}
-            title={wanted ? "Remove from want list" : "Add to want list"}
-            className="absolute bottom-3 right-3 w-11 h-11 rounded-full bg-black/80 text-white shadow-lg flex items-center justify-center hover:text-price focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill={wanted ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" />
-            </svg>
-          </button>
           {displayPrinting?.imageUriBack && (
             <button
               onClick={() => setFlipped((f) => !f)}
@@ -157,43 +164,49 @@ export function CardDetailView({
         {/* Title + type/color block left, market snapshot right */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
           <div className="min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-bold text-cream mb-1">{card.name}</h1>
-            <div className="flex items-center gap-2">
-              <span className="text-cream-dim">{card.type_line}</span>
-              <div className="flex items-center gap-1">
-                <ColorSymbols colors={card.colors} size={16} />
-              </div>
-            </div>
+            <CardRules card={card} printingId={displayPrinting?.id} flipped={flipped} />
+            {displayPrinting && (
+              <p className="mt-2 text-sm text-cream-dim">
+                <a href={`/sets/${displayPrinting.setCode}`} className="text-accent-light hover:text-cream">{displayPrinting.setName} ↗</a>
+                {` · #${displayPrinting.collectorNumber} · ${variantBadgeWithFoil(displayPrinting) ?? "Standard"}`}
+              </p>
+            )}
           </div>
 
-          {snapshot && (
-            <div className="sm:shrink-0 rounded-lg border border-subtle bg-surface px-4 py-2.5">
-              {/* Top row: USD ref price + trend badge */}
-              <div className="flex items-center justify-between gap-3 mb-2">
-                {snapshot.usd != null ? (
-                  <span className="text-xs text-cream-dim/50" title={`US$${snapshot.usd.toFixed(2)} × ${audPerUsd.toFixed(4)}`}>
-                    {fmtAUD(snapshot.usd * audPerUsd)} <span className="text-[10px]">USD ref</span>
-                  </span>
-                ) : <span />}
-                <TrendBadge trend={trend} />
-              </div>
-              {/* Price row */}
-              <div className="flex gap-4 text-xs">
-                <div className="text-center">
-                  <div className="text-cream-dim/60 mb-0.5">Low</div>
-                  <div className="text-green-400 font-semibold">{fmtAUD(snapshot.low)}</div>
+          <div className="flex shrink-0 flex-col items-end gap-3 self-end sm:self-start">
+            {snapshot && (
+              <div className="sm:shrink-0 rounded-lg border border-subtle bg-surface px-4 py-2.5">
+                {/* Top row: USD ref price + trend badge */}
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  {snapshot.usd != null ? (
+                    <span className="text-xs text-cream-dim/50" title={`US$${snapshot.usd.toFixed(2)} × ${audPerUsd.toFixed(4)}`}>
+                      {fmtAUD(snapshot.usd * audPerUsd)} <span className="text-[10px]">USD ref</span>
+                    </span>
+                  ) : <span />}
+                  <TrendBadge trend={trend} />
                 </div>
-                <div className="text-center">
-                  <div className="text-cream-dim/60 mb-0.5">Scrymarket</div>
-                  <div className="text-price font-semibold">{fmtAUD(snapshot.scrymarket)}</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-cream-dim/60 mb-0.5">High</div>
-                  <div className="text-cream-dim font-semibold">{fmtAUD(snapshot.high)}</div>
+                {/* Price row */}
+                <div className="flex gap-4 text-xs">
+                  <div className="text-center">
+                    <div className="text-cream-dim/60 mb-0.5">Low</div>
+                    <div className="text-green-400 font-semibold">{fmtAUD(snapshot.low)}</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-cream-dim/60 mb-0.5">High</div>
+                    <div className="text-cream-dim font-semibold">{fmtAUD(snapshot.high)}</div>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+            <button type="button" onClick={toggleWanted} disabled={!printings.length} aria-pressed={Boolean(wanted)}
+              aria-label={wanted ? "Remove from want list" : "Add to want list"}
+              title={wanted ? "Remove from want list" : "Add to want list"}
+              className="w-11 h-11 rounded-full border border-subtle bg-surface text-cream shadow-lg flex items-center justify-center hover:text-price focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill={wanted ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {printings.length === 0 ? (
@@ -212,6 +225,23 @@ export function CardDetailView({
           />
         )}
         {chart}
+        <section className="mt-8 space-y-3" aria-label="All card variants">
+          <h2 className="text-lg font-semibold text-cream">All printings and variants</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+            {printings.map((printing) => {
+              const artworkName = printing.displayName ?? card.name;
+              return (
+                <a key={printing.id} href={`/cards/${cardSlug}?printing=${encodeURIComponent(printing.id)}&stock=all`}
+                  className="rounded-lg border border-subtle bg-surface p-2 hover:border-accent" aria-current={printing.id === selectedPrintingId ? "true" : undefined}>
+                  <CardImage uri={printing.imageUri} alt={artworkName || card.name} finish={printing.finish} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
+                  <span className="mt-1 block text-sm capitalize text-cream">{artworkName || card.name}</span>
+                  <span className="block text-xs text-cream-dim">{printing.setName} #{printing.collectorNumber}</span>
+                  <span className="block text-xs text-accent-light">{variantBadgeWithFoil(printing) ?? "Standard"} · {(printing.language ?? "en").toUpperCase()}</span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

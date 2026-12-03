@@ -12,6 +12,8 @@ import { Breadcrumb } from "@/app/Breadcrumb";
 import { defaultPrintingImage } from "@/lib/card-image";
 import { SITE_URL } from "@/lib/config";
 import { selectPrintings } from "@/lib/printing-selection";
+import { getPrintingNames } from "@/lib/printing-names";
+import { variantBadgeWithFoil } from "@/lib/variant-utils";
 
 function sortPrintings(printings: PrintingWithPrices[]): PrintingWithPrices[] {
   return [...printings].sort((a, b) => {
@@ -98,6 +100,11 @@ export default async function CardPage({
     getCardTrend(card.id),
     getAudPerUsd(),
   ]);
+  const artworkIds = [...new Set(rawPrintings.filter((p) => p.frameEffects.includes("inverted")).map((p) => p.id.split("_")[0]))].sort();
+  if (artworkIds.length) {
+    const names = await getPrintingNames(artworkIds).catch(() => ({} as Record<string, string>));
+    for (const printing of rawPrintings) printing.displayName = names[printing.id.split("_")[0]];
+  }
 
   const printings = sortPrintings(rawPrintings);
   const selectedPrintings = selectPrintings(printings, printingId);
@@ -160,8 +167,9 @@ export default async function CardPage({
         trend={trend}
         audPerUsd={audPerUsd}
         chart={
-          <Suspense key="price-chart" fallback={<PriceChartSkeleton />}>
-            <PriceChartSection cardId={card!.id} />
+          <Suspense key={printingId ?? "price-chart"} fallback={<PriceChartSkeleton />}>
+            <PriceChartSection cardId={card!.id} printingId={printingId}
+              printingLabel={printingId ? `${selectedPrintings[0].setName} #${selectedPrintings[0].collectorNumber} · ${variantBadgeWithFoil(selectedPrintings[0]) ?? "Standard"}` : undefined} />
           </Suspense>
         }
       />

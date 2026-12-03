@@ -8,6 +8,7 @@ import { track } from "@/lib/analytics";
 import { Dropdown, OptionItem, pillClass } from "@/app/Dropdown";
 import { SetSymbol } from "@/app/SetSymbol";
 import { BuyLink } from "@/app/BuyLink";
+import { HeartIcon } from "@/app/HeartIcon";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
 import { getVariantTags, variantBadge, VARIANT_LABELS, VARIANT_ORDER, type VariantTag } from "@/lib/variant-utils";
 import { selectPrintings } from "@/lib/printing-selection";
@@ -90,13 +91,15 @@ function WantListButton({
         }
       }}
       title={inList ? "Remove from want list" : "Add to want list"}
+      aria-label={inList ? "Remove from want list" : "Add to want list"}
+      aria-pressed={inList}
       className={`${cls} rounded flex items-center justify-center text-sm transition-colors ${
         inList
           ? "bg-price/20 text-price hover:bg-price/10"
           : "bg-muted text-cream-dim/40 hover:bg-price/20 hover:text-price"
       }`}
     >
-      {inList ? "✓" : "+"}
+      <HeartIcon filled={inList} size={16} />
     </button>
   );
 }
@@ -132,6 +135,29 @@ export function PricesTable({
   const [sortBy, setSortBy] = useState<SortBy>("price_asc");
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 10;
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(`card-filters:${cardId}`) ?? "null");
+      if (saved && !new URLSearchParams(window.location.search).has("printing")) {
+        if (!new URLSearchParams(window.location.search).has("stock") && STOCK_OPTIONS.some((o) => o.value === saved.stock)) setStock(saved.stock);
+        setSelectedVariants(new Set((saved.variants ?? []).filter((v: VariantTag) => VARIANT_ORDER.includes(v))));
+        if (["all", "en", "nonenglish"].includes(saved.language)) setLanguage(saved.language);
+        setSelectedStores(new Set((saved.stores ?? []).filter((v: unknown) => typeof v === "string")));
+        setSelectedSets(new Set((saved.sets ?? []).filter((v: unknown) => typeof v === "string")));
+        if (Object.hasOwn(SORT_LABELS, saved.sort)) setSortBy(saved.sort);
+      }
+    } catch { /* Browser storage can be disabled. */ }
+    setPreferencesReady(true);
+  }, [cardId]);
+  useEffect(() => {
+    if (!preferencesReady) return;
+    try {
+      localStorage.setItem(`card-filters:${cardId}`, JSON.stringify({
+        stock, variants: [...selectedVariants], language, stores: [...selectedStores], sets: [...selectedSets], sort: sortBy,
+      }));
+    } catch { /* Browser storage can be disabled. */ }
+  }, [preferencesReady, cardId, stock, selectedVariants, language, selectedStores, selectedSets, sortBy]);
 
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -255,6 +281,7 @@ export function PricesTable({
 
   const totalPages = Math.ceil(rows.length / PAGE_SIZE);
   const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const storeCount = new Set(rows.map((row) => row.storeId)).size;
   const selectedPrinting = printings.find((p) => p.id === selectedPrintingId);
   const stockLabel = STOCK_OPTIONS.find((option) => option.value === stock)?.label ?? "In stock";
 
@@ -312,6 +339,22 @@ export function PricesTable({
           </Dropdown>
         )}
 
+        {/* Set filter */}
+        {allSets.length > 0 && (
+          <Dropdown
+            label={selectedSets.size > 0 ? `Set (${selectedSets.size})` : "Set"}
+            active={selectedSets.size > 0}
+            align="left"
+            rounded
+          >
+            <div className="py-1 max-h-48 overflow-y-auto">
+              {allSets.map((set) => (
+                <OptionItem key={set} type="check" label={set} checked={selectedSets.has(set)} onClick={() => { onClearPrinting(); toggleInSet(setSelectedSets, set); }} />
+              ))}
+            </div>
+          </Dropdown>
+        )}
+
         <Dropdown label={language === "all" ? "Language" : language === "en" ? "English" : "Non-English"} active={language !== "all"} align="left" rounded>
           {(["all", "en", "nonenglish"] as const).map((value) => (
             <OptionItem key={value} type="check" label={value === "all" ? "All languages" : value === "en" ? "English" : "Non-English"}
@@ -334,32 +377,16 @@ export function PricesTable({
           </Dropdown>
         )}
 
-        {/* Set filter */}
-        {allSets.length > 1 && (
-          <Dropdown
-            label={selectedSets.size > 0 ? `Set (${selectedSets.size})` : "Set"}
-            active={selectedSets.size > 0}
-            align="left"
-            rounded
-          >
-            <div className="py-1 max-h-48 overflow-y-auto">
-              {allSets.map((set) => (
-                <OptionItem key={set} type="check" label={set} checked={selectedSets.has(set)} onClick={() => { onClearPrinting(); toggleInSet(setSelectedSets, set); }} />
-              ))}
-            </div>
-          </Dropdown>
-        )}
-
         {/* Reset */}
         {filtersNonDefault && (
-          <button onClick={clearFilters} className="shrink-0 px-2 text-[10px] text-cream-dim/40 hover:text-cream-dim transition-colors">
+          <button type="button" onClick={clearFilters}
+            className="shrink-0 rounded-full border border-subtle bg-muted px-3 py-1.5 text-xs font-medium text-accent-light transition-colors hover:border-accent-border hover:bg-accent/10">
             Reset
           </button>
         )}
 
-        {/* Sort + count — pushed right */}
+        {/* Sort — pushed right */}
         <div className="flex items-center gap-2 ml-auto shrink-0">
-          <span className="text-[10px] text-cream-dim/30">{rows.length}</span>
           <Dropdown label="Sort" active={sortBy !== "price_asc"} align="right" rounded>
             <div className="py-1">
               {(Object.entries(SORT_LABELS) as [SortBy, string][]).map(([key, label]) => (
@@ -369,6 +396,14 @@ export function PricesTable({
           </Dropdown>
         </div>
       </div>
+
+      {rows.length > 0 && (
+        <p className="mb-2 text-sm text-cream">
+          <span className="font-semibold text-accent-light">{rows.length}</span> {rows.length === 1 ? "listing" : "listings"}
+          {" from "}
+          <span className="font-semibold text-accent-light">{storeCount}</span> {storeCount === 1 ? "store" : "stores"}
+        </p>
+      )}
 
       {/* EPN / ACL: disclosure must precede the affiliate links, above the fold */}
       {rows.some((r) => r.storeId === "ebay_au" && r.url) && (
@@ -414,7 +449,8 @@ export function PricesTable({
                           setName={row.printing.setName}
                           rarity={row.printing.rarity}
                         />
-                        <span className="truncate">{row.printing.setName}</span>
+                        <span className="truncate" title={row.printing.setName}>{row.printing.setName}</span>
+                        <span className="shrink-0 text-xs text-cream-dim tabular-nums">#{row.printing.collectorNumber}</span>
                         {row.printing.isFoil && !badge && (
                           <span className="text-[10px] text-accent shrink-0">✦</span>
                         )}
@@ -484,9 +520,10 @@ export function PricesTable({
                               setName={row.printing.setName}
                               rarity={row.printing.rarity}
                             />
-                            <span className="text-cream truncate max-w-[160px] hidden sm:inline">
+                            <span className="text-cream truncate max-w-[160px] hidden sm:inline" title={row.printing.setName}>
                               {row.printing.setName}
                             </span>
+                            <span className="shrink-0 text-xs text-cream-dim tabular-nums">#{row.printing.collectorNumber}</span>
                             {row.printing.isFoil && !badge && (
                               <span className="text-[10px] text-accent shrink-0">✦</span>
                             )}

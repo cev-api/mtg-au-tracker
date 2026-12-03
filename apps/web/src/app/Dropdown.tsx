@@ -21,6 +21,7 @@ export function Dropdown({
   align = "left",
   rounded = false,
   closeOnSelect = false,
+  buttonClassName,
   children,
 }: {
   label: string;
@@ -29,6 +30,7 @@ export function Dropdown({
   align?: "left" | "right";
   rounded?: boolean;
   closeOnSelect?: boolean;
+  buttonClassName?: string;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -106,7 +108,7 @@ export function Dropdown({
         aria-label={ariaLabel}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className={`flex items-center gap-1.5 ${pillClass(!!active, rounded ? "rounded-full" : "rounded-lg")}`}
+        className={`flex items-center gap-1.5 ${pillClass(!!active, rounded ? "rounded-full" : "rounded-lg")} ${buttonClassName ?? ""}`}
       >
         {label}
         <span aria-hidden="true" className="text-[9px] opacity-50">{open ? "▲" : "▼"}</span>

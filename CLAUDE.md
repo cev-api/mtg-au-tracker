@@ -392,7 +392,7 @@ Listing-grained search with a filter sidebar (store, set, condition, finish, tre
 - Prices table: flat rows (printing × store), filter dropdowns, pagination
 - Set symbols: Scryfall SVGs tinted by rarity, `❖` fallback for missing
 - Row hover changes card image to that printing's art
-- Price history chart: area chart (overall) + line chart **per set** (not per printing — that is the grain `set_card_daily` holds). Streamed behind `<Suspense>` via `PriceChartSection.tsx`
+- Price history chart: an exact printing selection loads its own daily minimum sell prices from `price_history`, preserving the finish suffix. Without a selection, area chart (overall) + line chart **per set** use `set_card_daily`. Streamed behind `<Suspense>` via `PriceChartSection.tsx`.
 
 ### Want List (`apps/web/src/app/want-list/WantListView.tsx`)
 - Route: `/want-list`, context: `src/app/WantListContext.tsx`, badge: `src/app/WantListBadge.tsx`
@@ -791,8 +791,10 @@ Consequences worth remembering:
   `store_prices` (3ms warm) and the chart arrives behind a `<Suspense>` boundary
   (`PriceChartSection.tsx`), so a slow history query can never again hold the whole page.
 - **Anything new that needs per-set history should extend this table, not re-query
-  `price_history`.** There are no live `price_history` scans left in the web app — the last
-  one, `getSymbioticMovers()`, went with the /sets removal. Keep it that way.
+  `price_history`.** The exact-printing chart is the narrow exception: it probes the
+  `printing_id` indexes for one ID including its finish, guarded by card ownership.
+  Measured for Riker #519 foil: 20 raw rows, 15ms execution. Never expand this query
+  to all printings of a card; retain `set_card_daily` for the overall/per-set view.
 
 ---
 
