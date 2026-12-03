@@ -97,6 +97,7 @@ export type StoreRow = {
 };
 
 export type PrintingWithPrices = {
+  displayName?: string;
   id: string;
   setCode: string;
   setName: string;

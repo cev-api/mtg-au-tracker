@@ -32,13 +32,16 @@ export function toLines(items: WantListItem[]): OptimiseLine[] {
     qty: itemQty(item),
     printing: item.printingMode ?? "any",
     printingId: item.printingId,
-    current: {
+    // A saved card can have no listing yet, and older items lack condition/URL.
+    // Keep its wanted printing and quantity while letting the optimiser find an
+    // offer; an incomplete comparison price must not reject the whole basket.
+    current: item.printingId && item.storeId && Number.isSafeInteger(toCents(item.priceAud)) && toCents(item.priceAud) >= 0 ? {
       printingId: item.printingId,
       storeId: item.storeId,
-      condition: item.condition,
-      url: item.url,
+      condition: typeof item.condition === "string" ? item.condition : null,
+      url: typeof item.url === "string" ? item.url : null,
       seenCents: toCents(item.priceAud),
-    },
+    } : null,
   }));
 }
 

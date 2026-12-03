@@ -17,7 +17,7 @@ import type { StoreSummary } from "@/lib/store-shipping";
 import { ImportCards, type ImportSummary } from "./ImportCards";
 import { PrefsBar, PrefsSheet, activePrefCount } from "./PrefsBar";
 import { StoreSection } from "./StoreSection";
-import { CardPreviewProvider } from "./CardPreview";
+import { CardPreviewProvider } from "@/app/CardPreview";
 import { useOptimiser } from "./useOptimiser";
 
 const UNAVAILABLE_REASON: Record<Unavailable["reason"], string> = {
@@ -239,7 +239,7 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
         {items.length === 0 ? (
           <div className="mb-6 rounded-lg border border-subtle bg-surface px-6 py-10 text-center">
             <p className="mb-1 text-cream">Your want list is empty.</p>
-            <p className="text-sm text-cream-dim">Paste a deck list below, or click <span className="text-price">+</span> on any card.</p>
+            <p className="text-sm text-cream-dim">Paste a deck list below, or click the <span className="text-price">heart</span> on any card.</p>
           </div>
         ) : (
           <>
@@ -278,7 +278,7 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
                 <ul className="text-cream-dim">
                   {unavailable.map((u) => (
                     <li key={u.lineId}>
-                      <a href={cardHref(items.find((i) => i.id === u.lineId)?.cardSlug, u.cardId)} className="text-cream hover:text-accent">{u.cardName}</a>
+                      <a href={cardHref(items.find((i) => i.id === u.lineId)?.cardSlug, u.cardId, undefined, items.find((i) => i.id === u.lineId)?.printingId)} className="text-cream hover:text-accent">{u.cardName}</a>
                       {" "}— {u.reason === "short" ? `${u.missing} short, ` : ""}{UNAVAILABLE_REASON[u.reason]}; left as it was
                     </li>
                   ))}

@@ -10,7 +10,7 @@ import { variantBadgeWithFoil } from "@/lib/variant-utils";
 import { MAX_CARD_QTY } from "@/lib/config";
 import { itemQty, totalQty, type PlannedFlags, type StoreGroup } from "@/lib/optimiser/want-list";
 import { EditablePostageRow } from "./EditablePostageRow";
-import { useCardHover } from "./CardPreview";
+import { useCardHover } from "@/app/CardPreview";
 import { PrintingPicker } from "./PrintingPicker";
 
 /** What the last optimise changed about a card, as small warning chips. */
@@ -35,6 +35,7 @@ function CardRow({ item, planned }: { item: WantListItem; planned?: PlannedFlags
   const hover = useCardHover()(item.imageUri);
   const qty = itemQty(item);
   const badge = variantBadgeWithFoil(item);
+  const href = cardHref(item.cardSlug, item.cardId, undefined, item.printingId);
 
   function remove() {
     removeItem(item.id);
@@ -43,12 +44,12 @@ function CardRow({ item, planned }: { item: WantListItem; planned?: PlannedFlags
 
   return (
     <li className="flex gap-3 border-b border-subtle/60 px-3 py-2.5 last:border-0">
-      <span className="shrink-0" {...hover}><CardThumb uri={item.imageUri} className="w-9 object-cover" /></span>
+      <a href={href} aria-label={`View ${item.cardName} printing`} className="shrink-0" {...hover}><CardThumb uri={item.imageUri} className="w-9 object-cover" /></a>
 
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <a href={cardHref(item.cardSlug, item.cardId)} className="font-medium text-cream hover:text-accent" {...hover}>
+            <a href={href} className="font-medium text-cream hover:text-accent" {...hover}>
               {item.cardName}
             </a>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim">

@@ -10,6 +10,7 @@ import { cardHref, fmtAUD } from "@/lib/utils";
 import { track } from "@/lib/analytics";
 import { findWantedItem } from "@/lib/want-list-item";
 import { CardImage } from "@/app/CardImage";
+import { HeartIcon } from "@/app/HeartIcon";
 
 /**
  * Adds the tile's own listing — the cheapest one in its group — straight from the
@@ -18,11 +19,16 @@ import { CardImage } from "@/app/CardImage";
  * printing); printing and listing tiles name a printing, so they lock to it.
  */
 function AddToWantListButton({ tile, view }: { tile: SearchTile; view: SearchView }) {
-  const { addItem, items } = useWantList();
-  const added = Boolean(findWantedItem(items, tile.card_id, view === "card" ? null : tile.printing_id));
+  const { addItem, removeItem, items } = useWantList();
+  const wanted = findWantedItem(items, tile.card_id, view === "card" ? null : tile.printing_id);
+  const added = Boolean(wanted);
 
   function handleClick() {
-    if (added) return;
+    if (wanted) {
+      removeItem(wanted.id);
+      track("want-list-edit", { action: "remove", source: "search-v2" });
+      return;
+    }
     addItem(toWantListItem(
       {
         printingId: tile.printing_id,
@@ -51,12 +57,13 @@ function AddToWantListButton({ tile, view }: { tile: SearchTile; view: SearchVie
     <button
       onClick={handleClick}
       aria-pressed={added}
-      aria-label={added ? "In want list" : "Add to want list"}
+      aria-label={added ? "Remove from want list" : "Add to want list"}
+      title={added ? "Remove from want list" : "Add to want list"}
       className={`w-9 h-9 sm:w-7 sm:h-7 rounded flex items-center justify-center text-sm transition-colors shrink-0 ${
         added ? "bg-price/20 text-price" : "bg-muted text-cream-dim/40 hover:bg-price/20 hover:text-price"
       }`}
     >
-      {added ? "✓" : "+"}
+      <HeartIcon filled={added} />
     </button>
   );
 }
