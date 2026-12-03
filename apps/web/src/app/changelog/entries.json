@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-03",
+    "text": "The landing page now shows how many stores are scraped, how many cards are tracked, and when the next price update lands."
+  },
+  {
     "date": "2026-12-02",
     "text": "Printing search results now open the exact artwork and finish, with matching offers and visible foil overlays."
   },

@@ -123,7 +123,7 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
 export function variantLanguage(product: ShopifyProduct, variant: ShopifyVariant): string {
   const axis = product.options.findIndex(({ name }) => /^language$/i.test(name));
   const language = [variant.option1, variant.option2, variant.option3][axis];
-  const skuLocale = /-(\w{2})-(?:NF|FO|F|FOIL|ETCHED)-\d+$/i.exec(variant.sku ?? "")?.[1]
+  const skuLocale = /-(\w{2,3})-(?:NO|NF|FO|F|FOIL|ETCHED)-\d+$/i.exec(variant.sku ?? "")?.[1]
     ?? /^MTG-([A-Z]{2})-[A-Z0-9]{2,6}-\d/i.exec(variant.sku ?? "")?.[1];
   const names: Record<string, string> = { english: "en", japanese: "ja", jp: "ja", german: "de", french: "fr",
     italian: "it", spanish: "es", portuguese: "pt", korean: "ko", russian: "ru", "simplified chinese": "zhs", "traditional chinese": "zht" };

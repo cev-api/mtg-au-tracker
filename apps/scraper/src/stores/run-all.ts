@@ -104,9 +104,10 @@ export async function runStore(
    * scraper in Node's heap, and with STORE_CONCURRENCY stores in flight that is
    * enough to OOM the container. Postgres holds the uncommitted rows instead.
    */
-  const exactPrinting = scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+  const exactPrinting = scraper instanceof MtgMateScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
   await db.transaction(async (tx) => {
     // Retain disappeared listings as unavailable, with their last observed price/date.
+    // Sources seen again are covered by this scrape's match or unmatched record.
     await tx.execute(sql`CREATE TEMP TABLE previous_store_listings ON COMMIT DROP AS SELECT * FROM store_prices WHERE store_id = ${storeId}`);
     // Clear stale data from previous runs. Rolled back with everything else if
     // the scrape fails.
@@ -179,6 +180,11 @@ export async function runStore(
       WHERE NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
         AND fresh.printing_id = old.printing_id AND fresh.price_type = old.price_type
         AND fresh.condition IS NOT DISTINCT FROM old.condition)
+        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
+          AND fresh.url = old.url AND fresh.price_type = old.price_type
+          AND fresh.condition IS NOT DISTINCT FROM old.condition)
+        AND NOT EXISTS (SELECT 1 FROM unmatched_cards rejected WHERE rejected.store_id = old.store_id
+          AND rejected.source_url = old.url)
       ORDER BY old.printing_id, old.price_type, old.condition, old.scraped_at DESC
     `);
   });

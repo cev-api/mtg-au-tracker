@@ -252,38 +252,40 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
   // implied NM; inStock = true if any branch has stock.
   if (config.locationVariants) {
     type FinishKey = "nonfoil" | "foil" | "etched";
-    const groups = new Map<FinishKey, { price: string; inStock: boolean }>();
+    const groups = new Map<string, ScrapedCard>();
     for (const variant of product.variants) {
       const priceNum = parseFloat(variant.price);
       if (isNaN(priceNum) || priceNum <= 0) continue;
       const skuData = parseSkuData(variant.sku);
-      const isFoil = skuData.isFoil ?? /\bfoil\b/i.test(variant.title);
+      const isFoil = skuData.isFoil ?? (treatment === "silverscroll" || /\bfoil\b/i.test(variant.title));
       const isEtched = /\betched\b/i.test(variant.title);
       const finishKey: FinishKey = isEtched ? "etched" : isFoil ? "foil" : "nonfoil";
-      const existing = groups.get(finishKey);
+      const language = variantLanguage(product, variant);
+      const variantSet = skuData.setCode ?? setCode;
+      const variantCollector = skuData.collectorNumber ?? collectorNumber;
+      const key = JSON.stringify([variantSet, variantCollector, language, finishKey]);
+      const existing = groups.get(key);
       if (!existing) {
-        groups.set(finishKey, { price: variant.price, inStock: variant.available });
-      } else if (!existing.inStock && variant.available) {
-        existing.inStock = true;
+        groups.set(key, {
+          rawName: cardName,
+          setCode: variantSet,
+          setName,
+          collectorNumber: variantCollector,
+          language,
+          price: variant.price,
+          priceType: "sell",
+          condition: "NM",
+          isFoil: finishKey !== "nonfoil",
+          finish: finishKey,
+          treatment,
+          inStock: variant.available,
+          sourceUrl,
+        });
+      } else {
+        existing.inStock ||= variant.available;
       }
     }
-    for (const [finishKey, { price, inStock }] of groups) {
-      results.push({
-        rawName: cardName,
-        setCode,
-        setName,
-        collectorNumber,
-        price,
-        priceType: "sell",
-        condition: "NM",
-        isFoil: finishKey !== "nonfoil",
-        finish: finishKey,
-        treatment,
-        inStock,
-        sourceUrl,
-      });
-    }
-    return results;
+    return [...groups.values()];
   }
 
   for (const variant of product.variants) {
@@ -297,14 +299,14 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     const { condition, isFoil: variantFoil, finish: variantFinish } = parseVariant(variant, product.options);
     if (condition !== "NM") continue;
 
-    const variantSku = config.strictMatching ? parseSkuData(variant.sku) : null;
+    const variantSku = parseSkuData(variant.sku);
     const scryfallSku = config.titleFormat === "pipe-printing"
       ? /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::(foil|etched))?$/i.exec(variant.sku ?? "")
       : null;
     if (config.titleFormat === "pipe-printing" && !scryfallSku) continue;
-    const isFoil = titleFoil ?? (config.strictMatching
-      ? variantSku?.isFoil ?? (variantFoil || tagFoil === true)
-      : skuFoil ?? tagFoil ?? variantFoil);
+    const isFoil = titleFoil ?? (treatment === "silverscroll" || (config.strictMatching
+      ? variantSku.isFoil ?? (variantFoil || tagFoil === true)
+      : skuFoil ?? tagFoil ?? variantFoil));
     // For all-in-title stores, etched finish is declared in the title via
     // "(Foil Etched)" treatment rather than a variant option.
     const titleEtched = config.titleFormat === "all-in-title" &&
@@ -318,9 +320,9 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       rawName: cardName,
       language: variantLanguage(product, variant),
       ...(scryfallSku ? { scryfallId: scryfallSku[1].toLowerCase() } : {}),
-      setCode: variantSku?.setCode ?? setCode,
+      setCode: config.strictMatching ? variantSku.setCode ?? setCode : setCode ?? variantSku.setCode,
       setName,
-      collectorNumber: variantSku?.collectorNumber ?? collectorNumber,
+      collectorNumber: config.strictMatching ? variantSku.collectorNumber ?? collectorNumber : collectorNumber ?? variantSku.collectorNumber,
       price: priceNum.toFixed(2),
       priceType: "sell",
       condition,
