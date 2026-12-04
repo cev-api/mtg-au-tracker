@@ -19,6 +19,8 @@ import { runScryfallImport } from "./scryfall/bulk-import.js";
 import { runAllStores } from "./stores/run-all.js";
 import { runEbayImport } from "./ebay/ebay-import.js";
 import { computeMarketStats, refreshSetCardDaily } from "./market/compute-market-stats.js";
+import { refreshPrintingDaily } from "./market/refresh-printing-daily.js";
+import { pruneDelistedListings } from "./market/prune-delisted-listings.js";
 import { logger } from "./lib/logger.js";
 
 const log = logger.child({ component: "scheduler" });
@@ -68,10 +70,21 @@ async function main(): Promise<void> {
   }, cronOptions);
 
   cron.schedule(CRON_MARKET, async () => {
-    // set_card_daily first, and deliberately outside the MARKET_STATS_ENABLED gate:
-    // it is the one incremental pass, and the card detail price chart reads it.
+    // Retention cleanup and both daily summaries stay outside MARKET_STATS_ENABLED.
+    // The card charts read summaries rather than triggering raw-history queries.
     // computeMarketStats() below still self-gates, so the expensive whole-table
     // pass stays paused.
+    try {
+      await pruneDelistedListings();
+    } catch (err) {
+      log.error({ err }, "Delisted offer cleanup failed");
+    }
+    try {
+      await refreshPrintingDaily();
+    } catch (err) {
+      log.error({ err }, "printing_price_daily refresh failed");
+    }
+
     log.info("Market cron — refreshing set_card_daily");
     try {
       await refreshSetCardDaily();

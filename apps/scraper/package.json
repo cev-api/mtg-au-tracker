@@ -15,6 +15,7 @@
     "test:ebay:browse": "tsx src/ebay/browse-client.ts",
     "seed": "tsx src/seed.ts",
     "refresh:card-aggregates": "tsx src/market/refresh-card-aggregates-cli.ts",
+    "refresh:printing-daily": "tsx src/market/refresh-printing-daily-cli.ts",
     "rebuild:card-listings": "tsx src/market/card-listings-cli.ts",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",

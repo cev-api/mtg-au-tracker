@@ -27,7 +27,8 @@ export type CardPriceHistory = {
 /**
  * Price history for the card detail chart.
  *
- * Reads set_card_daily, the nightly pre-aggregate, rather than price_history itself.
+ * Reads set_card_daily for overall charts and printing_price_daily for exact
+ * printing charts, rather than price_history itself.
  * price_history holds one row per printing per store per day — ~89M rows across 19GB
  * of monthly partitions — so drawing ~160 points meant fetching every raw row behind
  * them. Measured on prod for Counterspell (100 printings): 126,262 physical reads and
@@ -39,17 +40,14 @@ export type CardPriceHistory = {
  */
 export async function getCardPriceHistory(cardId: string, printingId: string | null = null): Promise<CardPriceHistory> {
   if (printingId !== null) {
-    // An exact ID includes the finish suffix. Keep it intact so foil/etched prices
-    // never merge with the non-foil version. This uses the printing_id indexes,
-    // unlike aggregating the raw history for every printing of a card.
+    // Finish suffixes stay intact. A missing rollup returns an empty series;
+    // requests never fall back to raw history, even on a cold cache.
     const rows = await sql<{ date: string; price: string }[]>`
-      SELECT ph.recorded_at::text AS date, MIN(ph.price_aud::numeric)::text AS price
-      FROM price_history ph
-      WHERE ph.printing_id = ${printingId}
-        AND ph.price_type = 'sell'
-        AND EXISTS (SELECT 1 FROM printings p WHERE p.id = ph.printing_id AND p.card_id = ${cardId})
-      GROUP BY ph.recorded_at
-      ORDER BY ph.recorded_at
+      SELECT daily.recorded_at::text AS date, daily.min_price::text AS price
+      FROM printing_price_daily daily
+      JOIN printings p ON p.id = daily.printing_id
+      WHERE daily.printing_id = ${printingId} AND p.card_id = ${cardId}
+      ORDER BY daily.recorded_at
     `;
     return {
       aggregate: rows.map((row) => ({ date: row.date, price: Number(row.price) })),

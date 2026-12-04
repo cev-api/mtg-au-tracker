@@ -14,6 +14,9 @@ describe("card history scope", () => {
     ]);
     const history = await getCardPriceHistory("riker", "printing-519_foil");
     expect(query.mock.calls[0].slice(1)).toEqual(["printing-519_foil", "riker"]);
+    const statement = query.mock.calls[0][0].join("?");
+    expect(statement).toContain("FROM printing_price_daily");
+    expect(statement).not.toContain("FROM price_history");
     expect(history).toEqual({
       aggregate: [{ date: "2026-11-29", price: 60.48 }, { date: "2026-12-02", price: 51 }],
       bySet: [],
