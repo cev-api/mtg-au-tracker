@@ -154,7 +154,7 @@ describe("Level 0 — set_collector", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result.matchType).toBe("unmatched");
   });
 
@@ -254,7 +254,7 @@ describe("Level 1 — exact", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 
@@ -317,7 +317,7 @@ describe("Level 2 — name_foil", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 });
@@ -337,7 +337,7 @@ describe("Level 3 — name_only", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 
@@ -353,7 +353,7 @@ describe("Level 3 — name_only", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null }); // multiple nonfoil tarmogoyf candidates
   });
 });
@@ -435,7 +435,7 @@ describe("Level 4 — front_face", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 });
@@ -493,7 +493,7 @@ describe("Level 6 — unmatched", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result.matchType).toBe("unmatched");
     expect(result.printingId).toBeNull();
     expect(result.confidence).toBe(0);
@@ -533,7 +533,7 @@ describe("treatment filtering", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 
@@ -632,7 +632,7 @@ describe("treatment filtering", () => {
       inStock: true,
       sourceUrl: "https://example.com",
       setName: null,
-    });
+    }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 });
@@ -663,5 +663,21 @@ describe("localized listings without collector numbers", () => {
     expect(matcher.match(foil).printingId).toBeNull();
     expect(matcher.match({ ...foil, treatment: "silverscroll" }).printingId).toBe("silver-scroll");
     expect(matcher.match({ ...foil, collectorNumber: "116", treatment: "silverscroll" }).printingId).toBeNull();
+  });
+});
+
+describe("matching policy scope", () => {
+  const listing: ScrapedCard = { rawName: "Tarmogoyf", setCode: "fst", setName: null, collectorNumber: null,
+    isFoil: false, price: "1", priceType: "sell", condition: "NM", inStock: true, sourceUrl: "https://example.test" };
+  it("preserves fallback matching at existing stores while strict stores reject ambiguity", () => {
+    expect(matcher.match(listing).printingId).toBe("tgoyf-fst-nf");
+    expect(matcher.match(listing, true).printingId).toBeNull();
+  });
+  it("uses the normal printing when an existing store has a bad collector number", () => {
+    expect(matcher.match({ ...listing, collectorNumber: "999" }).printingId).toBe("tgoyf-fst-nf");
+    expect(matcher.match({ ...listing, collectorNumber: "999" }, true).printingId).toBeNull();
+  });
+  it("never falls from a localized listing into the legacy English pipeline", () => {
+    expect(matcher.match({ ...listing, language: "ja" }).printingId).toBeNull();
   });
 });

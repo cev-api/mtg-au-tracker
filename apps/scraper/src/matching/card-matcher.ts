@@ -9,7 +9,8 @@
  *        store's collector number can be wrong (Raptor once listed Strike It Rich
  *        as MH2 #12, which is Esper Sentinel), and the name is the cross-check.
  *
- *   1–3. Match a unique printing using name, set, language, finish and treatment.
+ *   1–3. Strict stores require a unique printing using name, set, language,
+ *        finish and treatment. Existing stores retain their best-match pipeline.
  *
  *   4. Front-face — DFC front face name (e.g. "Delver of Secrets") (confidence 0.65→0.5)
  *   5. Fuzzy      — Levenshtein distance ≤ 2 on normalised name    (confidence 0.5+)
@@ -48,6 +49,8 @@ export interface MatchResult {
 
 interface IndexEntry {
   printingId: string;
+  collectorNumber: string;
+  isFoil: boolean;
   language: string;
   setCode: string;
   finish: "nonfoil" | "foil" | "etched";
@@ -179,6 +182,8 @@ export class CardMatcher {
 
     const entry: IndexEntry = {
       printingId: id,
+      collectorNumber,
+      isFoil,
       language,
       setCode,
       finish: resolvedFinish,
@@ -207,6 +212,7 @@ export class CardMatcher {
    * Returns the best match found, or { printingId: null, matchType: "unmatched" }.
    */
   match(card: ScrapedCard, exactPrinting = false): MatchResult {
+    if (!exactPrinting && (card.language ?? "en") === "en" && !card.scryfallId) return this.matchLegacy(card);
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
     const setAliases: Record<string, string> = {
@@ -297,6 +303,140 @@ export class CardMatcher {
     if (bestCandidates.length !== 1) return unmatched;
     return { printingId: bestCandidates[0].printingId, matchType: "fuzzy", confidence: 1 - bestDist * 0.2 };
   }
+
+  private matchLegacy(card: ScrapedCard): MatchResult {
+    if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
+
+    const resolvedSetCode = card.setCode
+      ?? (card.setName ? (this.setNameIndex.get(normalizeSetName(card.setName)) ?? null) : null);
+
+    const normalizedName = normalizeName(stripVariant(card.rawName));
+
+    // ── L0: set + collector + finish ─────────────────────────────────────────
+    // A hit whose name disagrees is held back rather than discarded: it only loses
+    // if the name identifies some other card below. Listings titled by flavour name
+    // alone ("Godzilla, King of the Monsters" for Zilortha) name nothing in the
+    // index — printings carry no flavor_name — so the collector number is then the
+    // best evidence we have.
+    let disputedHit: string | null = null;
+    if (resolvedSetCode && card.collectorNumber) {
+      const cardFinish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
+      const setKey = `${resolvedSetCode}:${card.collectorNumber}:${cardFinish}:en`;
+      const hit = this.setCollectorIndex.get(setKey);
+      if (hit) {
+        // Distance ≤ 2 tolerates store typos/punctuation, same as the fuzzy fallback.
+        // Whole-word containment covers listings that prefix a flavour name to the
+        // real one ("Tidus, Zanarkand Fayth Thrasios, Triton Hero") and DFCs listed
+        // by front face. "foil" is dropped from both sides: stores inject it mid-name
+        // ("Herald of Eternal Foil Dawn"), and it can't be stripped at parse time
+        // because some real names contain it ("Lavinia, Foil to Conspiracy").
+        const scraped = withoutFoil(normalizedName);
+        const indexed = withoutFoil(hit.nameKey);
+        const front = hit.frontKey && withoutFoil(hit.frontKey);
+        const nameAgrees = levenshteinDistance(scraped, indexed) <= 2
+          || ` ${scraped} `.includes(` ${indexed} `)
+          || (front !== null && ` ${scraped} `.includes(` ${front} `));
+        if (nameAgrees) {
+          return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1.0 };
+        }
+        disputedHit = hit.entry.printingId;
+      }
+    }
+
+    const result = this.matchByName(card, normalizedName, resolvedSetCode);
+    if (disputedHit) {
+      if (result.printingId) {
+        log.debug(
+          { set: resolvedSetCode, collector_number: card.collectorNumber, scraped_name: normalizedName },
+          "Collector number points at a different card — using name match",
+        );
+        return result;
+      }
+      return { printingId: disputedHit, matchType: "set_collector", confidence: 0.9 };
+    }
+    return result;
+  }
+
+  /** Name-driven levels: exact name, DFC front face, then fuzzy. */
+  private matchByName(card: ScrapedCard, normalizedName: string, resolvedSetCode: string | null): MatchResult {
+    // ── Name lookup ───────────────────────────────────────────────────────────
+    const byName = this.nameIndex.get(normalizedName)?.filter((e) => e.language === "en");
+
+    if (byName?.length) {
+      return this.eliminationMatch(byName, card, resolvedSetCode, "exact", "name_foil");
+    }
+
+    // ── Front-face fallback (DFC) ─────────────────────────────────────────────
+    const byFrontFace = this.frontFaceIndex.get(normalizedName)?.filter((e) => e.language === "en");
+    if (byFrontFace?.length) {
+      return this.eliminationMatch(byFrontFace, card, resolvedSetCode, "front_face", "front_face");
+    }
+
+    // ── Fuzzy fallback (Levenshtein ≤ 2) ─────────────────────────────────────
+    let bestDist = 3;
+    let bestCandidates: IndexEntry[] | null = null;
+    for (const [key, entries] of this.nameIndex) {
+      if (Math.abs(key.length - normalizedName.length) >= bestDist) continue;
+      const dist = levenshteinDistance(normalizedName, key);
+      if (dist < bestDist) {
+        const english = entries.filter((e) => e.language === "en");
+        if (!english.length) continue;
+        bestDist = dist;
+        bestCandidates = english;
+      }
+    }
+    if (bestCandidates) {
+      const byFoil = card.finish
+        ? bestCandidates.filter((c) => c.finish === card.finish)
+        : bestCandidates.filter((c) => c.isFoil === card.isFoil);
+      const match = byFoil.sort(byCollectorNumber)[0] ?? bestCandidates.sort(byCollectorNumber)[0];
+      return { printingId: match.printingId, matchType: "fuzzy", confidence: Math.max(0.5, 1 - bestDist * 0.2) };
+    }
+
+    return { printingId: null, matchType: "unmatched", confidence: 0 };
+  }
+
+  /**
+   * Elimination pipeline: narrow a candidate pool using every available signal,
+   * never zeroing out. Returns the best match with a confidence score.
+   *
+   * matchTypeWithSet / matchTypeWithoutSet control what matchType is reported
+   * so callers can distinguish exact (name+set) from front_face paths.
+   */
+  private eliminationMatch(
+    candidates: IndexEntry[],
+    card: ScrapedCard,
+    resolvedSetCode: string | null,
+    matchTypeWithSet: MatchResult["matchType"],
+    matchTypeWithoutSet: MatchResult["matchType"],
+  ): MatchResult {
+    const initial = candidates.length;
+    let pool = [...candidates].sort(byCollectorNumber);
+
+    // 1. Narrow by set
+    const setApplied = resolvedSetCode !== null;
+    if (setApplied) {
+      pool = narrow(pool, (e) => e.setCode === resolvedSetCode);
+    }
+
+    // 2. Narrow by finish/foil
+    pool = narrow(pool, card.finish
+      ? (e) => e.finish === card.finish
+      : (e) => e.isFoil === card.isFoil,
+    );
+
+    // 3. Narrow by treatment (borderless / showcase / extendedart / fullart)
+    const treatment = card.treatment;
+    if (treatment) {
+      pool = narrow(pool, byTreatment(treatment));
+    }
+
+    const final = pool.length;
+    const matchType = setApplied ? matchTypeWithSet : matchTypeWithoutSet === "front_face" ? "front_face" : (final === 1 ? "name_foil" : "name_only");
+    const confidence = scoreConfidence(initial, final, { set: setApplied, treatment: treatment !== undefined });
+
+    return { printingId: pool[0].printingId, matchType, confidence };
+  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -318,4 +458,39 @@ function byTreatment(treatment: string): (e: IndexEntry) => boolean {
     if (treatment === "silverscroll") return e.promoTypes.includes("silverscroll");
     return true; // unknown treatment → don't filter
   };
+}
+
+function byCollectorNumber(a: IndexEntry, b: IndexEntry): number {
+  const an = parseInt(a.collectorNumber, 10);
+  const bn = parseInt(b.collectorNumber, 10);
+  if (isNaN(an) && isNaN(bn)) return 0;
+  if (isNaN(an)) return 1;
+  if (isNaN(bn)) return -1;
+  return an - bn;
+}
+
+/**
+ * Apply filter to candidates — if the result would be empty, return the
+ * original pool unchanged. This ensures we never zero out by over-filtering.
+ */
+function narrow(candidates: IndexEntry[], filter: (e: IndexEntry) => boolean): IndexEntry[] {
+  const filtered = candidates.filter(filter);
+  return filtered.length > 0 ? filtered : candidates;
+}
+
+
+function scoreConfidence(
+  initial: number,
+  final: number,
+  signals: { set: boolean; treatment: boolean },
+): number {
+  if (final === 1) {
+    if (signals.set) return 1.0;   // set+finish narrowed to a unique printing — unambiguous
+    if (signals.treatment) return 0.95; // treatment alone narrowed without set
+    return 0.85; // name + finish uniquely identified one printing, no set signal
+  }
+  // Multiple candidates remain — grade by reduction and signals used
+  if (signals.set) return final <= 3 ? 0.75 : 0.65;
+  const reduction = 1 - final / initial;
+  return Math.max(0.5, 0.6 + reduction * 0.1);
 }

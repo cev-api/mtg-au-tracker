@@ -25,6 +25,7 @@ async function main() {
   }
 
   for (const store of stores) {
+    let legacyMatched = 0, strictMatched = 0, legacyOnly = 0, changedPrinting = 0;
     const config = { id: store.id, baseUrl: store.baseUrl, ...store.shopify! };
     const start = performance.now();
     try {
@@ -55,7 +56,13 @@ async function main() {
           seen.add(product.id);
           variants += product.variants.length;
           for (const card of mapProduct(product, config)) {
-            const result = matcher.match(card, config.strictMatching);
+            const legacy = matcher.match(card, false);
+            const strict = matcher.match(card, true);
+            if (legacy.printingId) legacyMatched++;
+            if (strict.printingId) strictMatched++;
+            if (legacy.printingId && !strict.printingId) legacyOnly++;
+            if (legacy.printingId && strict.printingId && legacy.printingId !== strict.printingId) changedPrinting++;
+            const result = config.strictMatching ? strict : legacy;
             if (result.printingId) {
               matched++;
               if (card.inStock) inStockMatched++;
@@ -70,7 +77,8 @@ async function main() {
         }
       }
       console.log(JSON.stringify({ store: store.id, products: seen.size, variants, matched, unmatched,
-        inStockMatched, seconds: Number(((performance.now() - start) / 1000).toFixed(2)), examples }));
+        inStockMatched, legacyMatched, strictMatched, legacyOnly, changedPrinting,
+        seconds: Number(((performance.now() - start) / 1000).toFixed(2)), examples }));
     } catch (error) {
       console.error(JSON.stringify({ store: store.id, error: String(error) }));
       process.exitCode = 1;
