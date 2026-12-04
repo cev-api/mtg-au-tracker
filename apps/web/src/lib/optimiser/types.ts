@@ -143,7 +143,8 @@ export type Unavailable = {
   /**
    * "no-listings": nothing in stock anywhere. "no-match": in stock, but not in a
    * printing, condition or store the prefs allow. "short": not enough
-   * copies — `missing` of them couldn't be filled.
+   * copies — `missing` of them couldn't be filled. "unknown-postage": matching
+   * offers exist, but no delivered price can be calculated for them.
    */
   reason: "no-listings" | "no-match" | "short" | "unknown-postage";
   missing: number;
