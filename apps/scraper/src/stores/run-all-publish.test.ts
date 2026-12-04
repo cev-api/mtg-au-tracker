@@ -65,7 +65,7 @@ beforeEach(() => {
   state.stores = [];
 });
 
-describe("publishing completed stores", () => {
+describe("publishing completed lanes", () => {
   it("makes a finished store visible while another lane is still scraping", async () => {
     const slow = deferred();
     state.stores = [{ id: "fast" }, { id: "slow" }];
@@ -73,13 +73,13 @@ describe("publishing completed stores", () => {
     register("slow", () => slow.promise);
     const run = runAllStores();
     try {
-      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("store:fast"));
-      expect(state.rebuild).not.toHaveBeenCalledWith("store:slow");
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("lane:pool"));
+      expect(state.rebuild).not.toHaveBeenCalledWith("lane:long");
     } finally {
       slow.resolve();
       await run;
     }
-    expect(state.rebuild).toHaveBeenCalledWith("store:slow");
+    expect(state.rebuild).toHaveBeenCalledWith("lane:long");
   });
 
   it("serializes publication when stores in both lanes finish together", async () => {
@@ -99,7 +99,7 @@ describe("publishing completed stores", () => {
       await run;
     }
     expect(state.refresh).toHaveBeenCalledTimes(2);
-    expect(state.rebuild.mock.calls).toEqual([["store:fast"], ["store:slow"]]);
+    expect(state.rebuild.mock.calls).toEqual([["lane:pool"], ["lane:long"]]);
   });
 
   it("does not publish a failed store transaction", async () => {
@@ -107,6 +107,20 @@ describe("publishing completed stores", () => {
     register("fast");
     register("failed", async () => { throw new Error("upstream unavailable"); });
     await runAllStores();
-    expect(state.rebuild.mock.calls).toEqual([["store:fast"]]);
+    expect(state.rebuild.mock.calls).toEqual([["lane:pool"]]);
   });
+  it("rebuilds only once for several stores in the same lane", async () => {
+    state.stores = [{ id: "one" }, { id: "two" }, { id: "three" }];
+    for (const store of state.stores) register(store.id);
+    await runAllStores();
+    expect(state.rebuild.mock.calls).toEqual([["lane:pool"]]);
+  });
+
+  it("does not rebuild an entirely failed lane", async () => {
+    state.stores = [{ id: "failed" }];
+    register("failed", async () => { throw new Error("unavailable"); });
+    await runAllStores();
+    expect(state.rebuild).not.toHaveBeenCalled();
+  });
+
 });

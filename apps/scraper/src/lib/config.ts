@@ -84,6 +84,12 @@ export const MARKET_STATS_ENABLED = process.env.MARKET_STATS_ENABLED === "true";
  */
 export const SET_CARD_DAILY_RETENTION_DAYS = positiveIntEnv("SET_CARD_DAILY_RETENTION_DAYS", 365);
 
+/** Delisted offers expire after this many days since the store last supplied them. */
+export const DELISTED_LISTING_RETENTION_DAYS = positiveIntEnv("DELISTED_LISTING_RETENTION_DAYS", 30);
+
+/** Bounds the derived exact-printing history table, including foil and etched finishes. */
+export const PRINTING_DAILY_RETENTION_DAYS = positiveIntEnv("PRINTING_DAILY_RETENTION_DAYS", 90);
+
 // ── Batch processing ─────────────────────────────────────────────────────────
 
 /** Shared batch size for all DB bulk inserts (store prices, history, printings) */
