@@ -48,9 +48,13 @@ describe.skipIf(!url)("Shopify replacement transaction", () => {
 
     const prices = () => db.select().from(schema.storePrices).where(eq(schema.storePrices.storeId, storeId));
     const history = () => db.select().from(schema.priceHistory).where(eq(schema.priceHistory.storeId, storeId));
+    const recent = new Date(Date.now() - 24 * 60 * 60 * 1000);
     await db.insert(schema.storePrices).values({ printingId: printing.id, storeId,
       priceAud: "1.20", condition: "LP", priceType: "sell", inStock: true,
-      url: "https://example.test/removed", scrapedAt: new Date("2020-01-01T00:00:00Z") });
+      url: "https://example.test/removed", scrapedAt: recent });
+    await db.insert(schema.storePrices).values({ printingId: printing.id, storeId,
+      priceAud: "2.00", condition: "MP", priceType: "sell", inStock: false,
+      url: "https://example.test/expired", scrapedAt: new Date("2020-01-01T00:00:00Z") });
     try {
       await runStore(storeId, new FixtureScraper(false), matcher);
       await runStore(storeId, new FixtureScraper(false), matcher);
@@ -58,7 +62,7 @@ describe.skipIf(!url)("Shopify replacement transaction", () => {
       const snapshots = await history();
       expect(before).toHaveLength(2);
       expect(before.find((row) => row.condition === "NM")).toMatchObject({ printingId: printing.id, priceAud: "0.80", inStock: true });
-      expect(before.find((row) => row.condition === "LP")).toMatchObject({ priceAud: "1.20", inStock: false, scrapedAt: new Date("2020-01-01T00:00:00Z") });
+      expect(before.find((row) => row.condition === "LP")).toMatchObject({ priceAud: "1.20", inStock: false, scrapedAt: recent });
       expect(snapshots).toHaveLength(1);
       await expect(runStore(storeId, new FixtureScraper(true), matcher)).rejects.toThrow("second collection unavailable");
       expect(await prices()).toEqual(before);

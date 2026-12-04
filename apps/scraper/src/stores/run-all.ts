@@ -21,7 +21,7 @@
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
 import { db, schema } from "../lib/db.js";
-import { BATCH_SIZE, STORE_CONCURRENCY } from "../lib/config.js";
+import { BATCH_SIZE, STORE_CONCURRENCY, DELISTED_LISTING_RETENTION_DAYS } from "../lib/config.js";
 import { todayISO, matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher } from "../matching/card-matcher.js";
 import { MtgMateScraper } from "./mtgmate.js";
@@ -177,7 +177,8 @@ export async function runStore(
       SELECT DISTINCT ON (old.printing_id, old.price_type, old.condition)
         old.printing_id, old.store_id, old.price_aud, old.shipping_aud, old.price_type, old.condition, false, old.url, old.scraped_at
       FROM previous_store_listings old
-      WHERE NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
+      WHERE old.scraped_at >= CURRENT_TIMESTAMP - ${DELISTED_LISTING_RETENTION_DAYS}::int * INTERVAL '1 day'
+        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
         AND fresh.printing_id = old.printing_id AND fresh.price_type = old.price_type
         AND fresh.condition IS NOT DISTINCT FROM old.condition)
         AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
@@ -285,27 +286,23 @@ export async function runAllStores(): Promise<void> {
     "Starting store scrapes",
   );
 
-  // Publish each committed store without waiting for every other store in its lane.
-  // Chain refreshes across both lanes so table rebuilds cannot run concurrently.
+  // Publish once per completed lane. Serialize the two full-table rebuilds if
+  // both lanes finish together, without holding the fast pool behind CrystalCommerce.
   let refreshChain = Promise.resolve();
-  const scrapeAndPublish = async (storeId: string): Promise<StoreHealth> => {
-    const health = await scrapeStore(storeId, matcher);
-    if (health.issue !== "error") {
-      refreshChain = refreshChain.then(() => refreshPrices(`store:${storeId}`));
+  const publishLane = async (lane: string, health: StoreHealth[]) => {
+    if (health.length > 0) logLaneDone(lane, health);
+    if (health.some((store) => store.issue !== "error")) {
+      refreshChain = refreshChain.then(() => refreshPrices(`lane:${lane}`));
       await refreshChain;
     }
     return health;
   };
-
   const [poolHealth, longHealth] = await Promise.all([
-    mapWithConcurrency(poolStores, STORE_CONCURRENCY, (store) => scrapeAndPublish(store.id))
-      .then((health) => { logLaneDone("pool", health); return health; }),
+    mapWithConcurrency(poolStores, STORE_CONCURRENCY, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishLane("pool", health)),
     // One at a time: each CrystalCommerce store already runs CC_CONCURRENCY requests wide.
-    mapWithConcurrency(longStores, 1, (store) => scrapeAndPublish(store.id))
-      .then((health) => {
-        if (health.length > 0) logLaneDone("long", health);
-        return health;
-      }),
+    mapWithConcurrency(longStores, 1, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishLane("long", health)),
   ]);
 
   logLaneDone("all", [...poolHealth, ...longHealth]);
@@ -347,8 +344,8 @@ function logLaneDone(lane: string, health: StoreHealth[]): void {
 
 /**
  * store_prices has just been rewritten, so the card-row price aggregates the search
- * page reads are now stale by exactly one scrape. Runs after each committed store, so
- * prices reach search without waiting for the rest of either lane.
+ * page reads are now stale by exactly one scrape. Runs after each completed lane, so
+ * the fast pool does not wait for the long-running stores.
  * Deliberately not inside computeMarketStats() and not behind MARKET_STATS_ENABLED —
  * it reads store_prices, never price_history, which is what that flag holds back.
  *
