@@ -9,7 +9,7 @@ export function EditablePostageRow({
   isOverride,
   onSave,
 }: {
-  amount: number;
+  amount: number | null;
   isOverride: boolean;
   onSave: (amount: number | null) => void;
 }) {
@@ -17,7 +17,7 @@ export function EditablePostageRow({
   const [draft, setDraft] = useState("");
 
   function startEdit() {
-    setDraft(String(amount));
+    setDraft(amount === null ? "" : String(amount));
     setEditing(true);
   }
 
@@ -69,7 +69,7 @@ export function EditablePostageRow({
         title="Click to edit postage"
         className="flex items-center gap-1 bg-muted border border-accent-border rounded px-1.5 py-0.5 hover:border-accent-light/50 hover:text-cream-dim transition-colors cursor-pointer"
       >
-        {amount === 0 ? "Postage: free (in-store)" : `Postage: ${fmtAUD(amount)}`}
+        {amount === null ? "Postage unknown — enter amount or pickup" : amount === 0 ? "Postage: free (in-store)" : `Postage: ${fmtAUD(amount)}`}
         {isOverride && <span className="ml-1 text-[9px] text-accent-light/60">·edited</span>}
       </button>
       {!isOverride && (

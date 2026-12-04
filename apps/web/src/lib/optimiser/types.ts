@@ -70,7 +70,7 @@ export const DEFAULT_PREFS: Prefs = {
 export type StoreInfo = {
   storeId: string;
   storeName: string;
-  /** Flat postage per order. null = postage is per item (eBay), carried on each offer. */
+  /** Flat postage per order. null = use known per-item postage, otherwise postage is unknown. */
   flatCents: Cents | null;
   /** Order subtotal (cards only) at which the flat postage is waived. null = never. */
   freeOverCents: Cents | null;
@@ -114,12 +114,15 @@ export type PlanStore = {
   units: PlanUnit[];
   subtotalCents: Cents;
   postageCents: Cents;
+  /** The amount excludes postage that has not been supplied; never a complete total. */
+  postageUnknown?: true;
   postageWaived: boolean;
   /** How much more to spend here for free postage; null when there's no threshold or it's met. */
   freeShippingGapCents: Cents | null;
 };
 
 export type PlanTotals = {
+  postageUnknown?: true;
   cardsCents: Cents;
   postageCents: Cents;
   totalCents: Cents;
@@ -142,7 +145,7 @@ export type Unavailable = {
    * printing, condition or store the prefs allow. "short": not enough
    * copies — `missing` of them couldn't be filled.
    */
-  reason: "no-listings" | "no-match" | "short";
+  reason: "no-listings" | "no-match" | "short" | "unknown-postage";
   missing: number;
 };
 

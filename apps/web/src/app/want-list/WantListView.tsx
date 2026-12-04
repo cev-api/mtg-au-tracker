@@ -24,6 +24,7 @@ import { useOptimiser } from "./useOptimiser";
 const UNAVAILABLE_REASON: Record<Unavailable["reason"], string> = {
   "no-listings": "not in stock anywhere",
   "no-match": "none in stock that match your preferences",
+  "unknown-postage": "postage unknown; enter a postage amount or choose in-store pickup",
   // Also what a store cap or unticked stores produce, so it names the stores, not stock.
   short: "not enough copies at the stores this plan can use",
 };
@@ -125,10 +126,11 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
     optimise(changePrefs({ maxStores: n }, "max-stores"));
   }
 
-  // A store's flat postage, the user's override first; null (no rate) means per item, as the optimiser reads it.
+  // Overrides also work for stores without a registered rate, including pickup at $0.
   const flatCents = (storeId: string) => {
-    if (rates[storeId] == null) return null;
-    return toCents(storeShippingOverrides[storeId] ?? rates[storeId]!);
+    if (storeId === EBAY_STORE_ID) return null;
+    const rate = storeShippingOverrides[storeId] ?? rates[storeId];
+    return rate == null ? null : toCents(rate);
   };
   // The last optimise, only while it still describes the list.
   const current = fresh ? optimised : null;
@@ -148,14 +150,15 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
 
   const summary = (
     <>
+              {totals.postageUnknown && <p className="mb-2 text-xs text-cream-dim">Some postage is unknown. Enter a store rate or choose in-store pickup below; eBay offers need postage from each seller.</p>}
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="text-xl font-bold text-price">
-                      {totals.estimated ? "~" : ""}{fmtCents(totals.totalCents)}
+                      {totals.postageUnknown ? "≥" : totals.estimated ? "~" : ""}{fmtCents(totals.totalCents)}
                     </span>
                     <span className="text-sm text-cream-dim">
-                      {plural(totals.storeCount, "store")} · postage {fmtCents(totals.postageCents)}
+                      {plural(totals.storeCount, "store")} · {totals.postageUnknown ? "some postage unknown" : `postage ${fmtCents(totals.postageCents)}`}
                     </span>
                   </div>
                   <p className="text-xs text-cream-dim">

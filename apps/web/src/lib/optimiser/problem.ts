@@ -2,6 +2,7 @@
 // indexed form the search works on. Everything that decides *which* listings a
 // line may use lives here, so the search never has to know about prefs.
 
+import { flatPostage, hasKnownPostage } from "./postage";
 import { isKnownCondition } from "@mtg-au/shared";
 import { mapListingRow, type StoreListingRow } from "../store-listing";
 import { toCents, type Cents, type OptimiseLine, type Offer, type Prefs, type StoreInfo, type Unavailable } from "./types";
@@ -94,8 +95,7 @@ export function buildProblem(
 ): Problem {
   const stores = storeList;
   const storeIndex = new Map(stores.map((s, i) => [s.storeId, i]));
-  const flat = stores.map((s) =>
-    s.flatCents === null ? null : (prefs.postageOverrides[s.storeId] ?? s.flatCents));
+  const flat = stores.map((s) => flatPostage(s, prefs));
 
   const offers: Offer[] = [];
   const offerIndex = new Map<Offer, number>();
@@ -118,9 +118,10 @@ export function buildProblem(
   const unavailable: Unavailable[] = [];
   for (const line of lines) {
     const all = (offersByCard.get(line.cardId) ?? []).filter((o) => storeIndex.has(o.storeId));
-    const eligible = all.filter((o) => isEligible(o, line, prefs));
+    const matching = all.filter((o) => isEligible(o, line, prefs));
+    const eligible = matching.filter((o) => hasKnownPostage(o, stores[storeIndex.get(o.storeId)!], prefs));
     if (eligible.length === 0) {
-      const reason = all.length === 0 ? "no-listings" : "no-match";
+      const reason = all.length === 0 ? "no-listings" : matching.length > 0 ? "unknown-postage" : "no-match";
       unavailable.push({ lineId: line.lineId, cardId: line.cardId, cardName: line.cardName, reason, missing: line.qty });
       continue;
     }

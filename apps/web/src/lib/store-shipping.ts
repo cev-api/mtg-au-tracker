@@ -1,7 +1,7 @@
 import sql from "@/lib/db";
 import { CACHE_REVALIDATE_HOUR } from "@/lib/config";
 
-/** A store with prices on the site. `perItem`: no flat rate, so each listing ships separately (eBay). */
+/** A store with prices on the site. `perItem` identifies eBay's separate deliveries. */
 export type StoreSummary = { id: string; name: string; perItem: boolean };
 
 type Stores = { rates: Record<string, number | null>; enabled: StoreSummary[]; expiresAt: number };
@@ -24,7 +24,7 @@ async function read(): Promise<Stores> {
   }
   const enabled = rows
     .filter((r) => r.scraper_enabled)
-    .map((r) => ({ id: r.id, name: r.name, perItem: r.flat_shipping_aud === null }));
+    .map((r) => ({ id: r.id, name: r.name, perItem: r.id === "ebay_au" }));
   return { rates, enabled, expiresAt: Date.now() + CACHE_REVALIDATE_HOUR * 1000 };
 }
 
@@ -44,8 +44,8 @@ async function load(): Promise<Stores> {
 /**
  * Flat-rate postage per store (AUD), from stores.flat_shipping_aud — seeded from
  * STORE_REGISTRY in apps/scraper/src/stores/stores.config.ts, the single source
- * of truth for store registration. null means postage is per item (eBay, whose
- * shipping comes back on each price row instead).
+ * of truth for store registration. null means no order rate is known. eBay may
+ * instead supply postage on each listing; otherwise Optimise needs an override.
  */
 export async function getStoreShippingRates(): Promise<Record<string, number | null>> {
   return (await load()).rates;
