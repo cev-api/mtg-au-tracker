@@ -65,8 +65,8 @@ export type StoreGroup = Omit<PlanStore, "units"> & { items: WantListItem[]; est
 
 /**
  * The list grouped by the store each item is bought from. `flatCents` is a
- * store's flat postage (the user's override, else its rate); null means postage
- * is per item, the same rule the optimiser uses. Until Optimise runs this is an
+ * store's flat postage (the user's override, else its rate); null uses any known
+ * per-item postage and flags missing amounts. Until Optimise runs this is an
  * estimate — no free-shipping thresholds — and the page swaps in the plan's
  * exact postage when it has one.
  */
@@ -77,7 +77,8 @@ export function listStores(items: WantListItem[], flatCents: (storeId: string) =
     if (!store) {
       const flat = item.storeId ? flatCents(item.storeId) : null;
       store = {
-        storeId: item.storeId, storeName: item.storeName, kind: flat === null ? "per-item" : "flat", items: [],
+        storeId: item.storeId, storeName: item.storeName,
+        kind: flat === null && (!item.storeId || item.storeId === "ebay_au") ? "per-item" : "flat", items: [],
         subtotalCents: 0, postageCents: flat ?? 0, postageWaived: false, freeShippingGapCents: null, estimated: true,
       };
       stores.set(item.storeId, store);
@@ -85,7 +86,10 @@ export function listStores(items: WantListItem[], flatCents: (storeId: string) =
     const qty = itemQty(item);
     store.items.push(item);
     store.subtotalCents += qty * toCents(item.priceAud);
-    if (store.kind === "per-item") store.postageCents += qty * toCents(item.shippingAud ?? 0);
+    if (flatCents(item.storeId) === null) {
+      if (item.shippingAud == null) store.postageUnknown = true;
+      else store.postageCents += qty * toCents(item.shippingAud);
+    }
   }
   return [...stores.values()];
 }
@@ -100,7 +104,7 @@ export function withPlan(stores: StoreGroup[], plan: OptimiseResponse | null): S
   return stores.map((s) => {
     const p = byId.get(s.storeId);
     return p
-      ? { ...s, postageCents: p.postageCents, postageWaived: p.postageWaived, freeShippingGapCents: p.freeShippingGapCents, estimated: false }
+      ? { ...s, postageUnknown: p.postageUnknown, postageCents: p.postageCents, postageWaived: p.postageWaived, freeShippingGapCents: p.freeShippingGapCents, estimated: false }
       : s;
   });
 }
@@ -110,8 +114,9 @@ export function withPlan(stores: StoreGroup[], plan: OptimiseResponse | null): S
  * including cards the plan left where they were. `estimated` if any store's postage is.
  * eBay isn't counted as a store, as the optimiser doesn't.
  */
-export function listTotals(stores: StoreGroup[]): { totalCents: Cents; postageCents: Cents; storeCount: number; estimated: boolean } {
+export function listTotals(stores: StoreGroup[]): { totalCents: Cents; postageCents: Cents; storeCount: number; estimated: boolean; postageUnknown?: true } {
   return {
+    ...(stores.some((s) => s.postageUnknown) ? { postageUnknown: true as const } : {}),
     totalCents: stores.reduce((sum, s) => sum + s.subtotalCents + s.postageCents, 0),
     postageCents: stores.reduce((sum, s) => sum + s.postageCents, 0),
     storeCount: stores.filter((s) => s.kind === "flat").length,

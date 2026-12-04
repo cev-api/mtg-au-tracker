@@ -6,6 +6,7 @@
 // costed with the client's postage rule, against live prices costed with the
 // server's. Both sides here are today's prices through one function.
 
+import { flatPostage } from "./postage";
 import { isKnownCondition } from "@mtg-au/shared";
 import { sameListing, type Problem } from "./problem";
 import type { SolveResult } from "./search";
@@ -42,14 +43,15 @@ export function assemblePlan(purchases: Purchase[], stores: StoreInfo[], prefs: 
   const planStores: PlanStore[] = [...groups].map(([storeId, units]) => {
     const store = byId.get(storeId)!;
     const subtotalCents = units.reduce((sum, u) => sum + u.qty * u.offer.priceCents, 0);
-    if (store.flatCents === null) {
+    const flat = flatPostage(store, prefs);
+    if (flat === null) {
       return {
         storeId, storeName: store.storeName, kind: "per-item", units, subtotalCents,
         postageCents: units.reduce((sum, u) => sum + u.qty * (u.offer.shippingCents ?? 0), 0),
+        ...(units.some((u) => u.offer.shippingCents === null) ? { postageUnknown: true as const } : {}),
         postageWaived: false, freeShippingGapCents: null,
       };
     }
-    const flat = prefs.postageOverrides[storeId] ?? store.flatCents;
     const freeOver = store.freeOverCents;
     const postageWaived = freeOver !== null && flat > 0 && subtotalCents >= freeOver;
     return {
@@ -73,6 +75,7 @@ export function assemblePlan(purchases: Purchase[], stores: StoreInfo[], prefs: 
   return {
     stores: planStores,
     totals: {
+      ...(planStores.some((s) => s.postageUnknown) ? { postageUnknown: true as const } : {}),
       cardsCents,
       postageCents,
       totalCents: cardsCents + postageCents,
@@ -137,7 +140,8 @@ export function buildResponse(args: {
   const unitsWanted = lines.reduce((sum, l) => sum + l.qty, 0);
   const plan = assemblePlan(purchases, p.stores, prefs, unitsWanted);
   const current = repriceCurrent(lines, offersByCard, p.stores, prefs);
-  const comparable = current.missing.length === 0 && plan.totals.unitsFilled === unitsWanted;
+  const comparable = !current.totals.postageUnknown && !plan.totals.postageUnknown
+    && current.missing.length === 0 && plan.totals.unitsFilled === unitsWanted;
 
   return {
     plan,
