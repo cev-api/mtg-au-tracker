@@ -164,7 +164,7 @@ export const stores = pgTable("stores", {
   baseUrl: text("base_url").notNull(),
   scraperEnabled: boolean("scraper_enabled").notNull().default(false),
   logoUrl: text("logo_url"),                               // custom logo URL; null falls back to favicon service
-  flatShippingAud: text("flat_shipping_aud"),              // flat postage estimate; null = per-item/unknown (e.g. eBay)
+  flatShippingAud: text("flat_shipping_aud"),              // null = unknown order rate; eBay may supply per-item postage
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -376,6 +376,17 @@ export const setCardDaily = pgTable(
     index("set_card_daily_card_id_idx").on(table.cardId, table.recordedAt),
   ]
 );
+
+// Exact-printing chart data. The scraper aggregates daily sell prices once;
+// the web app reads this bounded table and never scans raw price_history.
+export const printingPriceDaily = pgTable("printing_price_daily", {
+  printingId: text("printing_id").notNull().references(() => printings.id),
+  recordedAt: date("recorded_at").notNull(),
+  minPrice: numeric("min_price").notNull(),
+}, (table) => [
+  uniqueIndex("printing_price_daily_unique_idx").on(table.printingId, table.recordedAt),
+  index("printing_price_daily_date_idx").on(table.recordedAt),
+]);
 
 // Probe-cache state for scrapers that discover a large candidate key set and must
 // HTTP-probe each one (MTG Mate set codes, CrystalCommerce category slugs). One row

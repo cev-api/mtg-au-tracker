@@ -162,6 +162,13 @@
       "when": 1796306408643,
       "tag": "0022_tearful_wasp",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796421600000,
+      "tag": "0023_printing_price_daily",
+      "breakpoints": true
     }
   ]
 }
