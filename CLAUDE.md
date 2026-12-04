@@ -416,7 +416,7 @@ Listing-grained search with a filter sidebar (store, set, condition, finish, tre
 - Prices table: flat rows (printing × store), filter dropdowns, pagination
 - Set symbols: Scryfall SVGs tinted by rarity, `❖` fallback for missing
 - Row hover changes card image to that printing's art
-- Price history chart: an exact printing selection loads its own daily minimum sell prices from `price_history`, preserving the finish suffix. Without a selection, area chart (overall) + line chart **per set** use `set_card_daily`, streamed behind `<Suspense>` via `PriceChartSection.tsx` and cached with the page. Selected history loads separately in `PrintingPriceHistory` from `/api/cards/price-history`, hourly cached by card ID and full printing ID with ownership validation. Loading/errors never substitute overall prices for a selected printing.
+- Price history chart: an exact printing selection loads its own daily minimum sell prices from `printing_price_daily`, preserving the finish suffix. Without a selection, area chart (overall) + line chart **per set** use `set_card_daily`, streamed behind `<Suspense>` via `PriceChartSection.tsx` and cached with the page. Selected history loads separately in `PrintingPriceHistory` from `/api/cards/price-history`, hourly cached by card ID and full printing ID with ownership validation. Loading/errors never substitute overall prices for a selected printing.
 
 ### Want List (`apps/web/src/app/want-list/WantListView.tsx`)
 - Route: `/want-list`, context: `src/app/WantListContext.tsx`, badge: `src/app/WantListBadge.tsx`
@@ -539,7 +539,7 @@ and every image hits the home server. Hotlinked, a search tile was an 80–160KB
   400MB (`maximumDiskCacheSize`), inside prod's 512m tmpfs.
 
 ### `apps/web/src/lib/store-shipping.ts`
-`getStoreShippingRates()` — flat-rate postage per store (AUD), keyed by `store_id`, read from `stores.flat_shipping_aud` (seeded from `STORE_REGISTRY` in `stores.config.ts`) and cached in memory for an hour. Fallback when a store_prices row doesn't supply `shipping_aud`. eBay is `null` (per-item shipping).
+`getStoreShippingRates()` — flat-rate postage per store (AUD), keyed by `store_id`, read from `stores.flat_shipping_aud` (seeded from `STORE_REGISTRY` in `stores.config.ts`) and cached in memory for an hour. Fallback when a store_prices row doesn't supply `shipping_aud`. A `null` order rate is unknown; eBay may provide postage on each listing. Unknown postage is not free: Optimise excludes those offers until a rate or pickup override is supplied, and saved-list totals with unknown postage show a lower bound rather than a complete delivered price.
 
 ---
 
@@ -654,7 +654,7 @@ Any AU MTG store running Shopify can be added with a config change only — no n
    ```ts
    {
      id: "store_id", name: "Store Name", baseUrl: "https://store.com.au", scraperEnabled: true, logoUrl: null,
-     flatShippingAud: 6.50, // null if postage varies per item
+     flatShippingAud: 6.50, // null if unknown; Optimise needs known postage or an override
      shopify: { collectionHandle: "magic-the-gathering-singles" },
    }
    ```
@@ -822,11 +822,29 @@ Consequences worth remembering:
 - **The chart is also streamed rather than awaited.** `page.tsx` renders from `printings` +
   `store_prices` (3ms warm) and the chart arrives behind a `<Suspense>` boundary
   (`PriceChartSection.tsx`), so a slow history query can never again hold the whole page.
-- **Anything new that needs per-set history should extend this table, not re-query
-  `price_history`.** The exact-printing chart is the narrow exception: it probes the
-  `printing_id` indexes for one ID including its finish, guarded by card ownership.
-  Measured for Riker #519 foil: 20 raw rows, 15ms execution. Never expand this query
-  to all printings of a card; retain `set_card_daily` for the overall/per-set view.
+- **The web app never reads raw `price_history`.** Exact-printing charts use
+  `printing_price_daily` (migration 0023), keyed by full printing ID and date, with
+  ownership validation. The market cron refreshes it outside `MARKET_STATS_ENABLED`,
+  one raw-history date/partition at a time. It retains 90 days by default
+  (`PRINTING_DAILY_RETENTION_DAYS`). Normal first refresh builds yesterday/today;
+  later runs resume from the newest summary and revisit yesterday for late stores.
+  Missing summary data stays empty instead of falling back to raw history.
+- **Historical backfill is explicit and bounded.** After migrating, run
+  `pnpm --filter @mtg-au/scraper refresh:printing-daily` for recent days, or append
+  a day count (for example `30`) for a deliberate backfill within retention. Each
+  date commits separately, so interruption preserves completed work. Do not run a
+  full backfill as part of a web request or schema migration.
+- **Delisted offers expire.** A successful store transaction retains disappeared
+  offers only within `DELISTED_LISTING_RETENTION_DAYS` (default 30) of their last
+  observation. The market cron also prunes old out-of-stock offers at disabled or
+  failing stores. A listing still supplied by the store gets a fresh observation;
+  raw price history is retained.
+- **Matching policies are store-scoped.** Existing English stores keep the original
+  best-match fallback pipeline. Strict stores require an unambiguous exact printing;
+  localized and Scryfall-ID listings never fall back to English guesses. The
+  read-only `check:shopify` command reports both policies on the same sample,
+  including `legacyOnly` dropouts and changed printing IDs. Sample counts measure
+  compatibility, not whether every fallback is correct.
 
 ---
 
