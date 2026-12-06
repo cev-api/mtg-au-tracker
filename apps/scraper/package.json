@@ -92,6 +92,7 @@
     "check:shopify": "tsx src/stores/check-shopify.ts",
     "check:good-games": "tsx src/stores/check-shopify.ts good_games good_games_north good_games_adelaide good_games_morley good_games_modbury good_games_greensborough --secret-lair",
     "check:card-critter": "tsx src/stores/check-card-critter.ts",
+    "scrape:grandjgames": "tsx src/stores/run-store.ts grand_j_games",
     "compute:market-stats": "tsx src/market/compute-market-stats.ts",
     "refresh:set-card-daily": "tsx src/market/refresh-set-card-daily.ts",
     "test": "vitest run",

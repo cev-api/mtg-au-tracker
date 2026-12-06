@@ -29,6 +29,7 @@ import { MtgMateScraper } from "./mtgmate.js";
 import { CardtasticScraper } from "./cardtastic.js";
 import { SinglesCatalogueScraper } from "./singles-catalogues.js";
 import { CardCritterScraper } from "./cardcritter.js";
+import { GrandJGamesScraper } from "./grandjgames.js";
 import { ShopifyScraper } from "./shopify.js";
 import { CrystalCommerceScraper } from "./crystalcommerce.js";
 import { shopifyStores, crystalCommerceStores } from "./stores.config.js";
@@ -51,6 +52,7 @@ export const SCRAPERS: Record<string, () => BaseScraper> = {
   decked_out_gaming: () => new SinglesCatalogueScraper("decked_out_gaming"),
   warhold: () => new SinglesCatalogueScraper("warhold"),
   card_critter: () => new CardCritterScraper(),
+  grand_j_games: () => new GrandJGamesScraper(),
   ...Object.fromEntries(
     shopifyStores().map((config) => [config.id, () => new ShopifyScraper(config)])
   ),
