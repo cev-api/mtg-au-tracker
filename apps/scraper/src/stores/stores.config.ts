@@ -278,6 +278,12 @@ export const STORE_REGISTRY: StoreConfig[] = [
     flatShippingAud: 11.0,
   },
   {
+    // Bespoke BigCommerce scraper (grandjgames.ts), registered in run-all.ts.
+    // $6.50 is an estimate — their shipping page names no rate (Dec 2026).
+    id: "grand_j_games", name: "Grand J Games", baseUrl: "https://grandjgames.com", scraperEnabled: true, logoUrl: null,
+    flatShippingAud: 6.50,
+  },
+  {
     // Repaired origin. Enabled only after exact-SKU fixture and local database checks.
     id: "mtg_singles_aus", name: "MTG Singles Australia", baseUrl: "https://www.mtgsinglesaustralia.com", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
@@ -556,6 +562,16 @@ export function shopifyStores(): ShopifyStoreConfig[] {
     (s): s is StoreConfig & { shopify: NonNullable<StoreConfig["shopify"]> } =>
       s.scraperEnabled && s.shopify !== undefined
   ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.shopify }));
+}
+
+/**
+ * A registered store's base URL, without a trailing slash. For the bespoke scrapers
+ * (MTG Mate, Cardtastic, Grand J Games), so the URL lives only in STORE_REGISTRY.
+ */
+export function storeBaseUrl(id: string): string {
+  const store = STORE_REGISTRY.find((s) => s.id === id);
+  if (!store) throw new Error(`No store "${id}" in STORE_REGISTRY`);
+  return store.baseUrl.replace(/\/+$/, "");
 }
 
 /** Registry entries that are scraped via the generic CrystalCommerce scraper. Disabled stores excluded — see shopifyStores(). */

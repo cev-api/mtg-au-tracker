@@ -33,6 +33,8 @@ vi.mock("./stores.config.js", () => ({
   STORE_REGISTRY: [],
   shopifyStores: () => [],
   crystalCommerceStores: () => [{ id: "slow" }],
+  // Bespoke scrapers read their origin through this helper (upstream refactor).
+  storeBaseUrl: (id: string) => `https://${id}.test`,
 }));
 vi.mock("../market/refresh-card-aggregates.js", () => ({ refreshCardPrices: state.refresh }));
 vi.mock("../market/card-listings.js", () => ({ rebuildCardListings: state.rebuild }));
