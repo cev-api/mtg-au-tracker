@@ -24,8 +24,11 @@ import { db, schema } from "../lib/db.js";
 import { BATCH_SIZE, STORE_CONCURRENCY, DELISTED_LISTING_RETENTION_DAYS } from "../lib/config.js";
 import { todayISO, matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher } from "../matching/card-matcher.js";
+import { matchSourceCard } from "../matching/match-source-card.js";
 import { MtgMateScraper } from "./mtgmate.js";
 import { CardtasticScraper } from "./cardtastic.js";
+import { SinglesCatalogueScraper } from "./singles-catalogues.js";
+import { CardCritterScraper } from "./cardcritter.js";
 import { ShopifyScraper } from "./shopify.js";
 import { CrystalCommerceScraper } from "./crystalcommerce.js";
 import { shopifyStores, crystalCommerceStores } from "./stores.config.js";
@@ -44,6 +47,10 @@ const log = logger.child({ component: "run-all" });
 export const SCRAPERS: Record<string, () => BaseScraper> = {
   mtg_mate: () => new MtgMateScraper(),
   cardtastic: () => new CardtasticScraper(),
+  magic_hothub: () => new SinglesCatalogueScraper("magic_hothub"),
+  decked_out_gaming: () => new SinglesCatalogueScraper("decked_out_gaming"),
+  warhold: () => new SinglesCatalogueScraper("warhold"),
+  card_critter: () => new CardCritterScraper(),
   ...Object.fromEntries(
     shopifyStores().map((config) => [config.id, () => new ShopifyScraper(config)])
   ),
@@ -104,7 +111,7 @@ export async function runStore(
    * scraper in Node's heap, and with STORE_CONCURRENCY stores in flight that is
    * enough to OOM the container. Postgres holds the uncommitted rows instead.
    */
-  const exactPrinting = scraper instanceof MtgMateScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+  const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper || scraper instanceof CardCritterScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
   await db.transaction(async (tx) => {
     // Retain disappeared listings as unavailable, with their last observed price/date.
     // Sources seen again are covered by this scrape's match or unmatched record.
@@ -139,7 +146,7 @@ export async function runStore(
 
     for await (const card of scraper.scrapeAll()) {
       total++;
-      const result = exactPrinting ? matcher.match(card, true) : matcher.match(card);
+      const result = matchSourceCard(matcher, card, exactPrinting);
 
       byMatchType[result.matchType] = (byMatchType[result.matchType] ?? 0) + 1;
 
@@ -166,7 +173,7 @@ export async function runStore(
     }
 
     // A new strict store returning no verifiable printing must not replace its inventory.
-    if (exactPrinting && matched === 0) throw new Error(`No verified printings for ${storeId}; inventory retained`);
+    if (exactPrinting && matched === 0 && !(scraper instanceof CardCritterScraper && scraper.confirmedEmpty)) throw new Error(`No verified printings for ${storeId}; inventory retained`);
 
     // Final flush
     await flushPrices();

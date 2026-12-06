@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { CardMatcher } from "../matching/card-matcher.js";
+import { matchSourceCard } from "../matching/match-source-card.js";
 import {
   buildProductQuery, COLLECTION_QUERY, GRAPHQL_VARIANT_LIMIT, parseCollectionPage, parseProductsPage,
   PRODUCTS_QUERY, storefrontUrl, type CollectionResponse, type StorefrontResponse,
@@ -10,7 +11,8 @@ import { mapProduct } from "./shopify.js";
 import { STORE_REGISTRY } from "./stores.config.js";
 
 async function main() {
-  const ids = process.argv.slice(2);
+  const secretLair = process.argv.includes("--secret-lair");
+  const ids = process.argv.slice(2).filter((arg) => arg !== "--secret-lair");
   const stores = STORE_REGISTRY.filter((store) => ids.includes(store.id) && store.shopify);
   if (!ids.length || stores.length !== new Set(ids).size) {
     throw new Error("Supply one or more registered Shopify store IDs");
@@ -30,12 +32,16 @@ async function main() {
     const start = performance.now();
     try {
       const handles = config.collectionHandles ?? (config.collectionHandle ? [config.collectionHandle] : []);
-      const scopes = handles.length ? handles.map((handle) => ({ handle })) :
+      const scopes: ({ handle: string } | { query: string })[] = handles.length ? handles.map((handle) => ({ handle })) :
         (config.productTypes ?? [null]).map((type) => ({ query: buildProductQuery(type) }));
+      if (secretLair) {
+        for (const type of config.productTypes ?? []) scopes.push({ query: `${buildProductQuery(type)} AND title:"Secret Lair"` });
+      }
       const seen = new Set<number>();
       let variants = 0, matched = 0, unmatched = 0, inStockMatched = 0;
       const examples: object[] = [];
       for (const scope of scopes) {
+        if (seen.size) await new Promise((resolve) => setTimeout(resolve, 1_000));
         const response = await fetch(storefrontUrl(config.baseUrl), {
           method: "POST",
           headers: { "Content-Type": "application/json", "User-Agent": "ScryMarket (Shopify compatibility check)" },
@@ -57,7 +63,7 @@ async function main() {
           variants += product.variants.length;
           for (const card of mapProduct(product, config)) {
             const legacy = matcher.match(card, false);
-            const strict = matcher.match(card, true);
+            const strict = matchSourceCard(matcher, card, true);
             if (legacy.printingId) legacyMatched++;
             if (strict.printingId) strictMatched++;
             if (legacy.printingId && !strict.printingId) legacyOnly++;
@@ -76,7 +82,7 @@ async function main() {
           }
         }
       }
-      console.log(JSON.stringify({ store: store.id, products: seen.size, variants, matched, unmatched,
+      console.log(JSON.stringify({ store: store.id, products: seen.size, variants, rejected: variants - matched - unmatched, matched, unmatched,
         inStockMatched, legacyMatched, strictMatched, legacyOnly, changedPrinting,
         seconds: Number(((performance.now() - start) / 1000).toFixed(2)), examples }));
     } catch (error) {

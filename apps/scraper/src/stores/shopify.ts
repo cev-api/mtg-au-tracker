@@ -189,10 +189,28 @@ const DIALECT_PARSERS: Partial<Record<NonNullable<ShopifyStoreConfig["titleForma
   "set-slash-collector": parseSetSlashCollectorTitle,
 };
 
+// Catalogue set labels vary by case ("Commander: FINAL FANTASY" vs
+// "Commander: Final Fantasy"), so compare them case-insensitively and cache the
+// lower-cased view per alias table rather than rebuilding it per product.
+const aliasCache = new WeakMap<Record<string, string>, Record<string, string>>();
+function lookupAlias(aliases: Readonly<Record<string, string>> | undefined, name: string | null): string | undefined {
+  if (!aliases || !name) return undefined;
+  const direct = aliases[name];
+  if (direct !== undefined) return direct;
+  const key = aliases as Record<string, string>;
+  let lower = aliasCache.get(key);
+  if (!lower) {
+    lower = Object.fromEntries(Object.entries(aliases).map(([label, code]) => [label.toLowerCase(), code]));
+    aliasCache.set(key, lower);
+  }
+  return lower[name.toLowerCase()];
+}
+
 export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig): ScrapedCard[] {
   const baseUrl = config.baseUrl;
 
   if (config.productTypes && !config.productTypes.includes(product.product_type)) return [];
+  if (config.requiredTags && !config.requiredTags.every((tag) => product.tags.includes(tag))) return [];
   // The title parsers strip "(Art Series)" off the name, so check before they run.
   if (isTokenOrEmblem(product) || ART_CARD.test(product.title)) return [];
 
@@ -207,7 +225,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
 
   const parseDialect = config.titleFormat ? DIALECT_PARSERS[config.titleFormat] : undefined;
   const catalogue = parseCatalogueTitle(product, config.titleFormat);
-  if (!catalogue && (config.titleFormat === "retailer-catalogue" || config.titleFormat === "pipe-printing" || config.titleFormat === "variant-code" || config.titleFormat === "bracket-code")) return [];
+  if (!catalogue && (config.titleFormat === "retailer-catalogue" || config.titleFormat === "pipe-printing" || config.titleFormat === "variant-code" || config.titleFormat === "bracket-code" || config.titleFormat === "out-of-action" || config.titleFormat === "sku-printing")) return [];
   if (catalogue) {
     ({ cardName, setCode, setName, collectorNumber, titleFoil, titleFinish } = catalogue);
     dialectTreatment = catalogue.treatment;
@@ -318,9 +336,12 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
 
     results.push({
       rawName: cardName,
+      ...(config.reskinNameSuffix && cardName.includes(" // ") ? { alternateName: cardName.split(" // ").at(-1)!.trim() } : {}),
+      ...(config.sourceNameCleanup ? { sourceNameCleanup: true as const } : {}),
+      ...(config.genericSetNames?.includes(setName ?? "") ? { resolveSetFromCollector: true as const } : {}),
       language: variantLanguage(product, variant),
       ...(scryfallSku ? { scryfallId: scryfallSku[1].toLowerCase() } : {}),
-      setCode: config.strictMatching ? variantSku.setCode ?? setCode : setCode ?? variantSku.setCode,
+      setCode: (config.strictMatching ? variantSku.setCode ?? setCode ?? lookupAlias(config.setAliases, setName) : setCode ?? variantSku.setCode ?? lookupAlias(config.setAliases, setName)) ?? null,
       setName,
       collectorNumber: config.strictMatching ? variantSku.collectorNumber ?? collectorNumber : collectorNumber ?? variantSku.collectorNumber,
       price: priceNum.toFixed(2),

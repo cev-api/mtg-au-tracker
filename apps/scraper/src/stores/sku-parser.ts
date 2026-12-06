@@ -50,12 +50,25 @@ export function parseSkuData(sku: string | null | undefined): SkuData {
   }
 
   // ScryPOS: MTG-LANG-SET-COLLECTOR-FINISH-CONDITION, e.g. MTG-EN-SOA-34-NO-1.
-  const scrypos = /^MTG-[A-Z]{2}-([A-Z0-9]{2,6})-(\d+[a-z]?)-(NO|NF|FO|F|ETCHED)-\d+$/i.exec(sku);
+  // Some stores add a printing sub-number: MTG-EN-MH2-289-001-NO-1.
+  const scrypos = /^MTG-[A-Z]{2}-([A-Z0-9]{2,6})-(\d+[a-z]?)(?:-\d+)?-(NO|NF|FO|F|ETCHED)-\d+$/i.exec(sku);
   if (scrypos) {
     return {
       setCode: scrypos[1].toLowerCase(),
       collectorNumber: scrypos[2].toLowerCase().replace(/^0+(?=\d)/, ""),
       isFoil: !/^(NO|NF)$/i.test(scrypos[3]),
+    };
+  }
+
+  // Hololuck singles: MTG-SIN-SET-COLLECTOR, with an optional two-letter
+  // treatment marker on the end ("MTG-SIN-TLA-349SC", "MTG-SIN-TLA-306BL").
+  // Those markers are not part of Scryfall's collector number.
+  const hololuck = /^MTG-SIN-([A-Z0-9]{2,6})-(\d{1,4})([a-z]?)(?:-?(?:BL|SC|EA|FA|SF|GF|RF))?$/i.exec(sku);
+  if (hololuck) {
+    return {
+      setCode: hololuck[1].toLowerCase(),
+      collectorNumber: (hololuck[2] + hololuck[3]).toLowerCase().replace(/^0+(?=\d)/, ""),
+      isFoil: null,
     };
   }
 

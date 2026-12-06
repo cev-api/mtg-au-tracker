@@ -285,7 +285,14 @@ export abstract class BaseScraper implements StoreScraper {
   // then the status, so a Cloudflare interstitial is still recognised whatever
   // status it arrives with — while a bare 503 from an overloaded origin is
   // treated as retryable instead of as a block.
-  protected async fetchTextPlain(url: string, accept: string, postBody?: string): Promise<string> {
+  /** Sequential, retry-aware HTML access with no browser/challenge fallback. */
+  protected async fetchHtmlDirect(url: string, userAgent = USER_AGENT): Promise<string> {
+    await this.rateLimit();
+    try { return await this.withRetry(url, () => this.fetchTextPlain(url, "text/html", undefined, userAgent)); }
+    finally { this.lastRequestAt = Date.now(); }
+  }
+
+  protected async fetchTextPlain(url: string, accept: string, postBody?: string, userAgent = USER_AGENT): Promise<string> {
     // Node's fetch() has no default timeout: a server that accepts the
     // connection and then never responds hangs the whole scrape forever.
     // Matches the 30s used on the Playwright paths.
@@ -293,7 +300,7 @@ export abstract class BaseScraper implements StoreScraper {
       method: postBody === undefined ? "GET" : "POST",
       body: postBody,
       headers: {
-        "User-Agent": USER_AGENT,
+        "User-Agent": userAgent,
         Accept: accept,
         // These pages are ~380KB of HTML that gzip to ~49KB. undici sets this
         // by default, but pinning it keeps the win if that ever changes.

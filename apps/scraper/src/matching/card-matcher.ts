@@ -49,6 +49,7 @@ export interface MatchResult {
 
 interface IndexEntry {
   printingId: string;
+  flavorName: string | null;
   collectorNumber: string;
   isFoil: boolean;
   language: string;
@@ -97,6 +98,7 @@ export class CardMatcher {
         borderColor: schema.printings.borderColor,
         frameEffects: schema.printings.frameEffects,
         promoTypes: schema.printings.promoTypes,
+        flavorName: schema.printings.flavorName,
         cardName: schema.cards.name,
       })
       .from(schema.printings)
@@ -115,6 +117,7 @@ export class CardMatcher {
         row.cardName,
         row.language ?? "en",
         row.promoTypes ?? [],
+        row.flavorName,
       );
     }
 
@@ -138,6 +141,7 @@ export class CardMatcher {
     borderColor?: string | null;
     frameEffects?: string[];
     promoTypes?: string[];
+    flavorName?: string | null;
     cardName: string;
     language?: string;
   }[]): void {
@@ -154,6 +158,7 @@ export class CardMatcher {
         row.cardName,
         row.language ?? "en",
         row.promoTypes ?? [],
+        row.flavorName ?? null,
       );
     }
   }
@@ -170,6 +175,7 @@ export class CardMatcher {
     cardName: string,
     language = "en",
     promoTypes: string[] = [],
+    flavorName: string | null = null,
   ): void {
     const resolvedFinish = finish ?? (isFoil ? "foil" : "nonfoil");
     const nameKey = normalizeName(cardName);
@@ -182,6 +188,7 @@ export class CardMatcher {
 
     const entry: IndexEntry = {
       printingId: id,
+      flavorName,
       collectorNumber,
       isFoil,
       language,
@@ -302,6 +309,51 @@ export class CardMatcher {
     }
     if (bestCandidates.length !== 1) return unmatched;
     return { printingId: bestCandidates[0].printingId, matchType: "fuzzy", confidence: 1 - bestDist * 0.2 };
+  }
+
+  /** Opt-in conversion for a source's generic promo category, never name-only. */
+  matchSourceCollector(card: ScrapedCard): MatchResult {
+    const unmatched: MatchResult = { printingId: null, matchType: "unmatched", confidence: 0 };
+    if (!card.resolveSetFromCollector || card.setCode || !card.collectorNumber) return unmatched;
+    const key = normalizeName(stripVariant(card.rawName));
+    const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
+    const family = (entry: IndexEntry) => {
+      if (card.setName === "Prerelease Cards") return entry.promoTypes.includes("prerelease");
+      if (card.setName === "Buy-A-Box Promos") return entry.promoTypes.includes("buyabox");
+      if (card.setName === "FNM Promos") return /^f(?:\d{2}|nm)$/.test(entry.setCode);
+      if (card.setName === "Game Day & Store Championship Promos") return entry.promoTypes.some((p) => /^(gameday|storechampionship)$/.test(p));
+      return false;
+    };
+    const candidates = (this.nameIndex.get(key) ?? this.frontFaceIndex.get(key) ?? []).filter((entry) =>
+      entry.collectorNumber.toLowerCase() === card.collectorNumber!.toLowerCase() &&
+      entry.language === (card.language ?? "en") && entry.finish === finish &&
+      family(entry) &&
+      (!card.treatment || byTreatment(card.treatment)(entry)));
+    if (candidates.length !== 1) return unmatched;
+    return this.match({ ...card, setCode: candidates[0].setCode, setName: null }, true);
+  }
+
+  /** Good Games catalogue spelling differences; never a name-only/fuzzy match. */
+  matchCatalogueName(card: ScrapedCard): MatchResult {
+    const unmatched: MatchResult = { printingId: null, matchType: "unmatched", confidence: 0 };
+    if (!card.sourceNameCleanup || !card.collectorNumber || isArtCard(card)) return unmatched;
+    const set = card.setCode ?? (card.setName ? this.setNameIndex.get(normalizeSetName(card.setName)) : null);
+    if (!set) return unmatched;
+    const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
+    const target = this.setCollectorIndex.get(`${set}:${card.collectorNumber}:${finish}:${card.language ?? "en"}`);
+    if (!target) return unmatched;
+    // Verified catalogue suffixes are metadata, including Bob Ross land titles.
+    // Apostrophes may be omitted by the source ("Garruks", "Cant", "Smugglers").
+    const compact = (name: string) => normalizeName(name).replace(/\s/g, "");
+    const names = [card.rawName, ...(card.alternateName ? card.rawName.split(" // ") : [])];
+    const expected = [target.nameKey, ...(target.frontKey ? [target.frontKey] : [])];
+    if (target.entry.flavorName) expected.push(normalizeName(target.entry.flavorName), normalizeName(`${target.entry.flavorName} ${target.nameKey}`));
+    const clean = (name: string) => name
+      .replace(/\s+(?:Extended Art|Borderless)(?:\s+(?:Surge\s+)?Foil)?$/i, "")
+      .replace(/\s+Stained Glass$/i, "")
+      .replace(/\s+(?:\d+\s+)?Bob Ross$/i, "");
+    const key = expected.find((candidate) => names.some((name) => compact(clean(name)) === compact(candidate)));
+    return key ? this.match({ ...card, rawName: target.nameKey, setCode: set, setName: null }, true) : unmatched;
   }
 
   private matchLegacy(card: ScrapedCard): MatchResult {
