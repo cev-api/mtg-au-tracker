@@ -1,0 +1,43 @@
+User-Agent: Googlebot
+User-Agent: Googlebot-Image
+User-Agent: Storebot-Google
+Allow: /
+Allow: /api/media/file/
+Disallow: /admin
+Disallow: /api/
+Disallow: /account
+Disallow: /shop/confirmation
+
+User-Agent: *
+Allow: /
+Allow: /api/media/file/
+Disallow: /admin
+Disallow: /api/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /account
+Disallow: /shop/confirmation
+
+User-Agent: GPTBot
+User-Agent: ChatGPT-User
+User-Agent: OAI-SearchBot
+User-Agent: ClaudeBot
+User-Agent: Claude-User
+User-Agent: anthropic-ai
+User-Agent: PerplexityBot
+User-Agent: Perplexity-User
+User-Agent: Google-Extended
+User-Agent: Applebot-Extended
+User-Agent: meta-externalagent
+User-Agent: cohere-ai
+User-Agent: Bytespider
+Allow: /
+Allow: /api/media/file/
+Disallow: /admin
+Disallow: /api/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /account
+Disallow: /shop/confirmation
+
+Sitemap: https://cardcritter.com.au/sitemap.xml

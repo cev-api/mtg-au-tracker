@@ -1,9 +1,38 @@
 import { extractTreatment, stripVariant } from "@mtg-au/shared";
+import { parseSkuData } from "../sku-parser.js";
 import type { DialectTitleResult, ShopifyProduct, ShopifyVariant } from "../shopify-types.js";
 import type { ShopifyStoreConfig } from "../stores.config.js";
 
 export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStoreConfig["titleFormat"]): DialectTitleResult | null {
   const title = product.title.trim();
+  if (format === "sku-printing") {
+    // Stores like Hololuck carry set and collector only in the SKU
+    // (MTG-SIN-TLA-77) while the title wraps the name in emoji and set prose.
+    const sku = parseSkuData(product.variants[0]?.sku);
+    if (!sku.setCode || !sku.collectorNumber) return null;
+    const name = title
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2728}\u{FE0F}\u{200D}]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(/\s+-\s+/)[0]
+      .replace(/\s+(?:BORDERLESS|SHOWCASE|EXTENDED ART|FULL ART|SURGE FOIL|ETCHED FOIL|FOIL)\b/gi, "")
+      .trim();
+    if (!name) return null;
+    const foil = /\b(?:SURGE\s+|ETCHED\s+)?FOIL\b/i.test(title);
+    return { cardName: name, setCode: sku.setCode, setName: null, collectorNumber: sku.collectorNumber,
+      titleFoil: foil, titleFinish: foil ? "foil" : "nonfoil",
+      treatment: extractTreatment(title) ?? null };
+  }
+  if (format === "out-of-action") {
+    // Observed CS-* SKUs are inventory IDs, not printing identifiers. Require the
+    // complete single-card title, collector number, known set and NM condition.
+    const match = /^MTG\s+(.+?)\s+(\d+[a-z]?)\s+(The Hobbit(?:: Eternal Legal)?)(?:\s+(Foil|Nonfoil))?\s+NM$/i.exec(title);
+    if (!match || !product.variants.every((variant) => /^CS-[A-Z0-9]+$/i.test(variant.sku ?? ""))) return null;
+    const finish = match[4]?.toLowerCase() === "foil" ? "foil" : "nonfoil";
+    return { cardName: stripVariant(match[1]), collectorNumber: match[2].replace(/^0+(?=\d)/, ""),
+      setCode: /Eternal Legal/i.test(match[3]) ? "hoc" : "hob", setName: null,
+      titleFoil: finish === "foil", titleFinish: finish, treatment: extractTreatment(title) ?? null };
+  }
   if (format === "retailer-catalogue") {
     if (/\b(?:LP|MP|HP|Damaged)\b/i.test(title)) return null;
     let name: string | undefined, code: string | undefined, number: string | undefined, set: string | undefined;
@@ -34,16 +63,28 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
     else if (hashSet) [,name,number,set] = hashSet;
     else if (setOnly) [,name,set] = setOnly;
     const promoPack = set ? /^Promo Pack:\s*(.+)$/i.exec(set) : null;
-    if (promoPack && number && /^\d+$/.test(number)) {
+    if (promoPack && number && /^\d+p?$/i.test(number)) {
       set = `${promoPack[1]} Promos`;
-      number += "p";
+      if (!/p$/i.test(number)) number += "p";
+    }
+    // Language and finish annotations can sit between the name and the collector
+    // number ("Fracture JP Alternate Art Silver Scroll Foil 195 (Set)"). They are
+    // not part of the name; the language is still detected from the whole title.
+    if (numbered) {
+      name = name!
+        .replace(/\s+(?:JP|Japanese)\s+Alternate\s+Art(?:\s+Silver\s+Scroll)?(?:\s+Foil)?/gi, "")
+        .replace(/\s+Silver\s+Scroll\s+Foil/gi, "")
+        .replace(/\s+Alternate\s+Art/gi, "");
     }
     if (name && number && /^\d+$/.test(number)) {
       const duplicate = new RegExp("\\s+0*" + Number(number) + "$");
       name = name.replace(duplicate, "");
     }
     if (!name || (!code && !set)) return null;
-    const finish = /non[ -]?foil/i.test(title) ? "nonfoil" : /etched/i.test(title) ? "etched" : /foil/i.test(title) ? "foil" : null;
+    // In numbered catalogue titles the finish follows the set. "Etched
+    // Cornfield" is a card name, not evidence of an etched finish.
+    const finishText = numbered ? numbered[4] ?? "" : title;
+    const finish = /non[ -]?foil/i.test(finishText) ? "nonfoil" : /\betched\b/i.test(finishText) ? "etched" : /\bfoil\b/i.test(finishText) ? "foil" : null;
     return { cardName: stripVariant(name.replace(/\s*\(\d+\)/g, "").replace(/\s*- Full Art$/i, "").replace(/\s*\(Surgefoil\)/i, "")),
       setCode: code?.toLowerCase() ?? null, setName: set ?? null,
       collectorNumber: number?.replace(/^0+(?=\d)/, "") ?? null,
@@ -57,6 +98,20 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
       treatment: "showcase" };
   }
   if (format === "collector-set-title") {
+    // Collector first, optional treatment parentheticals, then the set and code:
+    // "Sephiroth, Fabled SOLDIER (0317) (Borderless) - FINAL FANTASY (FIN)".
+    // Read before the treatment-only rule, which would otherwise treat
+    // "(Borderless)" as the collector slot and drop the real number.
+    const numberedAlternate = /^(.+?)\s+\((\d+[a-z]?)\)((?:\s+\([^()]*\))*)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
+    if (numberedAlternate) {
+      const extras = numberedAlternate[3] ?? "";
+      const finish = /non[ -]?foil/i.test(extras) ? "nonfoil" : /etched/i.test(extras) ? "etched" : /foil/i.test(extras) ? "foil" : "nonfoil";
+      return { cardName: stripVariant(numberedAlternate[1].split(" - ").at(-1)!), setCode: numberedAlternate[5].toLowerCase(),
+        setName: numberedAlternate[4], collectorNumber: numberedAlternate[2].replace(/^0+(?=\d)/, ""),
+        titleFoil: finish !== "nonfoil", titleFinish: finish, treatment: extractTreatment(title) ?? null };
+    }
+  }
+  if (format === "collector-set-title") {
     const alternate = /^(.+?)\s+\(([^()]*)\)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
     if (alternate && !/^\d+[a-z]?$/i.test(alternate[2])) {
       const name = alternate[1].split(" - ").at(-1)!;
@@ -67,11 +122,14 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
     }
   }
   if (format === "collector-set-title") {
-    const named = /^(.+?)\s+\((borderless|showcase|extended art)(?: foil)?\)\s+(.+?)\s+Magic(?:: The Gathering)?\s*(Foil)?\s*(?:NM)?$/i.exec(title);
+    // "Ran and Shaw (Borderless) 325 Avatar: The Last Airbender Magic: The
+    // Gathering NM" — the collector sits between the treatment and the set.
+    const named = /^(.+?)\s+\((borderless|showcase|extended art)(?: foil)?\)\s+(?:(\d+[a-z]?)\s+)?(.+?)\s+Magic(?:: The Gathering)?\s*(Foil)?\s*(?:NM)?$/i.exec(title);
     if (named) {
-      const foil = Boolean(named[4]) || /\(.*foil.*\)/i.test(title);
-      return { cardName: stripVariant(named[1]), setCode: null, setName: named[3],
-        collectorNumber: null, titleFoil: foil, titleFinish: foil ? "foil" : "nonfoil",
+      const foil = Boolean(named[5]) || /\(.*foil.*\)/i.test(title);
+      return { cardName: stripVariant(named[1]), setCode: null, setName: named[4],
+        collectorNumber: named[3]?.replace(/^0+(?=\d)/, "") ?? null,
+        titleFoil: foil, titleFinish: foil ? "foil" : "nonfoil",
         treatment: extractTreatment(title) ?? null };
     }
   }
@@ -98,7 +156,7 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
   } else if (format === "collector-set-title") {
     const bracket = /^(.+?)\s+\((\d+[a-z]?)\)\s+\(([^()]+)\)$/i.exec(title);
     const dash = /^(.+?)\s+\((\d+[a-z]?)\)(.*?)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
-    const game = /^(.+?)\s+(\d+[a-z]?)\s+(?:(?:mythic(?: rare)?|rare|uncommon|common)\s+)?(.+?)\s+Magic: The Gathering\s+NM$/i.exec(title);
+    const game = /^(.+?)\s+(\d+[a-z]?)\s+(?:(?:mythic(?: rare)?|rare|uncommon|common)\s+)?(.+?)\s+Magic: The Gathering(?:\s+NM)?$/i.exec(title);
     if (bracket) [, name, number, set] = bracket;
     else if (dash) [, name, number, suffix, set, code] = dash;
     else if (game) [, name, number, set] = game;
@@ -123,7 +181,9 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
 export function variantLanguage(product: ShopifyProduct, variant: ShopifyVariant): string {
   const axis = product.options.findIndex(({ name }) => /^language$/i.test(name));
   const language = [variant.option1, variant.option2, variant.option3][axis];
-  const skuLocale = /-(\w{2,3})-(?:NO|NF|FO|F|FOIL|ETCHED)-\d+$/i.exec(variant.sku ?? "")?.[1]
+  // The locale must be alphabetic: "MTG-EN-SOS-85-NO-1" is language en, not the
+  // collector number 85 that a \w locale group would capture.
+  const skuLocale = /-([A-Za-z]{2,3})-(?:NO|NF|FO|F|FOIL|ETCHED)-\d+$/i.exec(variant.sku ?? "")?.[1]
     ?? /^MTG-([A-Z]{2})-[A-Z0-9]{2,6}-\d/i.exec(variant.sku ?? "")?.[1];
   const names: Record<string, string> = { english: "en", japanese: "ja", jp: "ja", german: "de", french: "fr",
     italian: "it", spanish: "es", portuguese: "pt", korean: "ko", russian: "ru", "simplified chinese": "zhs", "traditional chinese": "zht" };

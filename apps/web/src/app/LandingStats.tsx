@@ -20,6 +20,9 @@ export async function LandingStats() {
     const [stores, cards] = await Promise.all([getStores(), getAvailableCardCount()]);
     // eBay is a marketplace, not a store, and the /about roster counts it separately.
     storeCount = stores.filter((s) => s.id !== "ebay_au").length;
+    // Distinct oracle-level cards with at least one in-stock sell offer — not
+    // listings (~1.5M) and not printings (~141k). The label has to say "unique"
+    // or a visitor reads the lowest number as the size of the whole catalogue.
     cardCount = cards;
   } catch (err) {
     logger.warn({ err }, "Landing stats unavailable — hiding the stats line");
@@ -33,7 +36,7 @@ export async function LandingStats() {
     <p className="mt-4 text-center text-xs text-cream-dim">
       <span className="text-cream">{plural(storeCount, "store")}</span> scraped nightly
       {" · "}
-      <span className="text-cream">{cardCount.toLocaleString("en-AU")}</span> cards available
+      <span className="text-cream">{cardCount.toLocaleString("en-AU")}</span> unique cards
       {" · "}next update in{" "}
       <span className="text-cream">
         <NextUpdateCountdown target={target.getTime()} initial={initial} />

@@ -1,0 +1,1739 @@
+[
+  {
+    "id": "mtg_mate",
+    "enabled": true,
+    "url": "https://www.mtgmate.com.au",
+    "kind": "html",
+    "variables": {},
+    "status": 200,
+    "finalUrl": "https://www.mtgmate.com.au",
+    "note": "Homepage reachable only; adapter-specific/authenticated scrape not exercised"
+  },
+  {
+    "id": "good_games",
+    "enabled": true,
+    "url": "https://tcg.goodgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-all-products",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "error": "<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1000)>"
+  },
+  {
+    "id": "gameology",
+    "enabled": true,
+    "url": "https://www.gameology.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.gameology.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "plenty_of_games",
+    "enabled": true,
+    "url": "https://plentyofgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-all-products",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://plentyofgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "games_portal",
+    "enabled": true,
+    "url": "https://gamesportal.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://gamesportal.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "guf",
+    "enabled": true,
+    "url": "https://guf.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock-all-stores",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://guf.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 25,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "inn_games",
+    "enabled": true,
+    "url": "https://inngames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://inngames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 9,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "irresistible_force",
+    "enabled": true,
+    "url": "https://tcg.irresistibleforce.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://tcg.irresistibleforce.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "legends_and_collectables",
+    "enabled": true,
+    "url": "https://legendsandcollectables.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-all-products",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://legendsandcollectables.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": null,
+    "collectionFound": false,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "lots_moore",
+    "enabled": true,
+    "url": "https://online.lotsmoore.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://online.lotsmoore.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "mana_market",
+    "enabled": true,
+    "url": "https://manamarket.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://manamarket.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "pro_gamers",
+    "enabled": true,
+    "url": "https://progamers.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://progamers.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "rhystic_nostalgia",
+    "enabled": true,
+    "url": "https://rhysticnostalgiagaming.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://rhysticnostalgiagaming.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "tabernacle_games",
+    "enabled": true,
+    "url": "https://tcg.tabernaclegames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://tcg.tabernaclegames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "cardhouse",
+    "enabled": true,
+    "url": "https://www.cardhouse.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.cardhouse.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "tcg_singles",
+    "enabled": true,
+    "url": "https://tcgsingles.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://tcgsingles.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": null,
+    "collectionFound": false,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "chromatic_games",
+    "enabled": true,
+    "url": "https://chromaticgamestcg.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-in-stock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 405,
+    "error": "HTTP Error 405: Method Not Allowed",
+    "retryAfter": null
+  },
+  {
+    "id": "general_games",
+    "enabled": true,
+    "url": "https://www.generalgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.generalgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "elemental_arcade",
+    "enabled": true,
+    "url": "https://elementalarcade.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-tcg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://elementalarcade.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 25,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "ronin_games",
+    "enabled": true,
+    "url": "https://roningames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://roningames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "from_the_deep",
+    "enabled": true,
+    "url": "https://fromthedeepgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://fromthedeepgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "crit_hit",
+    "enabled": true,
+    "url": "https://www.crithit.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.crithit.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "hr_games",
+    "enabled": true,
+    "url": "https://hrgames.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://hrgames.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "mega_games",
+    "enabled": true,
+    "url": "https://www.megagames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.megagames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "ozzie_collectables",
+    "enabled": true,
+    "url": "https://www.ozziecollectables.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.ozziecollectables.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "playmantis",
+    "enabled": true,
+    "url": "https://playmantis.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://playmantis.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 6,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "raptor_games",
+    "enabled": true,
+    "url": "https://raptorgames.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://raptorgames.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "kastle_cards_and_games",
+    "enabled": true,
+    "url": "https://kastlecardsandgames.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://kastlecardsandgames.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "shuffled",
+    "enabled": true,
+    "url": "https://shuffled.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://shuffled.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "the_card_hub_australia",
+    "enabled": true,
+    "url": "https://thecardhubaustralia.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thecardhubaustralia.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 6,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "that_game_store",
+    "enabled": true,
+    "url": "https://thatgamestore.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-australia-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thatgamestore.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "area52",
+    "enabled": true,
+    "url": "https://singles.area52.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://singles.area52.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "shuffle_and_cut_games",
+    "enabled": true,
+    "url": "https://shuffleandcutgames.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://shuffleandcutgames.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "the_games_district",
+    "enabled": true,
+    "url": "https://thegamesdistrict.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thegamesdistrict.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "the_hall_of_heroes",
+    "enabled": true,
+    "url": "https://thehallofheroes.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thehallofheroes.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "cherry_collectables",
+    "enabled": true,
+    "url": "https://www.cherrycollectables.com.au//api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.cherrycollectables.com.au//api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "awgaming",
+    "enabled": true,
+    "url": "https://awgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://awgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "spellroo_gaming",
+    "enabled": true,
+    "url": "https://www.spellroogaming.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.spellroogaming.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "arcane_alfred",
+    "enabled": true,
+    "url": "https://www.arcanealfred.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "query": "available_for_sale:true",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.arcanealfred.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": null,
+    "variantTruncated": false
+  },
+  {
+    "id": "games_cube",
+    "enabled": true,
+    "url": "https://www.thegamescube.com",
+    "kind": "html",
+    "variables": {},
+    "status": 200,
+    "finalUrl": "https://www.thegamescube.com",
+    "note": "Homepage reachable only; adapter-specific/authenticated scrape not exercised"
+  },
+  {
+    "id": "cardtastic",
+    "enabled": true,
+    "url": "https://www.cardtastic.com.au",
+    "kind": "html",
+    "variables": {},
+    "status": 200,
+    "finalUrl": "https://www.cardtastic.com.au",
+    "note": "Homepage reachable only; adapter-specific/authenticated scrape not exercised"
+  },
+  {
+    "id": "mtg_singles_aus",
+    "enabled": false,
+    "url": "https://www.mtgsinglesaustralia.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.mtgsinglesaustralia.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "natos_tcg",
+    "enabled": true,
+    "url": "https://natostcg.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://natostcg.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "spidersteve_tcg",
+    "enabled": false,
+    "url": "https://spiderstevetcg.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 402,
+    "error": "HTTP Error 402: Payment Required",
+    "retryAfter": null
+  },
+  {
+    "id": "out_of_action",
+    "enabled": false,
+    "url": "https://outofaction.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-the-hobbit",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://outofaction.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "good_games_north",
+    "enabled": false,
+    "url": "https://www.goodgamesnorth.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "secret-lair",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.goodgamesnorth.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 11,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "dragons_beard",
+    "enabled": true,
+    "url": "https://thedragonsbeard.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thedragonsbeard.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "dragons_lair",
+    "enabled": true,
+    "url": "https://dragonslair.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://dragonslair.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "archivum_custodio",
+    "enabled": true,
+    "url": "https://archivumcustodio.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "buy-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://archivumcustodio.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "fabled_games",
+    "enabled": true,
+    "url": "https://fabledgames.store/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://fabledgames.store/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "one_place_tcs",
+    "enabled": true,
+    "url": "https://oneplacetcs.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://oneplacetcs.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "moon_mtg",
+    "enabled": true,
+    "url": "https://moonmtg.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "cards-in-stock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://moonmtg.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "deck_forge",
+    "enabled": true,
+    "url": "https://deckforge.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-in-stock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://deckforge.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 6,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "games_arena_88",
+    "enabled": true,
+    "url": "https://www.88gamesarena.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-australia-88-games-arena",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.88gamesarena.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "heretics_haven",
+    "enabled": true,
+    "url": "https://tcg.hereticshaven.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://tcg.hereticshaven.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 20,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "adventurers_guild",
+    "enabled": false,
+    "url": "https://www.theadventurersguild.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-1",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.theadventurersguild.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "good_games_adelaide",
+    "enabled": false,
+    "url": "https://ggadelaide.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://ggadelaide.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "good_games_morley",
+    "enabled": false,
+    "url": "https://goodgamesmorley.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "query": "available_for_sale:true AND product_type:\"MTG Single\"",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://goodgamesmorley.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": false,
+    "collectionFound": null,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "rnr_hobbies",
+    "enabled": true,
+    "url": "https://www.rnrhobbies.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.rnrhobbies.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "urban_empire",
+    "enabled": false,
+    "url": "https://urbanempirecollectables.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://urbanempirecollectables.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "hoko_collectables",
+    "enabled": false,
+    "url": "https://www.hokocollectables.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.hokocollectables.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "hololuck",
+    "enabled": false,
+    "url": "https://hololuck.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://hololuck.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 2,
+    "variants": 2,
+    "hasNextPage": false,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "eternal_magic",
+    "enabled": true,
+    "url": "https://eternalmagic.cc/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-instock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://eternalmagic.cc/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 20,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "holo_collectables",
+    "enabled": false,
+    "url": "https://holocollectables.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://holocollectables.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": false,
+    "collectionFound": true,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "mighty_cool_games",
+    "enabled": false,
+    "url": "https://mightycoolgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-available",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://mightycoolgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "jenes_mtg",
+    "enabled": true,
+    "url": "https://jenesmtg.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "query": "available_for_sale:true",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://jenesmtg.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": null,
+    "variantTruncated": false
+  },
+  {
+    "id": "luna_cards",
+    "enabled": true,
+    "url": "https://www.lunacards.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "query": "available_for_sale:true AND product_type:\"MTG Single\"",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.lunacards.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 30,
+    "hasNextPage": true,
+    "collectionFound": null,
+    "variantTruncated": false
+  },
+  {
+    "id": "good_games_modbury",
+    "enabled": true,
+    "url": "https://ggmodbury.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-in-stock",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://ggmodbury.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "manacat",
+    "enabled": true,
+    "url": "https://manacat.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://manacat.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "games_shed",
+    "enabled": true,
+    "url": "https://gamesshed.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://gamesshed.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "mayhem_collectables",
+    "enabled": true,
+    "url": "https://www.mayhemcollectables.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.mayhemcollectables.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": false,
+    "collectionFound": true,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "card_armada",
+    "enabled": true,
+    "url": "https://thecardarmada.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://thecardarmada.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "frenly_bricks",
+    "enabled": true,
+    "url": "https://frenlybricks.store/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://frenlybricks.store/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "turtle_tcg",
+    "enabled": true,
+    "url": "https://turtletcg.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "all-magic-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://turtletcg.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "cardbot",
+    "enabled": true,
+    "url": "https://cardbot.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://cardbot.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "mint_collectables",
+    "enabled": true,
+    "url": "https://mintcollectables.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://mintcollectables.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "wonderland_games",
+    "enabled": true,
+    "url": "https://www.wonderlandgames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-binderpos",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.wonderlandgames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 5,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "duellers_den",
+    "enabled": true,
+    "url": "https://duellersden.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles-gl",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://duellersden.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "turn_order_games",
+    "enabled": true,
+    "url": "https://www.turnordergames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.turnordergames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "kc_collectibles",
+    "enabled": true,
+    "url": "https://kccollectibles.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://kccollectibles.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "cardboard_vault",
+    "enabled": true,
+    "url": "https://cardboardvault.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles-1",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://cardboardvault.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "horizon_trading_cards",
+    "enabled": true,
+    "url": "https://horizontradingcards.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://horizontradingcards.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "good_games_greensborough",
+    "enabled": true,
+    "url": "https://gggreensborough.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://gggreensborough.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "zen_collective",
+    "enabled": true,
+    "url": "https://zencollectiveshop.co/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-lorwyn-eclipsed",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://zencollectiveshop.co/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "wargaming_agency",
+    "enabled": true,
+    "url": "https://wargamingagency.com/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-the-gathering-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://wargamingagency.com/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": false,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "the_collectorsmith",
+    "enabled": true,
+    "url": "https://www.thecollectorsmith.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "mtg-singles-gl",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://www.thecollectorsmith.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 15,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "heroes_quarters",
+    "enabled": true,
+    "url": "https://heroesquarters.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "magic-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://heroesquarters.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 3,
+    "variants": 3,
+    "hasNextPage": true,
+    "collectionFound": true,
+    "variantTruncated": false
+  },
+  {
+    "id": "omega_games",
+    "enabled": false,
+    "url": "https://omegagames.com.au/api/2025-01/graphql.json",
+    "kind": "shopify",
+    "variables": {
+      "handle": "tcg-singles",
+      "cursor": null,
+      "pageSize": 3,
+      "variantLimit": 50
+    },
+    "status": 200,
+    "finalUrl": "https://omegagames.com.au/api/2025-01/graphql.json",
+    "errors": null,
+    "products": 0,
+    "variants": 0,
+    "hasNextPage": false,
+    "collectionFound": true,
+    "variantTruncated": false,
+    "error": "Missing/empty configured scope or API errors; not a successful scrape"
+  },
+  {
+    "id": "the_vault",
+    "enabled": false,
+    "url": "https://the-vault.com.au",
+    "kind": "html",
+    "variables": {},
+    "error": "<urlopen error [SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] sslv3 alert handshake failure (_ssl.c:1000)>"
+  },
+  {
+    "id": "ebay_au",
+    "enabled": true,
+    "url": "https://www.ebay.com.au",
+    "kind": "html",
+    "variables": {},
+    "status": 403,
+    "error": "HTTP Error 403: Forbidden",
+    "retryAfter": null
+  }
+]
