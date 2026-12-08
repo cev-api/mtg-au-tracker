@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChallengeDetectedError, RetryableHttpError } from "./base-scraper.js";
 import {
   collectorOf,
   isEligibleItem,
   PageRateLimiter,
+  GameLockerScraper,
   readCatalogueItems,
   readSellers,
   scryfallSetName,
@@ -10,6 +12,8 @@ import {
   type GameLockerItem,
   type GameLockerListing,
 } from "./gamelocker.js";
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const URL = "https://gamelocker.co/cards/magic-the-gathering/the-lost-caverns-of-ixalan/braided-net/";
 
@@ -222,5 +226,79 @@ describe("Game Locker seller roster", () => {
     const sellers = readSellers(html);
     expect(sellers.map((s) => s.locationName)).toEqual(["Good Games Central", "Cardboard Vault"]);
     expect(sellers.filter((s) => s.games.includes(1))).toHaveLength(1);
+  });
+});
+
+
+describe("Game Locker incomplete crawls", () => {
+  function scraperWithPages() {
+    const scraper = new GameLockerScraper();
+    const internal = scraper as unknown as {
+      loadSellers(): Promise<never[]>;
+      loadSitemapCards(): Promise<{ setSlug: string; url: string }[]>;
+      fetchCardPage(url: string): Promise<string>;
+    };
+    vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
+    vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
+      { setSlug: "lci", url: "https://gamelocker.co/good" },
+      { setSlug: "lci", url: "https://gamelocker.co/transient" },
+    ]);
+    const html = page(chunk({ state: { data: { ...item(), listings: [listing()] } } }));
+    return { scraper, internal, html };
+  }
+
+  it("retries an exhausted transient page after the other pages and completes when it recovers", async () => {
+    const { scraper, internal, html } = scraperWithPages();
+    let failures = 0;
+    const fetch = vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) => {
+      if (url.endsWith("transient") && failures++ === 0) throw new RetryableHttpError(502, url);
+      return html;
+    });
+    const offers = [];
+    for await (const card of scraper.scrapeAll()) offers.push(card);
+    expect(offers).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(scraper.crawlComplete).toBe(true);
+  });
+
+  it("publishes verified pages and marks the crawl incomplete when one page keeps failing", async () => {
+    const { scraper, internal, html } = scraperWithPages();
+    vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) => {
+      if (url.endsWith("transient")) throw new RetryableHttpError(502, url);
+      return html;
+    });
+    const offers = [];
+    for await (const card of scraper.scrapeAll()) offers.push(card);
+    expect(offers).toHaveLength(1);
+    expect(scraper.crawlComplete).toBe(false);
+  });
+
+  it("aborts when an entire batch fails instead of publishing an outage as empty inventory", async () => {
+    const { scraper, internal } = scraperWithPages();
+    vi.spyOn(internal, "fetchCardPage").mockRejectedValue(new RetryableHttpError(503, "https://gamelocker.co/"));
+    const consume = async () => { for await (const _ of scraper.scrapeAll()) { /* consume */ } };
+    await expect(consume()).rejects.toThrow("Every Game Locker page in a batch failed");
+  });
+
+  it("propagates a refusal instead of treating it as missing stock", async () => {
+    const { scraper, internal } = scraperWithPages();
+    vi.spyOn(internal, "fetchCardPage").mockRejectedValue(new ChallengeDetectedError("HTTP 403"));
+    const consume = async () => { for await (const _ of scraper.scrapeAll()) { /* consume */ } };
+    await expect(consume()).rejects.toThrow("HTTP 403");
+  });
+
+  it("honours the configured in-flight request limit", async () => {
+    vi.stubEnv("GL_CONCURRENCY", "1");
+    const { scraper, internal, html } = scraperWithPages();
+    let active = 0;
+    let maximum = 0;
+    vi.spyOn(internal, "fetchCardPage").mockImplementation(async () => {
+      maximum = Math.max(maximum, ++active);
+      await Promise.resolve();
+      active--;
+      return html;
+    });
+    for await (const _ of scraper.scrapeAll()) { /* consume */ }
+    expect(maximum).toBe(1);
   });
 });

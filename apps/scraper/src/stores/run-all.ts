@@ -77,7 +77,7 @@ type StoreHealth = {
   storeId: string;
   total: number;
   matched: number;
-  issue: "ok" | "zero_products" | "zero_matched" | "low_match_rate" | "error";
+  issue: "ok" | "zero_products" | "zero_matched" | "low_match_rate" | "partial" | "error";
 };
 
 /** A store matching fewer than this percentage of its listings is flagged. */
@@ -276,7 +276,7 @@ export async function runStore(
   });
 
   const rate = matchRate(matched, total);
-  const issue = classifyStoreHealth(total, matched);
+  const issue = scraper.crawlComplete === false && matched > 0 ? "partial" : classifyStoreHealth(total, matched);
 
   if (issue !== "ok") {
     log.error({ store: storeId, total, matched, match_rate: rate, issue }, "Store health check failed");
@@ -290,6 +290,7 @@ export async function runStore(
       // Per-store duration is what ordering and lane decisions need; without it the
       // only evidence was intuition.
       duration_ms: Date.now() - startedAt,
+      complete: scraper.crawlComplete,
     },
     "Store scrape complete",
   );
@@ -486,7 +487,7 @@ async function refreshPrices(reason: string): Promise<void> {
 
 // Only run when invoked directly (pnpm scrape:stores), not when imported by index.ts
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  runAllStores().catch((err) => {
+  runAllStores().then(() => process.exit(0)).catch((err) => {
     log.error({ err }, "Store scrape run failed");
     process.exit(1);
   });

@@ -1,8 +1,8 @@
 /**
  * Verified Scryfall set-code conversions for Australian catalogue vocabulary.
  *
- * Every key below was checked against `api.scryfall.com/sets`; the values are the
- * exact Scryfall set codes. Applied only to stores that opt in through
+ * Labels resolve to exact codes from Scryfall's set catalogue and imported set
+ * metadata. Applied only to stores that opt in through
  * `setAliases`, so a label no other store uses cannot change their matching.
  */
 export const CATALOGUE_SET_ALIASES: Readonly<Record<string, string>> = {
@@ -12,6 +12,26 @@ export const CATALOGUE_SET_ALIASES: Readonly<Record<string, string>> = {
   "Secret Lair: 30th Anniversary Countdown Kit": "slc",
   "Special Occasion": "hho",
   "Magic 2010 (M10)": "m10",
+  "Magic 2011 (M11)": "m11",
+  "Magic 2012 (M12)": "m12",
+  "Magic 2013 (M13)": "m13",
+  "Magic 2014 (M14)": "m14",
+  "Magic 2015 (M15)": "m15",
+  "10th Edition": "10e",
+  "7th Edition": "7ed",
+  "8th Edition": "8ed",
+  "9th Edition": "9ed",
+  "Avatar: The Last Airbender: Eternal-Legal": "tle",
+  "Commander: Streets of New Capenna": "ncc",
+  "Commander: Adventures in the Forgotten Realms": "afc",
+  "Commander: Innistrad: Crimson Vow": "voc",
+  "Deckmasters Garfield vs Finkel": "dkm",
+  "March of the Machine: Multiverse Legends": "mul",
+  "The Brothers' War: Retro Frame Artifacts": "brr",
+  "Outlaws of Thunder Junction: Breaking News": "otp",
+  "Outlaws of Thunder Junction: The Big Score": "big",
+  "Star Trek: Stardates": "sds",
+  "The List Reprints": "plst",
   "Universes Beyond: Assassin's Creed": "acr",
   "Universes Beyond: Doctor Who": "who",
   "Universes Beyond: Fallout": "pip",
