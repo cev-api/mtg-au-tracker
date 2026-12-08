@@ -178,7 +178,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
   },
   {
     id: "plenty_of_games", name: "Plenty of Games", baseUrl: "https://plentyofgames.com.au", scraperEnabled: true, logoUrl: null,
-    flatShippingAud: 7.00, shopify: { collectionHandle: "mtg-singles-all-products" },
+    flatShippingAud: 7.00, shopify: { collectionHandle: "mtg-singles-all-products", setAliases: CATALOGUE_SET_ALIASES },
   },
   {
     id: "games_portal", name: "Games Portal", baseUrl: "https://gamesportal.com.au", scraperEnabled: true, logoUrl: null,
@@ -540,7 +540,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
   {
     id: "mint_collectables", name: "Mint Collectables", baseUrl: "https://mintcollectables.com.au", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
-    shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue" },
+    shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue", setAliases: CATALOGUE_SET_ALIASES, sourceNameCleanup: true },
   },
   {
     id: "wonderland_games", name: "Wonderland Games", baseUrl: "https://www.wonderlandgames.com.au", scraperEnabled: true,
@@ -550,7 +550,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
   {
     id: "duellers_den", name: "Duellers Den", baseUrl: "https://duellersden.com.au", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
-    shopify: { collectionHandle: "magic-the-gathering-singles-gl", strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue" },
+    shopify: { collectionHandle: "magic-the-gathering-singles-gl", strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue", setAliases: CATALOGUE_SET_ALIASES, sourceNameCleanup: true },
   },
   {
     id: "turn_order_games", name: "Turn Order Games", baseUrl: "https://www.turnordergames.com.au", scraperEnabled: true,

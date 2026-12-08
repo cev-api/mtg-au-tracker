@@ -336,6 +336,8 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
 
     results.push({
       rawName: cardName,
+      ...(!config.titleFormat && /\[[^\]]+\]\s+(?:Etched\s+)?Foil$/i.test(product.title)
+        ? { requiresExactPrinting: true as const } : {}),
       ...(config.reskinNameSuffix && cardName.includes(" // ") ? { alternateName: cardName.split(" // ").at(-1)!.trim() } : {}),
       ...(config.sourceNameCleanup ? { sourceNameCleanup: true as const } : {}),
       ...(config.genericSetNames?.includes(setName ?? "") ? { resolveSetFromCollector: true as const } : {}),

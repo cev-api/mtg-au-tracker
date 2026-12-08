@@ -8,6 +8,7 @@ export interface ScrapedCard {
   language?: string;
   scryfallId?: string;             // Verified source Scryfall ID, without a finish suffix
   unmatchedReason?: string;        // Source evidence is incomplete; retain for review, never guess a printing
+  requiresExactPrinting?: true;    // A newly parsed offer must resolve uniquely, including on a legacy source
   alternateName?: string;          // Source-provided oracle name; only tried with exact printing checks
   sourceNameCleanup?: true;        // Verified catalogue spelling; still requires exact set/collector
   sellerId?: string;               // Marketplace seller the offer belongs to, never a Scryfall id

@@ -1,4 +1,6 @@
 import { sql } from "./client.js";
+import { unstable_cache } from "next/cache";
+import { cache } from "react";
 import {
   SEARCH_PAGE_SIZE,
   SEARCH_MIN_QUERY_LENGTH,
@@ -347,6 +349,20 @@ export async function getAvailableCardCount(): Promise<number> {
   `;
   return row?.count ?? 0;
 }
+
+// Both hero components share this query. Cache the inventory scan across visits
+// and deduplicate it within a render; published scrape changes appear within five minutes.
+export const getAvailableInventory = cache(unstable_cache(async () => {
+  const [row] = await sql<{ offer_count: number; retailer_count: number }[]>`
+    SELECT COUNT(*)::int AS offer_count,
+           COUNT(DISTINCT l.retailer_key)::int AS retailer_count
+    FROM card_listings l
+    JOIN stores s ON s.id = l.store_id
+    WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+      AND s.scraper_enabled
+  `;
+  return { offerCount: row?.offer_count ?? 0, retailerCount: row?.retailer_count ?? 0 };
+}, ["available-inventory"], { revalidate: 300 }));
 
 export async function getCardSlugsForSitemap(): Promise<{ slug: string; updated_at: Date }[]> {
   return sql<{ slug: string; updated_at: Date }[]>`

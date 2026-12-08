@@ -6,6 +6,7 @@ import { searchListings } from "@/lib/search-v2/query";
 import { SearchV2 } from "./search-v2/SearchV2";
 import { LandingStats } from "./LandingStats";
 import { LandingSearchForm } from "./LandingSearchForm";
+import { LandingInventory } from "./LandingInventory";
 
 // Next.js route segment config — must be a static literal, not an imported variable
 export const revalidate = 3600;
@@ -51,9 +52,7 @@ export default async function HomePage({
         <h1 className="text-2xl sm:text-4xl font-bold text-cream mb-2 text-balance">
           The Australian MTG Price Tracker
         </h1>
-        <p className="text-sm sm:text-base text-cream-dim mb-6 sm:mb-10 max-w-md text-balance">
-          Scry before you buy — <b>Actual prices</b> from Australian stores, updated daily
-        </p>
+        <LandingInventory />
         <div className="w-full max-w-lg">
           <LandingSearchForm />
           <LandingStats />

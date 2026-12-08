@@ -163,6 +163,13 @@ const FINISH_PREFIX = /^(ETCHED )?FOIL\s+/;
 
 /** Returns null when the product should be skipped entirely (unhandled variant type). */
 export function parseStandardTitle(product: ShopifyProduct): StandardTitleResult | null {
+  // Plenty of Games appends the finish after the set bracket. Read it before
+  // extracting the set so both the name and the printing metadata survive.
+  const bracketFinish = /^(.+\[[^\]]+\])\s+(Foil|Etched Foil)$/i.exec(product.title);
+  if (bracketFinish) {
+    const parsed = parseStandardTitle({ ...product, title: bracketFinish[1] });
+    return parsed && { ...parsed, titleFinish: /^etched/i.test(bracketFinish[2]) ? "etched" : "foil" };
+  }
   // Keep language in mapProduct's original title, and remove these annotations
   // here so a trailing language marker cannot be mistaken for a set or name.
   const cleanLanguage = product.title

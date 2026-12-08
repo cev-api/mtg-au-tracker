@@ -65,6 +65,7 @@ export class CardMatcher {
   // Uniquely identifies a printing — O(1) lookup, no ambiguity. The name keys let
   // L0 reject a hit whose collector number points at a different card.
   private setCollectorIndex = new Map<string, { entry: IndexEntry; nameKey: string; frontKey: string | null }>();
+  private listCollectorIndex = new Map<string, { entry: IndexEntry; nameKey: string; frontKey: string | null }[]>();
 
   // Same key without the language, so a listing whose store labels the language
   // wrongly can still be identified by set + collector + finish.
@@ -204,6 +205,12 @@ export class CardMatcher {
     };
 
     this.setCollectorIndex.set(`${setCode}:${collectorNumber}:${resolvedFinish}:${language}`, { entry, nameKey, frontKey });
+    if (setCode === "plst") {
+      const originalNumber = collectorNumber.split("-").at(-1)!;
+      const candidates = this.listCollectorIndex.get(originalNumber) ?? [];
+      candidates.push({ entry, nameKey, frontKey });
+      this.listCollectorIndex.set(originalNumber, candidates);
+    }
 
     const scfKey = `${setCode}:${collectorNumber}:${resolvedFinish}`;
     const scf = this.setCollectorFinishIndex.get(scfKey) ?? [];
@@ -384,7 +391,17 @@ export class CardMatcher {
     const set = card.setCode ?? (card.setName ? this.setNameIndex.get(normalizeSetName(card.setName)) : null);
     if (!set) return unmatched;
     const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
-    const target = this.setCollectorIndex.get(`${set}:${card.collectorNumber}:${finish}:${card.language ?? "en"}`);
+    let target = this.setCollectorIndex.get(`${set}:${card.collectorNumber}:${finish}:${card.language ?? "en"}`);
+    if (!target && set === "plst" && /^\d+[a-z]?$/i.test(card.collectorNumber)) {
+      // Some catalogues retain the original number but omit The List's set-code
+      // prefix. Require one exact name/number/finish/language candidate in PLST.
+      const name = normalizeName(card.rawName).replace(/\s/g, "");
+      const candidates = (this.listCollectorIndex.get(card.collectorNumber) ?? []).filter(({ entry, nameKey, frontKey }) =>
+        entry.setCode === "plst" && entry.finish === finish && entry.language === (card.language ?? "en") &&
+        entry.collectorNumber.split("-").at(-1) === card.collectorNumber &&
+        [nameKey, frontKey].some((key) => key?.replace(/\s/g, "") === name));
+      if (candidates.length === 1) target = candidates[0];
+    }
     if (!target) return unmatched;
     // Verified catalogue suffixes are metadata, including Bob Ross land titles.
     // Apostrophes may be omitted by the source ("Garruks", "Cant", "Smugglers").
@@ -397,7 +414,8 @@ export class CardMatcher {
       .replace(/\s+Stained Glass$/i, "")
       .replace(/\s+(?:\d+\s+)?Bob Ross$/i, "");
     const key = expected.find((candidate) => names.some((name) => compact(clean(name)) === compact(candidate)));
-    return key ? this.match({ ...card, rawName: target.nameKey, setCode: set, setName: null }, true) : unmatched;
+    return key ? this.match({ ...card, rawName: target.nameKey, setCode: set, setName: null,
+      collectorNumber: target.entry.collectorNumber }, true) : unmatched;
   }
 
   private matchLegacy(card: ScrapedCard): MatchResult {

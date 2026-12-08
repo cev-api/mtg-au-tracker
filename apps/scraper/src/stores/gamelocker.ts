@@ -27,34 +27,17 @@
  *   - `/stores` — the seller roster (`locationId` -> `locationName`), which is
  *     how a listing is attributed to the shop that actually holds the card.
  *
- * ## Cost, and why the crawl is paced
+ * ## Crawl reliability
  *
- * The card page is the whole job: 100,073 URLs at ~580KB decoded (~60KB on the
- * wire, gzipped). Sequential that is 9+ hours, which is why this began life as a
- * crawl windowed across nights. Measured, it does not need to be — but it does
- * need pacing:
+ * Each request uses the shared HTTP retry policy. Exhausted transient errors
+ * are deferred for one more pass after the other pages. Remaining failed pages
+ * mark the crawl incomplete, so ingestion retains unseen inventory while saving
+ * verified offers. A whole failed batch, parser error or exhausted access
+ * challenge still aborts the transaction.
  *
- *   - Fetched unpaced at 6-wide the store answers with a **403 challenge** after a
- *     few thousand requests. `BaseScraper` treats 403 as a refusal, which is
- *     correct for a store that has blocked us and wrong here: the challenge clears
- *     in about a minute and the same URL then returns 200. So the crawl gates every
- *     request through one global rate and, if it is challenged anyway, cools down
- *     and retries the page rather than discarding hours of work.
- *   - Paced at a target of 8 pages/s across 5 workers it sustains ~6.5 pages/s with
- *     no challenges and no transient failures over 2,000 pages, so a full pass is
- *     about **4.3 hours**. That is why `run-all.ts` keeps this store in the long
- *     lane beside the CrystalCommerce stores instead of taking a pool slot.
- *
- *   - `GL_CONCURRENCY` — pages in flight, default 5.
- *   - `GL_RATE` — target pages/s, default 8. Raise only with a fresh measurement;
- *     if `challenged the crawl` appears in the log, lower this first.
- *   - `GL_MAX_CARDS` — a deliberate truncation for bounded test runs only. It
- *     logs a warning, because a truncated crawl publishes a partial catalogue
- *     as though it were the whole store.
- *
- * Yield is high, not marginal: across a 240-page sample every card but one had at
- * least one offer, and a full pass holds roughly 430,000 (seller, condition, price)
- * rows at ~4.2 offers per card page.
+ * GL_CONCURRENCY limits actual in-flight pages (default 5). GL_RATE gates request
+ * starts (default 4 pages/s). GL_MAX_CARDS bounds diagnostic runs and always
+ * marks their inventory incomplete. A full catalogue takes hours.
  *
  * ## Identity
  *
@@ -79,7 +62,7 @@ import * as cheerio from "cheerio";
 import { normaliseCondition, normalizeSetName, stripVariant, type ScrapedCard } from "@mtg-au/shared";
 import { normaliseLanguage } from "../lib/language.js";
 import { logger } from "../lib/logger.js";
-import { BaseScraper, ChallengeDetectedError } from "./base-scraper.js";
+import { BaseScraper, ChallengeDetectedError, isTransientFetchError } from "./base-scraper.js";
 
 export const GAMELOCKER_BASE = "https://gamelocker.co";
 const SITEMAP_HOST = "https://media.gamelocker.co";
@@ -489,16 +472,13 @@ export class GameLockerScraper extends BaseScraper {
     const sellers = await this.loadSellers();
     const sellerNames = new Map(sellers.map((s) => [s.locationId, s.locationName]));
 
-    // Only the per-card page prices an offer. A set page renders ~800 entries
-    // but attaches `listings` to the first 48 only, and it ignores every
-    // pagination and sort parameter, so the sitemaps' ~100k card URLs are the
-    // whole job. Fetched 6-wide that is ~12 pages/s (measured, no throttling
-    // and no non-200s over a sustained run), so a full pass lands in ~2h.
+    // Only per-card pages expose complete selling offers. Sitemap URLs define
+    // the crawl; set-page aggregate prices cannot replace those requests.
     const urls = (await this.loadSitemapCards()).map((c) => c.url);
     if (urls.length === 0) throw new Error("Game Locker MTG sitemaps returned no cards");
 
     const concurrency = Math.max(1, Number(process.env.GL_CONCURRENCY ?? 5) || 5);
-    const rate = Math.max(1, Number(process.env.GL_RATE ?? 8) || 8);
+    const rate = Math.max(1, Number(process.env.GL_RATE ?? 4) || 4);
     const cap = Number(process.env.GL_MAX_CARDS ?? 0) || urls.length;
     if (cap < urls.length) {
       // A truncated crawl publishes a partial catalogue as though it were the
@@ -519,15 +499,30 @@ export class GameLockerScraper extends BaseScraper {
     const started = Date.now();
     let fetched = 0;
     let offers = 0;
+    const failedUrls: string[] = [];
+    const readPage = async (url: string) => {
+      try {
+        return { url, items: readCatalogueItems(await this.fetchCardPage(url, limiter)), failed: false };
+      } catch (err) {
+        if (!isTransientFetchError(err)) throw err;
+        this.log.warn({ url, err: String(err) }, "Game Locker page exhausted transient retries — deferring");
+        return { url, items: [] as GameLockerItem[], failed: true };
+      }
+    };
     // A small window rather than one big Promise.all: 100k pages buffered at
     // once would hold every parsed item in the heap.
-    const window = Math.min(work.length, concurrency * 4);
+    const window = Math.min(work.length, concurrency);
     for (let at = 0; at < work.length; at += window) {
       const batch = work.slice(at, at + window);
-      const pages = await Promise.all(
-        batch.map(async (url) => ({ url, items: readCatalogueItems(await this.fetchCardPage(url, limiter)) })),
-      );
+      const pages = await Promise.all(batch.map(readPage));
+      if (pages.every((page) => page.failed)) {
+        throw new Error("Every Game Locker page in a batch failed; inventory retained");
+      }
       for (const page of pages) {
+        if (page.failed) {
+          failedUrls.push(page.url);
+          continue;
+        }
         fetched++;
         for (const item of page.items) {
           for (const card of toCards(item, page.url, sellerNames)) {
@@ -546,8 +541,31 @@ export class GameLockerScraper extends BaseScraper {
       }
     }
 
+    // A second bounded pass gives isolated origin errors time to recover. If a
+    // page still fails, publish verified offers while retaining unseen inventory.
+    let missingPages = 0;
+    for (const url of failedUrls) {
+      const page = await readPage(url);
+      if (page.failed) {
+        missingPages++;
+        continue;
+      }
+      fetched++;
+      for (const item of page.items) {
+        for (const card of toCards(item, page.url, sellerNames)) {
+          offers++;
+          yield card;
+        }
+      }
+    }
+    if (missingPages) {
+      this.crawlComplete = false;
+      this.log.warn({ failed_pages: missingPages }, "Game Locker crawl incomplete — unseen inventory retained");
+    }
+
     this.log.info(
-      { cards: fetched, offers, sellers: sellers.filter((s) => s.games.includes(1)).length,
+      { cards: fetched, offers, failed_pages: missingPages, complete: this.crawlComplete,
+        sellers: sellers.filter((s) => s.games.includes(1)).length,
         seconds: Math.round((Date.now() - started) / 1000) },
       "Game Locker finished",
     );
