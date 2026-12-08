@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
         sp.store_id,
         s.name AS store_name
       FROM printings p
-      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id
+      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
       -- Disabled stores' last scrape lingers in the listings; don't offer it.
       JOIN stores s ON s.id = sp.store_id AND s.scraper_enabled = true
       WHERE p.card_id = ${cardId}

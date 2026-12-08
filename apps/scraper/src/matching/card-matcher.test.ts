@@ -681,3 +681,121 @@ describe("matching policy scope", () => {
     expect(matcher.match({ ...listing, language: "ja" }).printingId).toBeNull();
   });
 });
+
+// ─── An unknown set code must not resolve across sets ─────────────────────────
+//
+// A reskin set reprints a card under a new printed name while keeping the oracle
+// name, so one card name has several printings in unrelated sets. A store that
+// names a set we cannot resolve (its own promo abbreviation, say) used to be
+// matched by taking the first candidate — the lowest collector number — which put
+// a Throne of Eldraine promo's price on a Star Trek reprint. This is that case.
+
+describe("unknown set code", () => {
+  const KENRITH_ELD_303 = {
+    id: "ken-eld-303", setCode: "eld", setName: "Throne of Eldraine", collectorNumber: "303",
+    isFoil: false, finish: "nonfoil" as const, cardName: "Kenrith, the Returned King", promoTypes: ["buyabox"],
+  };
+  const KENRITH_ELD_303_F = { ...KENRITH_ELD_303, id: "ken-eld-303-f", isFoil: true, finish: "foil" as const };
+  // A Star Trek reskin: same oracle name, low collector number, different set.
+  const KENRITH_SDS_3 = {
+    id: "ken-sds-3", setCode: "sds", setName: "Stardates", collectorNumber: "3", isFoil: false,
+    finish: "nonfoil" as const, borderColor: "borderless", frameEffects: ["legendary", "inverted"],
+    promoTypes: ["universesbeyond"], flavorName: "General Picard, Earth Warlord",
+    cardName: "Kenrith, the Returned King",
+  };
+  const KENRITH_SDS_3_F = { ...KENRITH_SDS_3, id: "ken-sds-3-f", isFoil: true, finish: "foil" as const };
+
+  const listing = {
+    rawName: "Kenrith, the Returned King", setName: null, price: "3.40", priceType: "sell" as const,
+    condition: "NM", inStock: true, sourceUrl: "https://shuffled.test/p",
+  };
+
+  let kenrith: CardMatcher;
+  beforeEach(() => {
+    kenrith = new CardMatcher();
+    kenrith.buildForTesting([KENRITH_ELD_303, KENRITH_ELD_303_F, KENRITH_SDS_3, KENRITH_SDS_3_F]);
+  });
+
+  it("resolves by the printed collector number instead of another set's printing", () => {
+    // "BABP" is the store's name for the Buy-a-Box promo; Scryfall files it as eld #303.
+    const result = kenrith.match({ ...listing, setCode: "babp", collectorNumber: "303", finish: "foil", isFoil: true });
+    expect(result).toMatchObject({ printingId: "ken-eld-303-f", matchType: "name_only", confidence: 0.9 });
+    expect(kenrith.match({ ...listing, setCode: "peld", collectorNumber: "303", finish: "nonfoil", isFoil: false }))
+      .toMatchObject({ printingId: "ken-eld-303" });
+  });
+
+  it("refuses when the unknown set supplies no collector to disambiguate it", () => {
+    // Previously this returned the lowest collector number — the Star Trek reprint.
+    const result = kenrith.match({ ...listing, setCode: "babp", collectorNumber: null, finish: "foil", isFoil: true });
+    expect(result).toMatchObject({ printingId: null, matchType: "unmatched" });
+  });
+
+  it("still resolves a known set with a collector the set does not contain", () => {
+    // Legacy behaviour, deliberately kept: a known set pins the printing family, so a
+    // store's own numbering slip is tolerated rather than dropping the listing.
+    const single = new CardMatcher();
+    single.buildForTesting([KENRITH_ELD_303, KENRITH_ELD_303_F]);
+    expect(single.match({ ...listing, setCode: "eld", collectorNumber: "999", finish: "nonfoil", isFoil: false }).printingId)
+      .toBe("ken-eld-303");
+  });
+
+  it("prefers the collector over an inferred treatment", () => {
+    // "Full Art" in a title is marketing text; the printed number is better evidence.
+    const swamp = new CardMatcher();
+    swamp.buildForTesting([
+      { id: "sw-264", setCode: "one", setName: "Phyrexia: All Will Be One", collectorNumber: "264", isFoil: true, finish: "foil" as const, cardName: "Swamp" },
+      { id: "sw-367", setCode: "one", setName: "Phyrexia: All Will Be One", collectorNumber: "367", isFoil: true, finish: "foil" as const, frameEffects: [] as string[], cardName: "Swamp" },
+    ]);
+    expect(swamp.match({
+      rawName: "Swamp", setCode: "one", setName: null, collectorNumber: "367", finish: "foil", isFoil: true,
+      treatment: "fullart", price: "35.00", priceType: "sell", condition: "NM", inStock: true, sourceUrl: "https://x.test",
+    }).printingId).toBe("sw-367");
+  });
+});
+// ─── The store's Language label must not hide the correct printing ────────────
+//
+// A store can file a printing under the wrong language. Crit Hit lists the
+// Phyrexian-script Swamp as "English"; the index then has no English #367, so the
+// old lookup fell through to name matching and priced the ~$100 card at the
+// common Swamp's cost. Set + collector + finish identify the printing on their
+// own, so the language is only allowed to narrow, never to hide.
+
+describe("language disagreement", () => {
+  const swamp = (collector: string, language: string, id: string) => ({
+    id, setCode: "one", setName: "Phyrexia: All Will Be One", collectorNumber: collector,
+    isFoil: true, finish: "foil" as const, language, cardName: "Swamp",
+  });
+  const listing = {
+    rawName: "Swamp", setCode: "one", setName: null, collectorNumber: "367", finish: "foil" as const,
+    isFoil: true, treatment: "fullart", price: "35.00", priceType: "sell" as const,
+    condition: "NM", inStock: true, sourceUrl: "https://x.test",
+  };
+
+  it("matches the uniquely identified printing when the store says English", () => {
+    const m = new CardMatcher();
+    m.buildForTesting([swamp("264", "en", "sw-264-f"), swamp("367", "ph", "sw-367-f"), swamp("274", "en", "sw-274-f")]);
+    // The store says English; the only #367 is the Phyrexian print. Set + collector +
+    // finish identify it, so the label must not hide it.
+    expect(m.match({ ...listing, language: "en" }).printingId).toBe("sw-367-f");
+  });
+
+  it("still refuses when two language variants share set, collector and finish", () => {
+    // Then the language is the only thing that can decide it, and the store's is wrong.
+    const m = new CardMatcher();
+    m.buildForTesting([swamp("367", "ph", "sw-367-ph"), swamp("367", "en", "sw-367-en")]);
+    expect(m.match({ ...listing, language: "ja" }).printingId).toBeNull();
+  });
+
+  it("keeps a real language match ahead of the language-free fallback", () => {
+    const m = new CardMatcher();
+    m.buildForTesting([swamp("367", "en", "sw-367-en"), swamp("9", "ph", "sw-9-ph")]);
+    expect(m.match({ ...listing, collectorNumber: "367", language: "en" }).printingId).toBe("sw-367-en");
+  });
+
+  it("does not let an inferred treatment reject the collector's printing", () => {
+    // "Full Art" in a title is marketing text; #367 is what the store printed.
+    const m = new CardMatcher();
+    m.buildForTesting([swamp("264", "en", "sw-264-f"), swamp("367", "ph", "sw-367-f")]);
+    expect(m.match({ ...listing, treatment: "showcase" }).printingId).toBe("sw-367-f");
+  });
+});

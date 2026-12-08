@@ -34,7 +34,12 @@ const SORT_LABELS: Record<SortBy, string> = {
 interface Row {
   printing: PrintingWithPrices;
   storeId: string;
+  /** The scrape source, e.g. "Game Locker". */
   storeName: string;
+  /** The marketplace seller holding the offer; null for a direct retailer. */
+  sellerName: string | null;
+  /** What the shopper is actually buying from: the seller when there is one. */
+  displayName: string;
   priceAud: number;
   shippingAud: number | null;
   condition: string | null;
@@ -79,7 +84,7 @@ function WantListButton({
             borderColor: row.printing.borderColor,
             frameEffects: row.printing.frameEffects,
             storeId: row.storeId,
-            storeName: row.storeName,
+            storeName: row.displayName,
             priceAud: row.priceAud,
             shippingAud: row.shippingAud,
             condition: row.condition,
@@ -179,7 +184,7 @@ export function PricesTable({
 
   const allStores = useMemo(() => {
     const s = new Set<string>();
-    for (const p of printings) for (const pr of p.prices) s.add(pr.storeName);
+    for (const p of printings) for (const pr of p.prices) s.add(pr.sellerName ?? pr.storeName);
     return Array.from(s).sort();
   }, [printings]);
 
@@ -226,11 +231,14 @@ export function PricesTable({
       if (selectedSets.size > 0 && !selectedSets.has(printing.setName)) continue;
       for (const price of printing.prices) {
         if (stock === "in" && !price.inStock || stock === "out" && price.inStock) continue;
-        if (selectedStores.size > 0 && !selectedStores.has(price.storeName)) continue;
+        const displayName = price.sellerName ?? price.storeName;
+        if (selectedStores.size > 0 && !selectedStores.has(displayName)) continue;
         flat.push({
           printing,
           storeId: price.storeId,
           storeName: price.storeName,
+          sellerName: price.sellerName ?? null,
+          displayName,
           priceAud: parseFloat(price.priceAud),
           shippingAud: price.shippingAud ? parseFloat(price.shippingAud) : null,
           condition: price.condition,
@@ -407,14 +415,15 @@ export function PricesTable({
                 const badge = variantBadge(row.printing);
                 return (
                   <div
-                    key={`m-${row.printing.id}-${row.storeName}-${i}`}
+                    key={`m-${row.printing.id}-${row.displayName}-${i}`}
                     className="px-3 py-2.5 flex flex-col gap-1 hover:bg-muted transition-colors"
                     onMouseEnter={() => handleMouseEnter(row.printing)}
                     onMouseLeave={handleMouseLeave}
                   >
                     {/* Line 1: Store + Price */}
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-cream font-medium text-sm truncate">{row.storeName}</span>
+                      <span className="text-cream font-medium text-sm truncate">{row.displayName}</span>
+                      {row.sellerName && <span className="text-cream-dark text-[11px] truncate">via {row.storeName}</span>}
                       <span className="text-price font-semibold shrink-0 text-sm">
                         {fmtAUD(row.priceAud)}
                         {row.shippingAud !== null && (
@@ -491,7 +500,7 @@ export function PricesTable({
                     const badge = variantBadge(row.printing);
                     return (
                       <tr
-                        key={`d-${row.printing.id}-${row.storeName}-${i}`}
+                        key={`d-${row.printing.id}-${row.displayName}-${i}`}
                         className="border-b border-subtle/60 last:border-0 hover:bg-muted transition-colors cursor-default"
                         onMouseEnter={() => handleMouseEnter(row.printing)}
                         onMouseLeave={handleMouseLeave}
@@ -516,7 +525,9 @@ export function PricesTable({
                           </div>
                         </td>
 
-                        <td className="px-3 py-2.5 text-cream font-medium">{row.storeName}</td>
+                        <td className="px-3 py-2.5 text-cream font-medium">{row.displayName}
+                          {row.sellerName && <span className="block text-cream-dark text-[11px] font-normal">via {row.storeName}</span>}
+                        </td>
 
                         <td className="px-3 py-2.5 text-right text-price font-semibold">
                           {fmtAUD(row.priceAud)}

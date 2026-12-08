@@ -3,6 +3,8 @@ import type { ScrapedCard } from "@mtg-au/shared";
 
 const state = vi.hoisted(() => ({
   stores: [] as { id: string }[],
+  // Stores the config helpers report as WooCommerce, so grouping puts them in medium.
+  medium: [] as { id: string }[],
   refresh: vi.fn<() => Promise<void>>(),
   rebuild: vi.fn<(reason: string) => Promise<void>>(),
 }));
@@ -16,6 +18,7 @@ vi.mock("../lib/db.js", async (importOriginal) => {
   const tx = { execute: async () => undefined, delete: () => chain, insert: () => chain };
   return {
     ...actual,
+    withStoreScrapeLock: async (work: () => Promise<void>) => { await work(); return true; },
     db: {
       select: () => ({ from: () => ({ where: async () => state.stores }) }),
       transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx),
@@ -33,6 +36,8 @@ vi.mock("./stores.config.js", () => ({
   STORE_REGISTRY: [],
   shopifyStores: () => [],
   crystalCommerceStores: () => [{ id: "slow" }],
+  wooCommerceStores: () => state.medium,
+  magentoStores: () => [],
   // Bespoke scrapers read their origin through this helper (upstream refactor).
   storeBaseUrl: (id: string) => `https://${id}.test`,
 }));
@@ -65,26 +70,27 @@ beforeEach(() => {
   state.refresh.mockResolvedValue(undefined);
   state.rebuild.mockResolvedValue(undefined);
   state.stores = [];
+  state.medium = [];
 });
 
-describe("publishing completed lanes", () => {
-  it("makes a finished store visible while another lane is still scraping", async () => {
+describe("publishing completed groups", () => {
+  it("makes a finished store visible while a heavy store is still scraping", async () => {
     const slow = deferred();
     state.stores = [{ id: "fast" }, { id: "slow" }];
     register("fast");
     register("slow", () => slow.promise);
     const run = runAllStores();
     try {
-      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("lane:pool"));
-      expect(state.rebuild).not.toHaveBeenCalledWith("lane:long");
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("group:fast"));
+      expect(state.rebuild).not.toHaveBeenCalledWith("group:heavy");
     } finally {
       slow.resolve();
       await run;
     }
-    expect(state.rebuild).toHaveBeenCalledWith("lane:long");
+    expect(state.rebuild).toHaveBeenCalledWith("group:heavy");
   });
 
-  it("serializes publication when stores in both lanes finish together", async () => {
+  it("serializes publication when groups finish together", async () => {
     const firstRefresh = deferred();
     const slowFinished = deferred();
     state.stores = [{ id: "fast" }, { id: "slow" }];
@@ -101,7 +107,7 @@ describe("publishing completed lanes", () => {
       await run;
     }
     expect(state.refresh).toHaveBeenCalledTimes(2);
-    expect(state.rebuild.mock.calls).toEqual([["lane:pool"], ["lane:long"]]);
+    expect(state.rebuild.mock.calls).toEqual([["group:fast"], ["group:heavy"]]);
   });
 
   it("does not publish a failed store transaction", async () => {
@@ -109,20 +115,41 @@ describe("publishing completed lanes", () => {
     register("fast");
     register("failed", async () => { throw new Error("upstream unavailable"); });
     await runAllStores();
-    expect(state.rebuild.mock.calls).toEqual([["lane:pool"]]);
+    expect(state.rebuild.mock.calls).toEqual([["group:fast"]]);
   });
-  it("rebuilds only once for several stores in the same lane", async () => {
+  it("rebuilds only once for several stores in the same group", async () => {
     state.stores = [{ id: "one" }, { id: "two" }, { id: "three" }];
     for (const store of state.stores) register(store.id);
     await runAllStores();
-    expect(state.rebuild.mock.calls).toEqual([["lane:pool"]]);
+    expect(state.rebuild.mock.calls).toEqual([["group:fast"]]);
   });
 
-  it("does not rebuild an entirely failed lane", async () => {
+  it("does not rebuild an entirely failed group", async () => {
     state.stores = [{ id: "failed" }];
     register("failed", async () => { throw new Error("unavailable"); });
     await runAllStores();
     expect(state.rebuild).not.toHaveBeenCalled();
   });
 
+  it("publishes the fast group without waiting for a medium store", async () => {
+    // A WooCommerce store needs a page per multi-variation product, so it belongs in
+    // the medium group. It must not gate the fast group's publication — that is the
+    // exact failure that made a 17,000-product store hold back eighty finished ones.
+    const medium = deferred();
+    state.medium = [{ id: "woo" }];
+    state.stores = [{ id: "shopify_one" }, { id: "shopify_two" }, { id: "woo" }];
+    register("shopify_one");
+    register("shopify_two");
+    register("woo", () => medium.promise);
+    const run = runAllStores();
+    try {
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("group:fast"));
+      // Both fast stores are done and published while the medium store is still going.
+      expect(state.rebuild).not.toHaveBeenCalledWith("group:medium");
+    } finally {
+      medium.resolve();
+      await run;
+    }
+    expect(state.rebuild).toHaveBeenCalledWith("group:medium");
+  });
 });

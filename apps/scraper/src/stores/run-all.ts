@@ -20,7 +20,7 @@
 
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
-import { db, schema } from "../lib/db.js";
+import { db, schema, withStoreScrapeLock } from "../lib/db.js";
 import { BATCH_SIZE, STORE_CONCURRENCY, DELISTED_LISTING_RETENTION_DAYS } from "../lib/config.js";
 import { todayISO, matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher } from "../matching/card-matcher.js";
@@ -30,9 +30,12 @@ import { CardtasticScraper } from "./cardtastic.js";
 import { SinglesCatalogueScraper } from "./singles-catalogues.js";
 import { CardCritterScraper } from "./cardcritter.js";
 import { GrandJGamesScraper } from "./grandjgames.js";
+import { GameLockerScraper } from "./gamelocker.js";
+import { WooCommerceScraper } from "./woocommerce.js";
+import { MagentoScraper } from "./magento.js";
 import { ShopifyScraper } from "./shopify.js";
 import { CrystalCommerceScraper } from "./crystalcommerce.js";
-import { shopifyStores, crystalCommerceStores } from "./stores.config.js";
+import { shopifyStores, crystalCommerceStores, wooCommerceStores, magentoStores } from "./stores.config.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { rebuildCardListings } from "../market/card-listings.js";
@@ -53,6 +56,13 @@ export const SCRAPERS: Record<string, () => BaseScraper> = {
   warhold: () => new SinglesCatalogueScraper("warhold"),
   card_critter: () => new CardCritterScraper(),
   grand_j_games: () => new GrandJGamesScraper(),
+  game_locker: () => new GameLockerScraper(),
+  ...Object.fromEntries(
+    wooCommerceStores().map((config) => [config.id, () => new WooCommerceScraper(config)])
+  ),
+  ...Object.fromEntries(
+    magentoStores().map((config) => [config.id, () => new MagentoScraper(config)])
+  ),
   ...Object.fromEntries(
     shopifyStores().map((config) => [config.id, () => new ShopifyScraper(config)])
   ),
@@ -86,6 +96,7 @@ export async function runStore(
   matcher: CardMatcher,
 ): Promise<StoreHealth> {
   const today = todayISO();
+  const startedAt = Date.now();
 
   log.info({ store: storeId }, "Starting store scrape");
 
@@ -96,6 +107,7 @@ export async function runStore(
   let matched = 0;
   let unmatched = 0;
   let total = 0;
+  let lastProgressAt = startedAt;
   let totalConfidence = 0;
   const byMatchType: Record<string, number> = {};
 
@@ -113,7 +125,7 @@ export async function runStore(
    * scraper in Node's heap, and with STORE_CONCURRENCY stores in flight that is
    * enough to OOM the container. Postgres holds the uncommitted rows instead.
    */
-  const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper || scraper instanceof CardCritterScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+  const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper || scraper instanceof CardCritterScraper || scraper instanceof GameLockerScraper || scraper instanceof WooCommerceScraper || scraper instanceof MagentoScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
   await db.transaction(async (tx) => {
     // Retain disappeared listings as unavailable, with their last observed price/date.
     // Sources seen again are covered by this scrape's match or unmatched record.
@@ -127,10 +139,25 @@ export async function runStore(
     const priceBatch: PriceRow[] = [];
     const historyBatch: HistoryRow[] = [];
     const unmatchedBatch: UnmatchedRow[] = [];
+    // Sellers seen this run, so a marketplace's roster stays current without a
+    // reseed. Upserted at the end only, so a rolled-back scrape registers nothing.
+    const seenSellers = new Map<string, string>();
 
     async function flushPrices(): Promise<void> {
       if (priceBatch.length === 0) return;
-      await tx.insert(schema.storePrices).values(priceBatch);
+      // store_prices_offer_key makes one offer one row. A marketplace can list the
+      // same printing twice for one seller (two catalogue entries, one card), so
+      // collapse those here — cheapest wins, because that is the offer a shopper
+      // would pick. Distinct sellers stay distinct, which is the point.
+      const byKey = new Map<string, PriceRow>();
+      for (const row of priceBatch) {
+        const key = `${row.printingId}|${row.priceType}|${row.condition ?? ""}|${row.sellerId ?? ""}`;
+        const prior = byKey.get(key);
+        if (!prior || Number(row.priceAud) < Number(prior.priceAud)) byKey.set(key, row);
+      }
+      // onConflictDoNothing covers a repeat landing in a later batch, where the
+      // key is no longer in this array to compare against.
+      await tx.insert(schema.storePrices).values([...byKey.values()]).onConflictDoNothing();
       priceBatch.length = 0;
     }
 
@@ -157,9 +184,18 @@ export async function runStore(
         historyBatch.push(buildHistoryRow(storeId, card, result.printingId, today));
         totalConfidence += result.confidence;
         matched++;
+        if (card.sellerId && card.sellerName && !seenSellers.has(card.sellerId)) {
+          seenSellers.set(card.sellerId, card.sellerName);
+        }
       } else {
         unmatchedBatch.push(buildUnmatchedRow(storeId, card));
         unmatched++;
+      }
+
+      if (Date.now() - lastProgressAt >= 30_000) {
+        log.info({ store: storeId, total, matched, unmatched, duration_ms: Date.now() - startedAt },
+          "Store scrape progress");
+        lastProgressAt = Date.now();
       }
 
       // Flush price and history batches together to keep them in sync
@@ -181,21 +217,61 @@ export async function runStore(
     await flushPrices();
     await flushHistory();
     await flushUnmatched();
+
+    // Register the sellers this run saw. A marketplace's roster changes without
+    // us, so this is an upsert keyed on (marketplace, seller); it never touches
+    // linked_store_id or its evidence, which only the seed may set.
+    if (seenSellers.size > 0) {
+      await tx
+        .insert(schema.marketplaceSellers)
+        .values(
+          [...seenSellers].map(([sellerId, sellerName]) => ({
+            marketplaceStoreId: storeId,
+            sellerId,
+            sellerName,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [schema.marketplaceSellers.marketplaceStoreId, schema.marketplaceSellers.sellerId],
+          set: {
+            sellerName: sql`excluded.seller_name`,
+            lastSeenAt: sql`now()`,
+          },
+        });
+    }
+
+    // Carry forward what this run did not see.
+    //
+    // Complete crawl: an offer that disappeared is retained as out of stock, with
+    // its last observed price, for DELISTED_LISTING_RETENTION_DAYS.
+    //
+    // Incomplete crawl: nothing may be inferred. Rows we did not look at keep
+    // their real in_stock and scraped_at, so a deliberately bounded or partly
+    // failed run cannot look like a stock wipe. That is the whole reason
+    // BaseScraper.crawlComplete exists — see gamelocker.ts, whose crawl can be
+    // bounded with GL_MAX_CARDS for a test run.
+    const retainAs = scraper.crawlComplete ? sql`false` : sql`old.in_stock`;
+    const retentionWindow = scraper.crawlComplete
+      ? sql`old.scraped_at >= CURRENT_TIMESTAMP - ${DELISTED_LISTING_RETENTION_DAYS}::int * INTERVAL '1 day'`
+      : sql`true`;
     await tx.execute(sql`
-      INSERT INTO store_prices (printing_id, store_id, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at)
-      SELECT DISTINCT ON (old.printing_id, old.price_type, old.condition)
-        old.printing_id, old.store_id, old.price_aud, old.shipping_aud, old.price_type, old.condition, false, old.url, old.scraped_at
+      INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at)
+      SELECT DISTINCT ON (old.printing_id, old.price_type, old.condition, old.seller_id)
+        old.printing_id, old.store_id, old.seller_id, old.seller_name, old.price_aud, old.shipping_aud,
+        old.price_type, old.condition, ${retainAs}, old.url, old.scraped_at
       FROM previous_store_listings old
-      WHERE old.scraped_at >= CURRENT_TIMESTAMP - ${DELISTED_LISTING_RETENTION_DAYS}::int * INTERVAL '1 day'
+      WHERE ${retentionWindow}
         AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
         AND fresh.printing_id = old.printing_id AND fresh.price_type = old.price_type
-        AND fresh.condition IS NOT DISTINCT FROM old.condition)
+        AND fresh.condition IS NOT DISTINCT FROM old.condition
+        AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id)
         AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
           AND fresh.url = old.url AND fresh.price_type = old.price_type
-          AND fresh.condition IS NOT DISTINCT FROM old.condition)
+          AND fresh.condition IS NOT DISTINCT FROM old.condition
+          AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id)
         AND NOT EXISTS (SELECT 1 FROM unmatched_cards rejected WHERE rejected.store_id = old.store_id
           AND rejected.source_url = old.url)
-      ORDER BY old.printing_id, old.price_type, old.condition, old.scraped_at DESC
+      ORDER BY old.printing_id, old.price_type, old.condition, old.seller_id, old.scraped_at DESC
     `);
   });
 
@@ -211,6 +287,9 @@ export async function runStore(
       store: storeId, total, matched, unmatched, match_rate: rate,
       avg_confidence: matched > 0 ? +(totalConfidence / matched).toFixed(3) : 0,
       by_match_type: byMatchType,
+      // Per-store duration is what ordering and lane decisions need; without it the
+      // only evidence was intuition.
+      duration_ms: Date.now() - startedAt,
     },
     "Store scrape complete",
   );
@@ -228,6 +307,10 @@ function buildPriceRow(
   return {
     printingId,
     storeId,
+    // Null for a directly scraped retailer, which keeps every existing row — and
+    // every query that filters on store_id — meaning what it meant before.
+    sellerId: card.sellerId ?? null,
+    sellerName: card.sellerName ?? null,
     priceAud: card.price,
     priceType: card.priceType,
     condition: card.condition,
@@ -267,6 +350,11 @@ function buildUnmatchedRow(
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 export async function runAllStores(): Promise<void> {
+  const ran = await withStoreScrapeLock(scrapeAllStores);
+  if (!ran) log.warn("Store scrape already running — skipping overlapping invocation");
+}
+
+async function scrapeAllStores(): Promise<void> {
   await seedStores();
   log.info("Building card matcher index");
   const matcher = new CardMatcher();
@@ -282,39 +370,64 @@ export async function runAllStores(): Promise<void> {
     return;
   }
 
-  // CrystalCommerce stores take 1.5–4h (HTML, 30 products/page, no bulk endpoint)
-  // against minutes for everything else, so they get their own lane beside the
-  // pool instead of a pool slot. In a slot, one would hold a third of the pool for
-  // hours and hold back the search price refresh until it finished.
-  const longIds = new Set(crystalCommerceStores().map((c) => c.id));
-  const longStores = enabledStores.filter((s) => longIds.has(s.id));
-  const poolStores = enabledStores.filter((s) => !longIds.has(s.id));
+  // Group stores by how many requests their adapter needs, and publish after each
+  // GROUP completes rather than once per run.
+  //
+  // The old split was "CrystalCommerce + Game Locker" versus everything else, and the
+  // pool published only when its last store finished. That meant two heavy stores in
+  // the pool (a Playwright one and a 17,000-product WooCommerce one) gated the
+  // publication of eighty stores that had finished in minutes — the group's rebuild
+  // waited on its slowest member. Ordering the queue does not fix that; publishing per
+  // group does.
+  //
+  // Grouping is by adapter, not by listing count: request count is what decides
+  // duration, and the two disagree wildly. Game Locker holds ~430k offers but needs
+  // 100,073 requests (one per card); a Shopify store holding 50k products needs a few
+  // hundred cursored queries. A store with no rows yet is unknown, not small — Mana
+  // Reserve is exactly that case and takes far longer than its first-run size suggested.
+  const heavyIds = new Set([...crystalCommerceStores().map((c) => c.id), "game_locker"]);
+  // One page per set (Playwright), one page per product (WooCommerce), or one page per
+  // 36 listings (Magento): slow, but not hours.
+  const mediumIds = new Set([...wooCommerceStores().map((c) => c.id), ...magentoStores().map((c) => c.id), "mtg_mate"]);
+  const heavyStores = enabledStores.filter((s) => heavyIds.has(s.id));
+  const mediumStores = enabledStores.filter((s) => !heavyIds.has(s.id) && mediumIds.has(s.id));
+  const fastStores = enabledStores.filter((s) => !heavyIds.has(s.id) && !mediumIds.has(s.id));
 
   log.info(
-    { stores: poolStores.map((s) => s.id), long_stores: longStores.map((s) => s.id), concurrency: STORE_CONCURRENCY },
+    {
+      fast: fastStores.map((s) => s.id),
+      medium: mediumStores.map((s) => s.id),
+      heavy: heavyStores.map((s) => s.id),
+      concurrency: STORE_CONCURRENCY,
+    },
     "Starting store scrapes",
   );
 
-  // Publish once per completed lane. Serialize the two full-table rebuilds if
-  // both lanes finish together, without holding the fast pool behind CrystalCommerce.
+  // Publish once per completed group, serialized so two groups finishing together do
+  // not run two full-table rebuilds at once. The fast group finishing first is what
+  // makes most of the catalogue fresh within minutes.
   let refreshChain = Promise.resolve();
-  const publishLane = async (lane: string, health: StoreHealth[]) => {
-    if (health.length > 0) logLaneDone(lane, health);
+  const publishGroup = async (group: string, health: StoreHealth[]) => {
+    if (health.length > 0) logLaneDone(group, health);
     if (health.some((store) => store.issue !== "error")) {
-      refreshChain = refreshChain.then(() => refreshPrices(`lane:${lane}`));
+      refreshChain = refreshChain.then(() => refreshPrices(`group:${group}`));
       await refreshChain;
     }
     return health;
   };
-  const [poolHealth, longHealth] = await Promise.all([
-    mapWithConcurrency(poolStores, STORE_CONCURRENCY, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishLane("pool", health)),
-    // One at a time: each CrystalCommerce store already runs CC_CONCURRENCY requests wide.
-    mapWithConcurrency(longStores, 1, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishLane("long", health)),
+  // All three groups start together and each publishes when it finishes, so the heavy
+  // group never holds back a group that is already done. Concurrency stays limited:
+  // three fast stores, one medium, one heavy.
+  const [fastHealth, mediumHealth, heavyHealth] = await Promise.all([
+    mapWithConcurrency(fastStores, STORE_CONCURRENCY, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishGroup("fast", health)),
+    mapWithConcurrency(mediumStores, 1, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishGroup("medium", health)),
+    mapWithConcurrency(heavyStores, 1, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishGroup("heavy", health)),
   ]);
 
-  logLaneDone("all", [...poolHealth, ...longHealth]);
+  logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth]);
 }
 
 /**

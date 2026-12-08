@@ -10,6 +10,8 @@ export interface ScrapedCard {
   unmatchedReason?: string;        // Source evidence is incomplete; retain for review, never guess a printing
   alternateName?: string;          // Source-provided oracle name; only tried with exact printing checks
   sourceNameCleanup?: true;        // Verified catalogue spelling; still requires exact set/collector
+  sellerId?: string;               // Marketplace seller the offer belongs to, never a Scryfall id
+  sellerName?: string;             // Seller name as the marketplace publishes it; display only
   resolveSetFromCollector?: true;  // Source uses a generic promo category; requires a unique exact candidate
   setCode: string | null;        // Scryfall set code if the store provides it (e.g. "dmu")
   setName: string | null;        // Human-readable set name if available

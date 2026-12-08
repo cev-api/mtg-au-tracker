@@ -71,6 +71,26 @@ export interface CrystalCommerceStoreConfig {
   maxPagesPerCategory: number;
 }
 
+export interface WooCommerceStoreConfig {
+  id: string;              // matches stores.id in DB (e.g. "mana_reserve")
+  baseUrl: string;         // e.g. "https://manareserve.com.au"
+  /** WooCommerce product_cat term id for MTG singles, from /wp-json/wc/store/v1/products/categories. */
+  categoryId: number;
+  /** Product pages fetched in parallel for per-variation prices. Default 4. */
+  concurrency?: number;
+}
+
+export interface MagentoStoreConfig {
+  id: string;              // matches stores.id in DB
+  baseUrl: string;         // e.g. "https://njcollectables.com.au"
+  /** Category path for MTG singles, without a leading slash. */
+  categoryPath: string;
+  /** Rows per page the storefront honours. Above ~36 NJ Collectables reverts to 24. */
+  productListLimit?: number;
+  /** Safety stop on pagination. */
+  maxPages?: number;
+}
+
 export interface StoreConfig {
   id: string;
   name: string;
@@ -80,10 +100,18 @@ export interface StoreConfig {
   // Flat-rate postage estimate in AUD; null = per-item/unknown (e.g. eBay, whose
   // shipping is per-seller and comes back on each store_prices row instead).
   flatShippingAud: number | null;
+  // A multi-vendor marketplace: one scrape source, many named sellers. Listings
+  // carry a seller_id and the site presents the seller, not the marketplace.
+  // Links to independently scraped retailers live in marketplace-sellers.config.ts.
+  marketplace?: boolean;
   // Present only for stores scraped via the generic Shopify scraper.
   shopify?: Omit<ShopifyStoreConfig, "id" | "baseUrl">;
   // Present only for stores scraped via the generic CrystalCommerce scraper.
   crystalCommerce?: Omit<CrystalCommerceStoreConfig, "id" | "baseUrl">;
+  // Present only for stores scraped via the generic WooCommerce Store API scraper.
+  wooCommerce?: Omit<WooCommerceStoreConfig, "id" | "baseUrl">;
+  // Present only for stores scraped via the generic Magento HTML scraper.
+  magento?: Omit<MagentoStoreConfig, "id" | "baseUrl">;
 }
 
 // Each of these six public storefronts was sampled independently, including its
@@ -104,6 +132,38 @@ const GOOD_GAMES_SHOPIFY = {
 export const STORE_REGISTRY: StoreConfig[] = [
   { id: "mtg_mate", name: "MTG Mate", baseUrl: "https://www.mtgmate.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: 6.50 },
   { id: "card_critter", name: "Card Critter", baseUrl: "https://cardcritter.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
+  {
+    // Multi-vendor marketplace. Twenty-five Australian Good Games venues sell
+    // only here, so this is their only route into Scrymarket. Postage is per
+    // seller and unknown, so it stays null rather than becoming free.
+    id: "game_locker", name: "Game Locker", baseUrl: "https://gamelocker.co", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null, marketplace: true,
+  },
+  {
+    // Titles carry set and collector number ("(TMT-302)") and the SKU repeats
+    // them with the finish ("MTG-TMT-302-F-…"), so it matches on identifiers
+    // rather than names. Postage is a courier quote per order; unknown.
+    id: "the_card_cave", name: "The Card Cave", baseUrl: "https://thecardcave.com.au",
+    scraperEnabled: true, logoUrl: null, flatShippingAud: null,
+    shopify: { collectionHandle: "magic-singles" },
+  },
+  {
+    // WooCommerce Store API. The "Singles" category holds 17,448 products and the
+    // SKU is a printing identifier (MTG-TRK-244 = set + collector), so it matches
+    // exactly. Postage is a flat rate per order; unknown from the API.
+    id: "mana_reserve", name: "The Mana Reserve", baseUrl: "https://manareserve.com.au",
+    scraperEnabled: true, logoUrl: null, flatShippingAud: null,
+    wooCommerce: { categoryId: 17 },
+  },
+  {
+    // Magento/Adobe Commerce. Titles are "Set - Collector - Card - Rarity [- Foil]",
+    // so every listing is an identified printing without opening a product page.
+    // The REST API needs a token we do not have (401), so this reads the
+    // storefront's server-rendered category listing.
+    id: "nj_collectables", name: "NJ Collectables", baseUrl: "https://njcollectables.com.au",
+    scraperEnabled: true, logoUrl: null, flatShippingAud: null,
+    magento: { categoryPath: "tcg-singles/magic-singles", productListLimit: 36 },
+  },
   // Public singles catalogues handled by SinglesCatalogueScraper.
   { id: "magic_hothub", name: "Magic Hothub", baseUrl: "https://www.magiccards.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
   { id: "decked_out_gaming", name: "Decked Out Gaming", baseUrl: "https://www.deckedoutgaming.com", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
@@ -580,4 +640,18 @@ export function crystalCommerceStores(): CrystalCommerceStoreConfig[] {
     (s): s is StoreConfig & { crystalCommerce: NonNullable<StoreConfig["crystalCommerce"]> } =>
       s.scraperEnabled && s.crystalCommerce !== undefined
   ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.crystalCommerce }));
+}
+
+export function wooCommerceStores(): WooCommerceStoreConfig[] {
+  return STORE_REGISTRY.filter(
+    (s): s is StoreConfig & { wooCommerce: NonNullable<StoreConfig["wooCommerce"]> } =>
+      s.scraperEnabled && s.wooCommerce !== undefined
+  ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.wooCommerce }));
+}
+
+export function magentoStores(): MagentoStoreConfig[] {
+  return STORE_REGISTRY.filter(
+    (s): s is StoreConfig & { magento: NonNullable<StoreConfig["magento"]> } =>
+      s.scraperEnabled && s.magento !== undefined
+  ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.magento }));
 }

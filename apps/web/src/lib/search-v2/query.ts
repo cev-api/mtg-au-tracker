@@ -90,7 +90,7 @@ function filterPredicate(state: SearchState, except?: FacetKey) {
  * page requests; before that, price → store → condition as the spec'd tiebreaks.
  */
 function orderBy(state: SearchState) {
-  const tail = sql`store_id, condition_rank, group_key`;
+  const tail = sql`retailer_key, condition_rank, group_key`;
   switch (state.sort) {
     case "price_desc": return sql`price DESC, ${tail}`;
     case "name":       return sql`name, price, ${tail}`;
@@ -145,10 +145,10 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
   const others = state.view === "listings"
     ? sql`NULL::int AS other_stores, NULL::numeric AS other_min`
     : sql`
-        (SELECT count(DISTINCT f.store_id) FROM filtered f
-          WHERE f.${groupKey} = pg.group_key AND f.store_id <> pg.store_id)::int AS other_stores,
+        (SELECT count(DISTINCT f.retailer_key) FROM filtered f
+          WHERE f.${groupKey} = pg.group_key AND f.retailer_key <> pg.retailer_key)::int AS other_stores,
         (SELECT min(f.price) FROM filtered f
-          WHERE f.${groupKey} = pg.group_key AND f.store_id <> pg.store_id) AS other_min`;
+          WHERE f.${groupKey} = pg.group_key AND f.retailer_key <> pg.retailer_key) AS other_min`;
 
   const started = performance.now();
   const [row] = await sql<{
@@ -195,14 +195,19 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
         p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
         p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.image_uri, p.released_at,
         sp.in_stock, sp.scraped_at, sp.price_aud::numeric AS price, sp.shipping_aud, sp.condition, sp.url,
-        sp.store_id, s.name AS store_name,
+        sp.store_id, sp.seller_id, sp.seller_name, sp.retailer_key,
+        -- A marketplace seller is the shop a buyer deals with, so it is the label;
+        -- the marketplace is named as provenance rather than as the retailer.
+        CASE WHEN sp.seller_name IS NOT NULL
+             THEN sp.seller_name || ' (via ' || s.name || ')'
+             ELSE s.name END AS store_name,
         -- Unnormalised and missing conditions share one bucket, so the facet has a
         -- value to filter on instead of NULL (which = ANY can never match).
         CASE WHEN sp.condition IN ('NM','LP','MP','HP','DMG') THEN sp.condition ELSE 'unknown' END AS condition_key,
         CASE sp.condition WHEN 'NM' THEN 0 WHEN 'LP' THEN 1 WHEN 'MP' THEN 2 WHEN 'HP' THEN 3 WHEN 'DMG' THEN 4 ELSE 5 END AS condition_rank
       FROM cand c
       JOIN printings p ON p.card_id = c.id
-      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell'
+      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell' AND NOT sp.suppressed
       JOIN stores s ON s.id = sp.store_id
       WHERE c.rnk <= ${SEARCH_V2_CARD_CAP}
     ),
@@ -212,7 +217,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     winners AS (
       SELECT DISTINCT ON (group_key) *
       FROM filtered
-      ORDER BY group_key, in_stock DESC, price, store_id, condition_rank, listing_id
+      ORDER BY group_key, in_stock DESC, price, retailer_key, condition_rank, listing_id
     ),
     pg AS (
       SELECT *, row_number() OVER (ORDER BY ${orderBy(state)}) AS ord

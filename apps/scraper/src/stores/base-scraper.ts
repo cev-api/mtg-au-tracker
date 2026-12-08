@@ -105,6 +105,16 @@ export abstract class BaseScraper implements StoreScraper {
   private readonly rateLimitMs = 500;
   /** false: a challenge or 403 is a refusal — throw instead of retrying in Chromium. */
   protected readonly browserFallback: boolean = true;
+  /**
+   * Whether this run saw the store's whole catalogue.
+   *
+   * True for every scraper that walks its full catalogue. A scraper that can be
+   * deliberately bounded (Game Locker's GL_MAX_CARDS, for a test run) sets it
+   * false, and runStore then preserves the unseen rows exactly as they were
+   * instead of marking them out of stock — a partial crawl must never look like
+   * a stock wipe.
+   */
+  crawlComplete = true;
   // Once a plain fetch() hits a bot challenge, remember it for the rest of this
   // run so we don't keep re-discovering the same block on every subsequent call.
   private useBrowserForJson = false;

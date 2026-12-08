@@ -72,6 +72,9 @@ export type PrintingRow = {
   flavor_name: string | null;
   store_id: string | null;
   store_name: string | null;
+  seller_id: string | null;
+  seller_name: string | null;
+  is_marketplace: boolean | null;
   price_aud: string | null;
   shipping_aud: string | null;
   condition: string | null;
@@ -118,6 +121,11 @@ export type PrintingWithPrices = {
   prices: {
     storeId: string;
     storeName: string;
+    /** Marketplace seller holding this offer; null for a directly scraped retailer. */
+    sellerId: string | null;
+    sellerName: string | null;
+    /** True when storeName is the marketplace, so the seller is the retail identity. */
+    isMarketplace: boolean;
     priceAud: string;
     shippingAud: string | null;
     condition: string | null;
@@ -282,18 +290,22 @@ export async function getCardMetadata(slug: string): Promise<CardMetadata | null
       (
         SELECT MIN(sp.price_aud::numeric)::text
         FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell'
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
       ) AS cheapest_price,
       (
-        SELECT COUNT(DISTINCT sp.store_id)::int
+        -- Distinct retailers, not distinct scraping sources: a marketplace
+        -- seller that is also scraped directly is one retailer.
+        SELECT COUNT(DISTINCT sp.retailer_key)::int
         FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell'
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
       ) AS store_count,
       (
-        SELECT s.name
+        SELECT CASE WHEN sp.seller_name IS NOT NULL
+                    THEN sp.seller_name || ' (via ' || s.name || ')'
+                    ELSE s.name END
         FROM card_listings sp
         JOIN stores s ON s.id = sp.store_id
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell'
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
         ORDER BY sp.price_aud::numeric ASC
         LIMIT 1
       ) AS cheapest_store,
@@ -368,6 +380,9 @@ export async function getPrintingsWithPrices(
       p.released_at::text AS released_at,
       sp.store_id,
       s.name AS store_name,
+      sp.seller_id,
+      sp.seller_name,
+      s.is_marketplace,
       sp.price_aud,
       sp.shipping_aud,
       sp.condition,
@@ -376,6 +391,7 @@ export async function getPrintingsWithPrices(
     FROM printings p
     LEFT JOIN card_listings sp
       ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell'
+      AND NOT sp.suppressed
     LEFT JOIN stores s ON s.id = sp.store_id
     WHERE p.card_id = ${cardId}
     ORDER BY p.set_name, p.is_foil, sp.price_aud
@@ -408,6 +424,9 @@ export async function getPrintingsWithPrices(
       map.get(row.id)!.prices.push({
         storeId: row.store_id,
         storeName: row.store_name,
+        sellerId: row.seller_id,
+        sellerName: row.seller_name,
+        isMarketplace: row.is_marketplace ?? false,
         priceAud: row.price_aud,
         shippingAud: row.shipping_aud ?? null,
         condition: row.condition,

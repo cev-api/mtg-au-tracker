@@ -18,7 +18,10 @@ export async function LandingStats() {
   let cardCount = 0;
   try {
     const [stores, cards] = await Promise.all([getStores(), getAvailableCardCount()]);
-    // eBay is a marketplace, not a store, and the /about roster counts it separately.
+    // Counts scraped sources, not retail identities: eBay is reported separately
+    // on /about, and a marketplace is one source however many sellers trade in it
+    // (those sellers are named on the listings themselves, not added here). So a
+    // marketplace never inflates this number, and never hides behind it either.
     storeCount = stores.filter((s) => s.id !== "ebay_au").length;
     // Distinct oracle-level cards with at least one in-stock sell offer — not
     // listings (~1.5M) and not printings (~141k). The label has to say "unique"
