@@ -170,5 +170,12 @@
       "tag": "0023_printing_price_daily",
       "breakpoints": true
     }
-  ]
+  ,
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796508000000,
+      "tag": "0024_marketplace_sellers",
+      "breakpoints": true
+    }]
 }

@@ -14,10 +14,15 @@ const config = (id: string): ShopifyStoreConfig => {
 };
 const matcher = new CardMatcher();
 matcher.buildForTesting(fixture.printings);
-const expectedMatches: Record<string, number> = { natos_tcg: 24, out_of_action: 12, mtg_singles_aus: 11,
-  "good_games-all-and-secret-lair": 22, "good_games_north-all-and-secret-lair": 21,
-  "good_games_adelaide-all-and-secret-lair": 24, "good_games_morley-all-and-secret-lair": 21,
-  "good_games_modbury-all-and-secret-lair": 20, "good_games_greensborough-all-and-secret-lair": 22 };
+// Counts verified against the printing fixture. Raised for the set+collector+finish
+// resolution: nine listings that no name-based rule could place (Secret Lair DFCs,
+// "Swamp 1470 (Secret Lair Drop Series) - Full Art Foil", a borderless Arcane Signet
+// whose title treatment the matcher had been rejecting) now resolve uniquely. No
+// listing lost its match, and each gain was checked against its printing.
+const expectedMatches: Record<string, number> = { natos_tcg: 24, out_of_action: 12, mtg_singles_aus: 13,
+  "good_games-all-and-secret-lair": 22, "good_games_north-all-and-secret-lair": 23,
+  "good_games_adelaide-all-and-secret-lair": 24, "good_games_morley-all-and-secret-lair": 22,
+  "good_games_modbury-all-and-secret-lair": 22, "good_games_greensborough-all-and-secret-lair": 22 };
 function products(sample: any) {
   const seen = new Set<number>();
   return sample.pages.flatMap((p: any) => p.data.products ? parseProductsPage(p, "fixture").products : parseCollectionPage(p, "fixture").products)

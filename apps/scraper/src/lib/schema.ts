@@ -28,6 +28,7 @@ import {
   integer,
   date,
   numeric,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 // Note: price_history is a PARTITIONED table (RANGE by recorded_at, monthly).
@@ -165,13 +166,28 @@ export const stores = pgTable("stores", {
   scraperEnabled: boolean("scraper_enabled").notNull().default(false),
   logoUrl: text("logo_url"),                               // custom logo URL; null falls back to favicon service
   flatShippingAud: text("flat_shipping_aud"),              // null = unknown order rate; eBay may supply per-item postage
+  // A multi-vendor marketplace: one scraping source whose listings belong to
+  // many independent sellers, each named on the row by seller_id. The store row
+  // is the scrape source (and the fallback postage/affiliate identity); the
+  // sellers are the retail identities the site presents. See migration 0024.
+  isMarketplace: boolean("is_marketplace").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 // ─── Store prices ─────────────────────────────────────────────────────────────
 // Current prices for a printing at a store. Fully replaced on each scrape run
 // (delete all rows for the store, then bulk-insert fresh data).
-// No unique constraint by design — see CLAUDE.md key design decisions.
+//
+// One row per (printing, store, price_type, condition, seller). `store_id` is
+// always the *scrape source*; on a marketplace it is the marketplace itself and
+// `seller_id` names the retailer that actually holds the card. For a directly
+// scraped retailer both are null, which is what keeps every existing row — and
+// every query that filters on store_id — meaning exactly what it meant before.
+//
+// Uniqueness is enforced by store_prices_offer_key (migration 0024) with
+// NULLS NOT DISTINCT, so the null seller/condition of a direct retailer is one
+// identity rather than one identity per null. Delete-then-insert still drives
+// refresh; the index is what makes a duplicate row a bug rather than a duplicate.
 
 export const storePrices = pgTable(
   "store_prices",
@@ -183,6 +199,10 @@ export const storePrices = pgTable(
     storeId: text("store_id")
       .notNull()
       .references(() => stores.id),
+    /** Marketplace seller that holds this offer; null for a directly scraped retailer. */
+    sellerId: text("seller_id"),
+    /** Seller name as the marketplace publishes it; display only, never a join key. */
+    sellerName: text("seller_name"),
     priceAud: text("price_aud").notNull(),                 // stored as text to avoid float rounding
     shippingAud: text("shipping_aud"),                     // AUD shipping cost, null if unknown, "0.00" if free
     priceType: text("price_type").notNull(),               // "sell" | "buylist"
@@ -194,6 +214,49 @@ export const storePrices = pgTable(
   (table) => [
     index("store_prices_printing_store_idx").on(table.printingId, table.storeId),
     index("store_prices_store_id_idx").on(table.storeId),
+    uniqueIndex("store_prices_offer_key").on(
+      table.printingId,
+      table.storeId,
+      table.priceType,
+      sql`COALESCE(${table.condition}, '')`,
+      sql`COALESCE(${table.sellerId}, '')`,
+    ),
+  ]
+);
+
+// ─── Marketplace sellers ──────────────────────────────────────────────────────
+// Canonical identity for a retailer trading inside a marketplace, and the only
+// place a marketplace seller is ever equated with a directly scraped store.
+//
+// The mapping is curated, not inferred: `linked_store_id` is set only where the
+// same physical retailer was verified to trade in both places. Fuzzy name
+// matching is deliberately not used — two "Good Games" venues are different
+// shops, and merging them would silently delete one retailer's prices.
+//
+// One row per (marketplace, seller). Sellers are upserted by the scrapers; the
+// link column is left alone by them so a re-scrape cannot invent or erase a
+// verification.
+
+export const marketplaceSellers = pgTable(
+  "marketplace_sellers",
+  {
+    /** The marketplace store row this seller trades in, e.g. "game_locker". */
+    marketplaceStoreId: text("marketplace_store_id")
+      .notNull()
+      .references(() => stores.id),
+    /** The marketplace's own seller identifier, scoped to that marketplace. */
+    sellerId: text("seller_id").notNull(),
+    sellerName: text("seller_name").notNull(),
+    /** The directly scraped store this seller is verified to be, if any. */
+    linkedStoreId: text("linked_store_id").references(() => stores.id),
+    /** Why the link is believed, so a future reader can re-check rather than trust. */
+    linkEvidence: text("link_evidence"),
+    firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.marketplaceStoreId, table.sellerId] }),
+    index("marketplace_sellers_linked_idx").on(table.linkedStoreId),
   ]
 );
 
@@ -216,6 +279,22 @@ export const cardListings = pgTable(
     id: integer("id").notNull(),                           // store_prices.id
     printingId: text("printing_id").notNull(),
     storeId: text("store_id").notNull(),
+    /** Marketplace seller holding the offer; null for a directly scraped retailer. */
+    sellerId: text("seller_id"),
+    sellerName: text("seller_name"),
+    /**
+     * The retail identity this row is counted as, so a marketplace seller that is
+     * also scraped directly is one retailer rather than two. `store:<id>` for a
+     * direct row, `seller:<linked store or marketplace:seller>` otherwise.
+     */
+    retailerKey: text("retailer_key"),
+    /**
+     * True when a directly scraped retailer already offers this printing and this
+     * row is its linked marketplace seller's copy. Set by the rebuild so every
+     * reader can prefer the direct offer with one `WHERE NOT suppressed`, instead
+     * of each query re-deriving the precedence rule.
+     */
+    suppressed: boolean("suppressed").notNull().default(false),
     priceAud: text("price_aud").notNull(),
     shippingAud: text("shipping_aud"),
     priceType: text("price_type").notNull(),

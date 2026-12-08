@@ -1,4 +1,5 @@
 import { extractTreatment, stripVariant } from "@mtg-au/shared";
+import { normaliseLanguage } from "../../lib/language.js";
 import { parseSkuData } from "../sku-parser.js";
 import type { DialectTitleResult, ShopifyProduct, ShopifyVariant } from "../shopify-types.js";
 import type { ShopifyStoreConfig } from "../stores.config.js";
@@ -178,6 +179,17 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
 }
 
 /** Resolve the printing language from variant metadata, SKU, or title. */
+/**
+ * Phyrexian script is a printing language, not a card-name word. It only counts as
+ * a parenthetical marker — "Swamp (Phyrexian)" is the Phyrexian-language print,
+ * while "Phyrexian Arena" is an ordinary English card whose name contains the word.
+ */
+function titleLanguage(product: ShopifyProduct): string | null {
+  if (/\b(?:JP|Japanese)\b/i.test(product.title)) return "ja";
+  if (/\(\s*phyrexian\s*\)/i.test(product.title)) return "phyrexian";
+  return null;
+}
+
 export function variantLanguage(product: ShopifyProduct, variant: ShopifyVariant): string {
   const axis = product.options.findIndex(({ name }) => /^language$/i.test(name));
   const language = [variant.option1, variant.option2, variant.option3][axis];
@@ -185,10 +197,8 @@ export function variantLanguage(product: ShopifyProduct, variant: ShopifyVariant
   // collector number 85 that a \w locale group would capture.
   const skuLocale = /-([A-Za-z]{2,3})-(?:NO|NF|FO|F|FOIL|ETCHED)-\d+$/i.exec(variant.sku ?? "")?.[1]
     ?? /^MTG-([A-Z]{2})-[A-Z0-9]{2,6}-\d/i.exec(variant.sku ?? "")?.[1];
-  const names: Record<string, string> = { english: "en", japanese: "ja", jp: "ja", german: "de", french: "fr",
-    italian: "it", spanish: "es", portuguese: "pt", korean: "ko", russian: "ru", "simplified chinese": "zhs", "traditional chinese": "zht" };
-  const value = language ?? skuLocale ?? (/\b(?:JP|Japanese)\b/i.test(product.title) ? "ja" : "en");
-  return names[value.toLowerCase()] ?? value.toLowerCase();
+  const value = language ?? skuLocale ?? titleLanguage(product) ?? "en";
+  return normaliseLanguage(value) ?? "en";
 }
 
 export function isNonEnglishVariant(product: ShopifyProduct, variant: ShopifyVariant): boolean {

@@ -56,6 +56,12 @@ describe("parseSkuData", () => {
     });
   });
 
+  it("reads the finish in The Card Cave's MTG-SET-COLLECTOR-FINISH-SUFFIX SKU", () => {
+    expect(parseSkuData("MTG-TMT-302-F-QGBASUIJ2Z")).toEqual({ setCode: "tmt", collectorNumber: "302", isFoil: true });
+    expect(parseSkuData("MTG-EMA-158-NF-QGBASUIJ2Z")).toEqual({ setCode: "ema", collectorNumber: "158", isFoil: false });
+    expect(parseSkuData("MTG-HOC-059-ETCHED-QGBASUIJ2Z")).toEqual({ setCode: "hoc", collectorNumber: "59", isFoil: true });
+  });
+
   it("returns nulls for unrecognised SKU format", () => {
     expect(parseSkuData("GARBAGE")).toEqual({ setCode: null, collectorNumber: null, isFoil: null });
   });

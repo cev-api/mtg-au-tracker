@@ -9,6 +9,11 @@
  * The table is rebuilt wholesale and swapped in, never updated in place. An in-place DELETE +
  * INSERT would leave the new rows in whatever free space the old ones left, which is exactly the
  * scatter this exists to undo.
+ *
+ * `suppressed` is computed here rather than by each reader: a marketplace seller that is the same
+ * retailer we already scrape directly would otherwise appear twice on every card page and in every
+ * "N stores from $X". Computing it once in the rebuild means the precedence rule lives in one
+ * place and every consumer only needs `WHERE NOT suppressed`.
  */
 
 import { sql } from "drizzle-orm";
@@ -53,10 +58,38 @@ export async function rebuildCardListings(reason: string): Promise<void> {
       // pages), and runs about twice as slow (3.1s vs 6–7s on the dev DB).
       const inserted = await tx.execute(sql`
         CREATE TABLE card_listings_next AS
-        SELECT p.card_id, sp.id, sp.printing_id, sp.store_id, sp.price_aud, sp.shipping_aud,
+        SELECT p.card_id, sp.id, sp.printing_id, sp.store_id,
+               sp.seller_id, sp.seller_name,
+               -- A marketplace seller that is the same retailer we already scrape
+               -- directly must not be counted twice. The direct row wins; the
+               -- marketplace copy is suppressed only for printings the direct
+               -- scrape actually has in stock, so it still supplements a gap.
+               EXISTS (
+                 SELECT 1
+                 FROM store_prices direct
+                 JOIN marketplace_sellers ms
+                   ON ms.marketplace_store_id = sp.store_id
+                  AND ms.seller_id = sp.seller_id
+                 WHERE sp.seller_id IS NOT NULL
+                   AND direct.store_id = ms.linked_store_id
+                   AND direct.printing_id = sp.printing_id
+                   AND direct.price_type = sp.price_type
+                   AND direct.condition IS NOT DISTINCT FROM sp.condition
+                   AND direct.in_stock
+               ) AS suppressed,
+               -- One identity per retailer, whichever route the offer came from,
+               -- so "N stores from $X" counts a retailer once.
+               CASE
+                 WHEN sp.seller_id IS NULL THEN 'store:' || sp.store_id
+                 WHEN ms.linked_store_id IS NOT NULL THEN 'store:' || ms.linked_store_id
+                 ELSE 'seller:' || sp.store_id || ':' || sp.seller_id
+               END AS retailer_key,
+               sp.price_aud, sp.shipping_aud,
                sp.price_type, sp.condition, sp.in_stock, sp.url, sp.scraped_at
         FROM store_prices sp
         JOIN printings p ON p.id = sp.printing_id
+        LEFT JOIN marketplace_sellers ms
+          ON ms.marketplace_store_id = sp.store_id AND ms.seller_id = sp.seller_id
         ORDER BY p.card_id, sp.printing_id, sp.id
       `);
       // CREATE TABLE AS drops NOT NULL; restore it (one scan) so the table matches schema.ts.
@@ -65,7 +98,8 @@ export async function rebuildCardListings(reason: string): Promise<void> {
           ALTER COLUMN card_id SET NOT NULL, ALTER COLUMN id SET NOT NULL,
           ALTER COLUMN printing_id SET NOT NULL, ALTER COLUMN store_id SET NOT NULL,
           ALTER COLUMN price_aud SET NOT NULL, ALTER COLUMN price_type SET NOT NULL,
-          ALTER COLUMN in_stock SET NOT NULL, ALTER COLUMN scraped_at SET NOT NULL
+          ALTER COLUMN in_stock SET NOT NULL, ALTER COLUMN suppressed SET NOT NULL,
+          ALTER COLUMN retailer_key SET NOT NULL, ALTER COLUMN scraped_at SET NOT NULL
       `);
       // After the fill: one index build is far cheaper than maintaining it row by row.
       await tx.execute(sql`CREATE INDEX card_listings_next_card_printing_idx ON card_listings_next (card_id, printing_id)`);

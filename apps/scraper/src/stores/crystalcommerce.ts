@@ -49,6 +49,7 @@ import { BaseScraper } from "./base-scraper.js";
 import { logger } from "../lib/logger.js";
 import { CC_MAX_RETRIES, CC_RETRY_BACKOFF_MS, CC_FULL_SCAN_DAYS, CC_CONCURRENCY } from "../lib/config.js";
 import { ProbeCache } from "../lib/probe-cache.js";
+import { normaliseLanguage } from "../lib/language.js";
 import { mapConcurrentStream, parsePrice } from "../lib/utils.js";
 import type { CrystalCommerceStoreConfig } from "./stores.config.js";
 
@@ -227,9 +228,7 @@ export function parseCategoryPage(html: string, baseUrl: string, fallbackSetName
       const price = parsePrice($form.attr("data-price") ?? $variant.find(".price").first().text());
       if (!price) return;
 
-      const languages: Record<string, string> = { english: "en", japanese: "ja", german: "de", french: "fr",
-        spanish: "es", italian: "it", portuguese: "pt", korean: "ko", russian: "ru", "simplified chinese": "zhs", "traditional chinese": "zht" };
-      const language = titleLanguage ?? languages[parsed.language.toLowerCase()] ?? parsed.language.toLowerCase();
+      const language = titleLanguage ?? normaliseLanguage(parsed.language) ?? parsed.language.toLowerCase();
       cards.push({
         ...(language !== "en" ? { language } : {}),
         rawName: cardName,

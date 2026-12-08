@@ -76,6 +76,18 @@ export function parseSkuData(sku: string | null | undefined): SkuData {
   const storepass = /^MTG-([A-Z0-9]{2,6})-(\d{1,4}[a-z]?)-(NF|F|FOIL|ETCHED)-[A-Z0-9]+-\d+$/i.exec(sku);
   if (storepass) return { setCode: storepass[1].toLowerCase(), collectorNumber: storepass[2], isFoil: storepass[3].toUpperCase() !== "NF" };
 
+  // The Card Cave: MTG-SET-COLLECTOR-FINISH-RANDOMSUFFIX, e.g.
+  // "MTG-TMT-302-F-QGBASUIJ2Z". Format B below would match this and report
+  // `isFoil: null`, which left every foil priced as a non-foil.
+  const finishBeforeSuffix = /^MTG-([A-Z0-9]{2,6})-(\d{1,4}[a-z]?)-(NF|F|FO|FOIL|ETCHED)-[A-Z0-9]{6,}$/i.exec(sku);
+  if (finishBeforeSuffix) {
+    return {
+      setCode: finishBeforeSuffix[1].toLowerCase(),
+      collectorNumber: finishBeforeSuffix[2].toLowerCase().replace(/^0+(?=\d)/, ""),
+      isFoil: !/^NF$/i.test(finishBeforeSuffix[3]),
+    };
+  }
+
   // Format B: MTG-SET-COLLECTOR-RANDOMSUFFIX  e.g. "MTG-TLA-336-01WREUQWQQ"
   const formatB = sku.match(/^MTG-([A-Z0-9]{2,6})-(\d{1,4}[a-z]?)-/i);
   if (formatB) {

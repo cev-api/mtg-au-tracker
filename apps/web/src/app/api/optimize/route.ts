@@ -42,8 +42,13 @@ export async function POST(request: NextRequest) {
         SELECT
           p.id AS printing_id,
           p.card_id,
-          sp.store_id,
-          s.name AS store_name,
+          CASE
+            WHEN sp.seller_id IS NULL THEN sp.store_id
+            WHEN sp.retailer_key LIKE 'store:%' THEN substring(sp.retailer_key FROM 7)
+            ELSE sp.retailer_key
+          END AS store_id,
+          CASE WHEN sp.seller_name IS NOT NULL THEN sp.seller_name || ' (via ' || s.name || ')'
+               ELSE s.name END AS store_name,
           sp.price_aud,
           sp.shipping_aud,
           sp.condition,
@@ -59,11 +64,12 @@ export async function POST(request: NextRequest) {
           NULL::int AS stock_qty,
           NULL::text AS variant_id
         FROM printings p
-        JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id
+        JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
           AND sp.in_stock = true
           AND sp.price_type = 'sell'
         JOIN stores s ON s.id = sp.store_id AND s.scraper_enabled = true
         WHERE p.card_id = ANY(${cardIds})
+          AND NOT (sp.seller_id IS NOT NULL AND sp.store_id = ANY(${prefs.excludeStores}::text[]))
       `,
       getStoreShippingRates(),
     ]);

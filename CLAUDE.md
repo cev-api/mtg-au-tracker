@@ -170,9 +170,19 @@ Tables:
   every morning. Written by `refreshCardPrices()` / `refreshCardFacets()`; rebuildable
   at any time with `pnpm --filter @mtg-au/scraper refresh:card-aggregates`.
 - **`printings`** — One row per physical card version. ~141,656 rows. Has `card_id` FK, set code, foil flag, USD reference price, `released_at`, `language`, and `flavor_name` (the name printed on a reskin, null for a normal printing).
-- **`stores`** — Australian retailers + eBay AU, including `flat_shipping_aud`. Seeded from `STORE_REGISTRY` (`apps/scraper/src/stores/stores.config.ts`).
+- **`stores`** — Australian retailers + eBay AU + marketplaces, including `flat_shipping_aud` and
+  `is_marketplace`. Seeded from `STORE_REGISTRY` (`apps/scraper/src/stores/stores.config.ts`).
+- **`marketplace_sellers`** — canonical identity for a retailer trading inside a marketplace
+  (migration 0024), keyed `(marketplace_store_id, seller_id)`. `linked_store_id` is the *only*
+  place a marketplace seller is equated with a directly scraped store, and it is set from the
+  curated `stores/marketplace-sellers.config.ts`, never inferred. Scrapers upsert the sellers they
+  see; only the seed may write the link and its `link_evidence`.
 - **`store_prices`** — Current prices from stores/eBay. Overwritten each scrape run. **Writers
   only**: the scrapers and the eBay swap write here, and the web app never reads it.
+  `store_id` is always the *scrape source*; `seller_id`/`seller_name` name the marketplace
+  seller holding the offer and are null for a direct retailer. `store_prices_offer_key` is a
+  unique index that folds nulls with `COALESCE`, so one offer is one row while distinct sellers
+  on one printing stay distinct.
 - **`card_listings`** — `store_prices` plus `card_id`, **physically ordered by card**, and what the
   web app reads (search, card page, optimiser, import, printing picker). `store_prices` is written
   store by store, so one card's listings sat on ~36 scattered pages. Measured on the dev DB, a
@@ -598,6 +608,9 @@ See `.env.example` for all variables. Key ones:
 | `SET_CARD_DAILY_RETENTION_DAYS` | Days of `set_card_daily` to keep before pruning | `365` |
 | `STORE_CONCURRENCY` | Stores scraped in parallel by `runAllStores()` | `3` |
 | `CC_CONCURRENCY` | CrystalCommerce categories in flight (do not exceed 3) | `3` |
+| `GL_CONCURRENCY` | Game Locker card pages in flight | `5` |
+| `GL_RATE` | Game Locker target pages/s; lower this first if it logs a challenge | `8` |
+| `GL_MAX_CARDS` | Deliberately truncate the Game Locker crawl (test runs only; marks the crawl incomplete) | unset (full) |
 | `CC_FULL_SCAN_DAYS` | Days between full CrystalCommerce category rescans | `7` |
 | `USER_AGENT` | HTTP User-Agent for scraping | `Scrymarket/1.0` |
 | `SCRYFALL_OUTPUT_DIR` | Where the Scryfall bulk file downloads to | `/tmp/mtg-scraper` |
@@ -702,6 +715,57 @@ or a `_secure_frontend_session_id` cookie). Add one `STORE_REGISTRY` entry:
 `categoryPrefix` is the category-slug prefix for MTG singles — find it by looking at any singles
 product URL (`/catalog/magic_singles-standard-bloomburrow/card_name/693640` → `magic_singles`).
 
+## Adding a new WooCommerce store scraper
+
+WooCommerce stores expose the Store API unauthenticated. Add one `STORE_REGISTRY` entry:
+
+```ts
+{
+  id: "store_id", name: "Store Name", baseUrl: "https://store.com.au", scraperEnabled: true,
+  logoUrl: null, flatShippingAud: 6.50,
+  wooCommerce: { categoryId: 17 },
+}
+```
+
+Find `categoryId` from
+`/wp-json/wc/store/v1/products/categories?per_page=100` (match the MTG singles category, or
+`/collections.json`-equivalent counts). Check the SKU is a printing identifier
+(`MTG-SET-COLLECTOR`) — if it is an inventory id, the titles must carry set and collector
+instead. A product with more than one variation costs one product-page fetch to price each
+offer; that is why the adapter only fetches those.
+
+## Adding a new Magento store scraper
+
+Magento's REST API needs a bearer token, so this adapter reads the server-rendered category
+listing. Add one `STORE_REGISTRY` entry:
+
+```ts
+{
+  id: "store_id", name: "Store Name", baseUrl: "https://store.com.au", scraperEnabled: true,
+  logoUrl: null, flatShippingAud: 6.50,
+  magento: { categoryPath: "tcg-singles/magic-singles", productListLimit: 36 },
+}
+```
+
+It only works if every product title is `Set - Collector - Card - Rarity [- Foil]` — verify a
+page before registering, because the parser skips anything else rather than guessing. Check
+the largest `product_list_limit` the storefront honours (NJ Collectables caps at 36 and
+reverts to 24 above it) and whether the site runs `Magento_Captcha`, which would make this
+unworkable.
+
+## Adding a new marketplace
+
+Marketplaces are generic: one `STORE_REGISTRY` entry with `marketplace: true` plus a scraper
+that sets `sellerId` and `sellerName` on every `ScrapedCard`. No schema, query or component
+changes are needed — the seller columns, `retailer_key` and `suppressed` are already generic.
+
+Then, **only if** you can verify the seller is a retailer already scraped directly, add a
+link to `stores/marketplace-sellers.config.ts`. Verification means the seller name equals the
+registered store's name *and* that store's own domain corroborates it; record both in
+`evidence`. Do not link on name similarity alone — two Good Games venues are different shops —
+and do not link a venue store to a national web store. The tests reject links to unknown
+stores, to marketplaces, and to `good_games`.
+
 ---
 
 ## What's been built
@@ -803,6 +867,79 @@ The Want List optimiser solves an Uncapacitated Facility Location Problem: which
 
 **Why store `card_id` on `card_searches` from the top search result?**
 The demand-gap report needs to join user searches against store inventory. At search time, the top result is the most likely intended card. Null is used when no results are returned. This is a best-effort attribution — accurate enough for aggregate demand analytics.
+
+### Marketplaces are one scraper, many retail identities
+
+Game Locker carries 59 Australian sellers (25 of them Good Games venues with no
+storefront of their own). It stays **one** registered store and **one** scraper:
+`store_id` always means the scrape source, exactly as it did before, so every
+existing filter, saved wish-list item and URL keeps meaning what it meant.
+
+The retail identity is a second dimension on the price row — `seller_id` +
+`seller_name`, null for a directly scraped retailer. Migration 0024 adds them along
+with `stores.is_marketplace` and a `marketplace_sellers` table that is the only place
+a seller is equated with a direct store.
+
+Four things are load-bearing and easy to undo by accident:
+
+- **The precedence rule is computed once, not per query.** `rebuildCardListings()`
+  sets `card_listings.suppressed` for a marketplace row whose linked direct store has
+  that printing in stock, so the retailer appears once where both have the card and
+  the marketplace still fills gaps. Every reader just filters `NOT suppressed`.
+  `card_listings.retailer_key` is the count identity for the same reason — "N stores
+  from $X" counts retailers, so a linked seller is never double-counted and an
+  unlinked one is never hidden.
+- **Links are curated, never inferred.** `marketplace-sellers.config.ts` requires two
+  independent factors per entry (seller name equals the store name, *and* the store's
+  domain corroborates it) and records the evidence. The 25 pickup-only Good Games
+  venues are deliberately not linked to the national `good_games` web store: they
+  hold different stock and ship from different places. Tests enforce that no link
+  points at a marketplace or at `good_games`.
+- **The unique index must fold nulls.** `store_prices_offer_key` covers
+  `COALESCE(condition,'')`, `COALESCE(seller_id,'')`. A plain unique index treats
+  `(null, null)` as unequal to itself and so permits unlimited duplicate
+  direct-retailer rows — the exact opposite of what is wanted. The constraint
+  immediately caught Game Locker listing one printing twice for one seller, which
+  `flushPrices()` now collapses to the cheapest.
+- **A partial crawl may not infer anything.** `BaseScraper.crawlComplete = false`
+  (set by a bounded run such as `GL_MAX_CARDS`) makes `runStore()` carry unseen rows
+  forward with their real `in_stock` instead of marking them out of stock. A truncated
+  catalogue must never look like a stock wipe.
+
+Scrapers are config-driven, not marketplace-specific: `woocommerce.ts` and
+`magento.ts` join `shopify.ts` and `crystalcommerce.ts` as generic adapters, so a new
+store on any of those platforms is a `STORE_REGISTRY` entry. Notably, Game Locker's
+card page is the only complete source of its offers (a set page prices only its first
+48 while ignoring every pagination parameter), and it rate-limits an unpaced burst
+with a 403 that clears in about a minute — so its crawl is paced and retried rather
+than windowed across nights.
+
+**Why can a listing land on a printing the store is not selling?**
+Matching is name-driven when a store gives no usable set: `eliminationMatch()` narrows a
+candidate pool by set, finish, collector number and treatment, then picks. The pool holds
+every printing of one oracle name, and a reskin set (Stardates, Marvel, the Middle-earth
+sets) reprints a card under a new printed name while keeping the oracle name — so "first
+candidate" means an arbitrary set.
+
+Two rules keep that honest. **A set code we cannot resolve is not evidence**: if the store
+named a set missing from the printing index (its own promo abbreviation, `BABP` for the
+Throne of Eldraine Buy-a-Box promo) and its collector number matches nothing, the listing is
+left **unmatched** rather than resolved across sets. And **the collector number is read
+before the treatment**, because a treatment is inferred from marketing words ("Full Art")
+while a number is what the store printed.
+
+**A store's Language label is not evidence either.** Set + collector + finish identify one
+printing on their own, so when an English listing's exact-language lookup misses, the matcher
+retries without the language and accepts it only if that resolves to exactly one printing.
+Crit Hit files the Phyrexian-script Swamp as "English"; before this it fell through to name
+matching and priced a ~$100 card at the common Swamp's cost. A listing the store declares as
+another language keeps matching on that language — otherwise a Japanese printing would
+silently resolve to the English one.
+
+A *known* set keeps the generous legacy fallback — a store's own numbering slip still
+resolves within that set — and a listing with no set at all still resolves best-effort. Only
+the "named a set we cannot verify" case refuses, which is the case that once priced a Star
+Trek reprint with a Throne of Eldraine promo.
 
 ### The card price chart reads pre-aggregated data
 

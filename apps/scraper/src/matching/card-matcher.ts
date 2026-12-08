@@ -66,6 +66,10 @@ export class CardMatcher {
   // L0 reject a hit whose collector number points at a different card.
   private setCollectorIndex = new Map<string, { entry: IndexEntry; nameKey: string; frontKey: string | null }>();
 
+  // Same key without the language, so a listing whose store labels the language
+  // wrongly can still be identified by set + collector + finish.
+  private setCollectorFinishIndex = new Map<string, { entry: IndexEntry; nameKey: string }[]>();
+
   // Fallback index: normalizedName → list of matching printings
   // Used when a store doesn't provide a collector number.
   private nameIndex = new Map<string, IndexEntry[]>();
@@ -201,6 +205,11 @@ export class CardMatcher {
 
     this.setCollectorIndex.set(`${setCode}:${collectorNumber}:${resolvedFinish}:${language}`, { entry, nameKey, frontKey });
 
+    const scfKey = `${setCode}:${collectorNumber}:${resolvedFinish}`;
+    const scf = this.setCollectorFinishIndex.get(scfKey) ?? [];
+    scf.push({ entry, nameKey });
+    this.setCollectorFinishIndex.set(scfKey, scf);
+
     const byName = this.nameIndex.get(nameKey) ?? [];
     byName.push(entry);
     this.nameIndex.set(nameKey, byName);
@@ -243,6 +252,11 @@ export class CardMatcher {
     const normalizedName = normalizeName(stripVariant(card.rawName));
     const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
     const language = card.language ?? "en";
+    // A treatment is inferred from marketing words in a title ("Full Art", "Showcase"),
+    // so it is the weakest signal here. Set + collector + finish + language already
+    // identify exactly one printing, which means applying a guessed treatment on top
+    // can only reject a correct match — it can never add information. It is therefore
+    // not part of this predicate; `byTreatment` is only used to break a remaining tie.
     const treatmentMatches = card.treatment ? byTreatment(card.treatment) : () => true;
     const compatible = (entry: IndexEntry) =>
       entry.language === language && entry.finish === finish &&
@@ -260,9 +274,39 @@ export class CardMatcher {
     const front = this.frontFaceIndex.get(normalizedName);
     if (card.collectorNumber) {
       const collector = card.collectorNumber;
-      const hit = this.setCollectorIndex.get(`${resolvedSetCode}:${collector}:${finish}:${language}`)
-        ?? this.setCollectorIndex.get(`${resolvedSetCode}:${collector.replace(/^0+(?=\d)/, "")}:${finish}:${language}`);
-      if (!hit || !compatible(hit.entry)) return unmatched;
+      const unpadded = collector.replace(/^0+(?=\d)/, "");
+      /** Language-free lookup: set + collector + finish already identify the printing. */
+      const byLanguageFree = (): { entry: IndexEntry; nameKey: string } | undefined => {
+        for (const key of [`${resolvedSetCode}:${collector}:${finish}`, `${resolvedSetCode}:${unpadded}:${finish}`]) {
+          const rows = this.setCollectorFinishIndex.get(key);
+          if (rows?.length === 1) return rows[0];
+        }
+        return undefined;
+      };
+      // A store's own Language option can disagree with the printing it is selling
+      // (Crit Hit labels the Phyrexian-script Swamp "English"). Only when the exact
+      // language lookup misses do we drop it — and then only if that leaves exactly
+      // one printing, so this can never pick between two genuine language variants.
+      let hit: { entry: IndexEntry; nameKey: string; frontKey?: string | null } | undefined =
+        this.setCollectorIndex.get(`${resolvedSetCode}:${collector}:${finish}:${language}`)
+        ?? this.setCollectorIndex.get(`${resolvedSetCode}:${unpadded}:${finish}:${language}`);
+      let relaxed = false;
+      if ((!hit || !compatible(hit.entry)) && language === "en") {
+        // Only an English listing may fall back this way. A listing the store declares
+        // as another language must keep matching on that language, or a Japanese
+        // printing would silently resolve to the English one.
+        const alt = byLanguageFree();
+        // Everything compatible() checks except the language label and the treatment
+        // guessed from the title.
+        if (alt && alt.entry.finish === finish
+          && (!resolvedSetCode || alt.entry.setCode === resolvedSetCode)
+          && (!card.scryfallId || alt.entry.printingId.split("_")[0] === card.scryfallId)) {
+          hit = alt;
+          relaxed = true;
+        }
+      }
+      if (!hit) return unmatched;
+      if (!relaxed && !compatible(hit.entry)) return unmatched;
 
       const exactName = normalizedName === hit.nameKey || normalizedName === hit.frontKey;
       if (exactName) return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1 };
@@ -373,8 +417,23 @@ export class CardMatcher {
     let disputedHit: string | null = null;
     if (resolvedSetCode && card.collectorNumber) {
       const cardFinish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
-      const setKey = `${resolvedSetCode}:${card.collectorNumber}:${cardFinish}:en`;
-      const hit = this.setCollectorIndex.get(setKey);
+      const unpadded = card.collectorNumber.replace(/^0+(?=\d)/, "");
+      // Set + collector + finish already identify one printing, so a store's own
+      // Language label is not allowed to hide it: Crit Hit files the Phyrexian-script
+      // Swamp as "English", which used to leave only the other Swamps in the set and
+      // price a ~$100 card at the common one's cost. The language-free index is only
+      // consulted when the exact lookup misses, and only when it resolves uniquely.
+      let hit = this.setCollectorIndex.get(`${resolvedSetCode}:${card.collectorNumber}:${cardFinish}:en`)
+        ?? this.setCollectorIndex.get(`${resolvedSetCode}:${unpadded}:${cardFinish}:en`);
+      if (!hit) {
+        for (const key of [`${resolvedSetCode}:${card.collectorNumber}:${cardFinish}`, `${resolvedSetCode}:${unpadded}:${cardFinish}`]) {
+          const rows = this.setCollectorFinishIndex.get(key);
+          if (rows?.length === 1) {
+            hit = { entry: rows[0].entry, nameKey: rows[0].nameKey, frontKey: null };
+            break;
+          }
+        }
+      }
       if (hit) {
         // Distance ≤ 2 tolerates store typos/punctuation, same as the fuzzy fallback.
         // Whole-word containment covers listings that prefix a flavour name to the
@@ -465,10 +524,16 @@ export class CardMatcher {
     const initial = candidates.length;
     let pool = [...candidates].sort(byCollectorNumber);
 
-    // 1. Narrow by set
-    const setApplied = resolvedSetCode !== null;
-    if (setApplied) {
-      pool = narrow(pool, (e) => e.setCode === resolvedSetCode);
+    // 1. Narrow by set. A code the index does not know is a store's own abbreviation
+    // (a Buy-a-Box promo filed under its own SKU prefix, say), not evidence — so the
+    // pool is left intact and the set never corroborates the result.
+    let setKnown = false;
+    if (resolvedSetCode !== null) {
+      const bySet = pool.filter((e) => e.setCode === resolvedSetCode);
+      if (bySet.length > 0) {
+        pool = bySet;
+        setKnown = true;
+      }
     }
 
     // 2. Narrow by finish/foil
@@ -477,21 +542,62 @@ export class CardMatcher {
       : (e) => e.isFoil === card.isFoil,
     );
 
-    // 3. Narrow by treatment (borderless / showcase / extendedart / fullart)
+    // 3. Narrow by the collector number the store printed.
+    //
+    // This runs before treatment on purpose: a treatment is inferred from marketing
+    // words in a title ("Full Art", "Showcase"), and a mis-inferred one could hide the
+    // only correct printing. A number the store actually printed is better evidence.
+    //
+    // One card name is printed by many sets, and a reskin set reprints the card under a
+    // new printed name while keeping the oracle name, so a candidate's position in the
+    // pool means nothing — only a collector hit is evidence.
+    const collectorApplied = card.collectorNumber
+      ? (() => {
+          const wanted = unpaddedCollector(card.collectorNumber!);
+          const byCollector = pool.filter((e) => unpaddedCollector(e.collectorNumber) === wanted);
+          if (byCollector.length === 0) return false;
+          pool = byCollector;
+          return true;
+        })()
+      : false;
+
+    // 4. Narrow by treatment (borderless / showcase / extendedart / fullart), which can
+    // only break a remaining tie.
     const treatment = card.treatment;
     if (treatment) {
       pool = narrow(pool, byTreatment(treatment));
     }
 
-    const final = pool.length;
-    const matchType = setApplied ? matchTypeWithSet : matchTypeWithoutSet === "front_face" ? "front_face" : (final === 1 ? "name_foil" : "name_only");
-    const confidence = scoreConfidence(initial, final, { set: setApplied, treatment: treatment !== undefined });
+    // 5. A store that named a set we cannot resolve and gave a collector number that
+    // matches no printing has told us nothing verifiable. Refusing is the whole point:
+    // taking the first candidate put a Throne of Eldraine promo on a Star Trek
+    // reprint, because that reprint happened to have the lowest collector number.
+    if (pool.length !== 1 && resolvedSetCode !== null && !setKnown) {
+      return { printingId: null, matchType: "unmatched", confidence: 0 };
+    }
 
-    return { printingId: pool[0].printingId, matchType, confidence };
+    // 6. Everything else keeps the stores' existing fallback: an unambiguous set, or a
+    // name/list that carries no set at all, resolves to the best candidate as before.
+    const pick = pool[0];
+    if (!pick) return { printingId: null, matchType: "unmatched", confidence: 0 };
+
+    if (!setKnown && collectorApplied) {
+      // Name + finish + the store's own collector number, set unverified.
+      return { printingId: pick.printingId, matchType: "name_only", confidence: 0.9 };
+    }
+    const matchType = setKnown ? matchTypeWithSet : matchTypeWithoutSet === "front_face" ? "front_face" : "name_foil";
+    const confidence = scoreConfidence(initial, pool.length, { set: setKnown, treatment: treatment !== undefined });
+
+    return { printingId: pick.printingId, matchType, confidence };
   }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** "040" and "40" are the same collector number; "12a" keeps its suffix. */
+function unpaddedCollector(collector: string): string {
+  return collector.replace(/^0+(?=\d)/, "").toLowerCase();
+}
 
 function withoutFoil(normalized: string): string {
   return normalized.replace(/\bfoil\b/g, "").replace(/\s+/g, " ").trim();
