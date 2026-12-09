@@ -121,6 +121,7 @@ export function parseCardCritterProduct(html: string, pageUrl: string): ScrapedC
     const card: ScrapedCard = { rawName: product.name, setCode: null, setName: printing?.[1] ?? null,
       collectorNumber: printing?.[2] ?? null, price: Number(offer.price).toFixed(2), priceType: "sell", condition,
       isFoil: foil || etched, finish: etched ? "etched" : foil ? "foil" : "nonfoil", language,
+      sourceVariantId: url.searchParams.get("copy"),
       inStock: availability === "InStock", sourceUrl: url.href, ...(unmatchedReason ? { unmatchedReason } : {}) };
     const copyId = url.searchParams.get("copy")!;
     const previous = result.get(copyId);

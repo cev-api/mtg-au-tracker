@@ -102,6 +102,7 @@ export function parseMagentoTile($: cheerio.CheerioAPI, el: Parameters<cheerio.C
   const inStock = !/unavailable|out-of-stock/.test(tile.attr("class") ?? "");
 
   return {
+    ...(tile.find("[data-product-id]").first().attr("data-product-id") ? { sourceProductId: tile.find("[data-product-id]").first().attr("data-product-id") } : {}),
     rawName: parsed.cardName,
     setCode: null, // resolved from the set name by the matcher's set index
     setName: parsed.setName,

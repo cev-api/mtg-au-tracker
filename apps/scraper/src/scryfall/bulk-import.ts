@@ -5,6 +5,7 @@
  * The individual fetch.ts and import.ts scripts remain available for manual use.
  */
 
+import { refreshMechanics } from "./refresh-mechanics.js";
 import { mkdir } from "fs/promises";
 import { createWriteStream, createReadStream } from "fs";
 import { createInterface } from "readline";
@@ -139,12 +140,13 @@ async function importData(): Promise<void> {
     const batch = uniqueCards.slice(i, i + BATCH_SIZE);
     await db.insert(schema.cards).values(batch.map((c) => ({
       id: c.id, name: c.name, slug: cardSlugs.get(c.id)!, manaCost: c.manaCost,
-      typeLine: c.typeLine, oracleText: c.oracleText, colors: c.colors,
+      manaValue: c.manaValue, typeLine: c.typeLine, oracleText: c.oracleText, colors: c.colors,
       colorIdentity: c.colorIdentity, legalities: c.legalities, updatedAt: new Date(),
     }))).onConflictDoUpdate({
       target: schema.cards.id,
       set: {
         name: sql`excluded.name`,
+        manaValue: sql`excluded.mana_value`,
         manaCost: sql`excluded.mana_cost`,
         typeLine: sql`excluded.type_line`, oracleText: sql`excluded.oracle_text`,
         colors: sql`excluded.colors`, colorIdentity: sql`excluded.color_identity`,
@@ -160,6 +162,7 @@ async function importData(): Promise<void> {
       // ~33k dead tuples a night on a disk that cannot afford the vacuum.
       setWhere: sql`
         cards.name IS DISTINCT FROM excluded.name
+        OR cards.mana_value IS DISTINCT FROM excluded.mana_value
         OR cards.mana_cost IS DISTINCT FROM excluded.mana_cost
         OR cards.type_line IS DISTINCT FROM excluded.type_line
         OR cards.oracle_text IS DISTINCT FROM excluded.oracle_text
@@ -208,6 +211,11 @@ async function importData(): Promise<void> {
 export async function runScryfallImport(): Promise<void> {
   await fetchData();
   await importData();
+  try {
+    await refreshMechanics();
+  } catch (err) {
+    log.error({ err }, "Mechanical feature refresh failed — card import is committed; retry refresh:mechanics");
+  }
 
   // printings is the only thing this import changes, and it is the only thing the
   // facet aggregates are derived from — so this is the one place they can go stale.

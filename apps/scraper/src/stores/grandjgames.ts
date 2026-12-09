@@ -147,6 +147,7 @@ export function parseProductPage(html: string): { products: ListedProduct[]; has
         ...parsed,
         price,
         priceType: "sell",
+        sourceProductId: productId,
         inStock: $card.find(".button--outstock").length === 0,
         sourceUrl,
       },
@@ -182,6 +183,7 @@ export class GrandJGamesScraper extends BaseScraper {
     } catch (err) {
       if (err instanceof ChallengeDetectedError) throw err;
       this.failedPages++;
+      this.crawlComplete = false;
       log.warn({ url, err: String(err), failed_pages: this.failedPages }, "Giving up on page");
       if (this.failedPages > GRANDJ_MAX_FAILED_PAGES) {
         throw new Error(`Grand J Games: ${this.failedPages} pages failed — abandoning the run`);
@@ -212,6 +214,7 @@ export class GrandJGamesScraper extends BaseScraper {
         break;
       }
       hitCap = page === GRANDJ_MAX_PAGES;
+      if (hitCap && hasNext) this.crawlComplete = false;
 
       for (const product of products) {
         if (this.seen.has(product.productId)) continue;

@@ -18,6 +18,10 @@
  *   docker compose run --rm dev pnpm --filter @mtg-au/scraper scrape:stores
  */
 
+import { audCents } from "@mtg-au/shared";
+import { refreshMarket } from "../market/refresh-market.js";
+import { randomUUID } from "node:crypto";
+import { observeOffers } from "../market/offer-observations.js";
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
 import { db, schema, withStoreScrapeLock } from "../lib/db.js";
@@ -97,16 +101,18 @@ export async function runStore(
 ): Promise<StoreHealth> {
   const today = todayISO();
   const startedAt = Date.now();
+  const runId = randomUUID();
+  await db.execute(sql`INSERT INTO scrape_runs(id, store_id) VALUES (${runId}, ${storeId})`);
 
   log.info({ store: storeId }, "Starting store scrape");
 
   type PriceRow = typeof schema.storePrices.$inferInsert;
-  type HistoryRow = typeof schema.priceHistory.$inferInsert;
   type UnmatchedRow = typeof schema.unmatchedCards.$inferInsert;
 
   let matched = 0;
   let unmatched = 0;
   let total = 0;
+  let publishedReliable = false;
   let lastProgressAt = startedAt;
   let totalConfidence = 0;
   const byMatchType: Record<string, number> = {};
@@ -126,10 +132,18 @@ export async function runStore(
    * enough to OOM the container. Postgres holds the uncommitted rows instead.
    */
   const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper || scraper instanceof CardCritterScraper || scraper instanceof GameLockerScraper || scraper instanceof WooCommerceScraper || scraper instanceof MagentoScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+  try {
   await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('offer-source'), hashtext(${storeId}))`);
     // Retain disappeared listings as unavailable, with their last observed price/date.
     // Sources seen again are covered by this scrape's match or unmatched record.
     await tx.execute(sql`CREATE TEMP TABLE previous_store_listings ON COMMIT DROP AS SELECT * FROM store_prices WHERE store_id = ${storeId}`);
+    // Preserve individual source variants for change history while the public table keeps
+    // its existing cheapest comparable-offer grain. Both stages are bounded by this store.
+    await tx.execute(sql`CREATE TEMP TABLE scraped_offer_input ON COMMIT DROP AS SELECT * FROM store_prices WITH NO DATA`);
+    await tx.execute(sql`CREATE UNIQUE INDEX ON scraped_offer_input(printing_id, store_id, price_type,
+      (COALESCE(condition,'')), (COALESCE(seller_id,'')),
+      (COALESCE('variant:' || (source_metadata->>'variantId'), 'product:' || (source_metadata->>'productId'), 'url:' || url, 'offer')))`);
     // Clear stale data from previous runs. Rolled back with everything else if
     // the scrape fails.
     await tx.delete(schema.storePrices).where(eq(schema.storePrices.storeId, storeId));
@@ -137,7 +151,7 @@ export async function runStore(
     log.debug({ store: storeId }, "Cleared existing prices and unmatched cards");
 
     const priceBatch: PriceRow[] = [];
-    const historyBatch: HistoryRow[] = [];
+
     const unmatchedBatch: UnmatchedRow[] = [];
     // Sellers seen this run, so a marketplace's roster stays current without a
     // reseed. Upserted at the end only, so a rolled-back scrape registers nothing.
@@ -153,18 +167,35 @@ export async function runStore(
       for (const row of priceBatch) {
         const key = `${row.printingId}|${row.priceType}|${row.condition ?? ""}|${row.sellerId ?? ""}`;
         const prior = byKey.get(key);
-        if (!prior || Number(row.priceAud) < Number(prior.priceAud)) byKey.set(key, row);
+        if (!prior || row.inStock && !prior.inStock || row.inStock === prior.inStock && audCents(row.priceAud) < audCents(prior.priceAud)) byKey.set(key, row);
       }
-      // onConflictDoNothing covers a repeat landing in a later batch, where the
-      // key is no longer in this array to compare against.
-      await tx.insert(schema.storePrices).values([...byKey.values()]).onConflictDoNothing();
+      const bySource = new Map<string, PriceRow>();
+      for (const row of priceBatch) {
+        const metadata = row.sourceMetadata as {variantId: string | null; productId: string | null};
+        const identity = metadata.variantId ? `variant:${metadata.variantId}` : metadata.productId ? `product:${metadata.productId}` : `url:${row.url}`;
+        const key = JSON.stringify([row.printingId,row.priceType,row.condition,row.sellerId,identity]);
+        const prior = bySource.get(key);
+        if (!prior || row.inStock && !prior.inStock || row.inStock === prior.inStock && audCents(row.priceAud) < audCents(prior.priceAud)) bySource.set(key,row);
+      }
+      for (const [table, rows] of [["scraped_offer_input", [...bySource.values()]], ["store_prices", [...byKey.values()]]] as const) {
+        const target = sql.identifier(table);
+        await tx.execute(sql`
+          INSERT INTO ${target}(printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
+            price_type, condition, in_stock, url, inventory_quantity, original_price, source_metadata)
+          VALUES ${sql.join(rows.map((r) => sql`(${r.printingId}, ${r.storeId}, ${r.sellerId ?? null},
+            ${r.sellerName ?? null}, ${r.priceAud}, ${r.shippingAud ?? null}, ${r.priceType}, ${r.condition ?? null},
+            ${r.inStock}, ${r.url ?? null}, ${r.inventoryQuantity ?? null}, ${r.originalPrice ?? null},
+            ${JSON.stringify(r.sourceMetadata)}::jsonb)`), sql`, `)}
+          ON CONFLICT(printing_id, store_id, price_type, (COALESCE(condition, '')), (COALESCE(seller_id, ''))
+            ${table === "scraped_offer_input" ? sql`, (COALESCE('variant:' || (source_metadata->>'variantId'), 'product:' || (source_metadata->>'productId'), 'url:' || url, 'offer'))` : sql``})
+          DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock, shipping_aud = excluded.shipping_aud,
+            url = excluded.url, inventory_quantity = excluded.inventory_quantity, original_price = excluded.original_price,
+            source_metadata = excluded.source_metadata
+          WHERE (excluded.in_stock AND NOT ${target}.in_stock)
+            OR (excluded.in_stock = ${target}.in_stock AND excluded.price_aud::numeric < ${target}.price_aud::numeric)
+        `);
+      }
       priceBatch.length = 0;
-    }
-
-    async function flushHistory(): Promise<void> {
-      if (historyBatch.length === 0) return;
-      await tx.insert(schema.priceHistory).values(historyBatch).onConflictDoNothing();
-      historyBatch.length = 0;
     }
 
     async function flushUnmatched(): Promise<void> {
@@ -181,7 +212,6 @@ export async function runStore(
 
       if (result.printingId) {
         priceBatch.push(buildPriceRow(storeId, card, result.printingId));
-        historyBatch.push(buildHistoryRow(storeId, card, result.printingId, today));
         totalConfidence += result.confidence;
         matched++;
         if (card.sellerId && card.sellerName && !seenSellers.has(card.sellerId)) {
@@ -198,10 +228,9 @@ export async function runStore(
         lastProgressAt = Date.now();
       }
 
-      // Flush price and history batches together to keep them in sync
+      // Flush public prices and individual source observations together
       if (priceBatch.length >= BATCH_SIZE) {
         await flushPrices();
-        await flushHistory();
       }
       // Unmatched rows were previously held until the end of the run. A store
       // that matches nothing would then buffer its entire catalogue.
@@ -215,7 +244,6 @@ export async function runStore(
 
     // Final flush
     await flushPrices();
-    await flushHistory();
     await flushUnmatched();
 
     // Register the sellers this run saw. A marketplace's roster changes without
@@ -240,6 +268,28 @@ export async function runStore(
         });
     }
 
+    const [previous] = await tx.execute<{ count: number }>(sql`
+      SELECT count(*)::int AS count FROM previous_store_listings WHERE in_stock
+    `);
+    // Conservative catastrophic shrink guard: publish observations, but do not infer loss or trends.
+    const verifiedEmpty = scraper instanceof CardCritterScraper && scraper.confirmedEmpty;
+    const reliable = scraper.crawlComplete !== false && (verifiedEmpty || (classifyStoreHealth(total, matched) === "ok"
+      && (previous?.count === undefined || matched >= previous.count / 2)));
+    publishedReliable = reliable;
+    await observeOffers(tx, storeId, runId, scraper.crawlComplete !== false, reliable);
+    // Legacy daily charts keep their old grain, but newly written rows choose the lowest in-stock
+    // sell/buylist offer across ALL batches/sellers. Existing historical records are never rewritten.
+    await tx.execute(sql`
+      INSERT INTO price_history(printing_id, store_id, price_type, recorded_at, price_aud)
+      SELECT printing_id, store_id, price_type, ${today}::date, MIN(price_aud::numeric)::text
+      FROM store_prices WHERE store_id = ${storeId} AND in_stock
+      GROUP BY printing_id, store_id, price_type ON CONFLICT DO NOTHING
+    `);
+    await tx.execute(sql`UPDATE scrape_runs SET completed_at = clock_timestamp(), status = ${reliable ? "success" : "partial"},
+      crawl_complete = ${scraper.crawlComplete !== false}, total = ${total}, matched = ${matched}, unmatched = ${unmatched},
+      matching_rate = ${matchRate(matched, total)}, duration_ms = ${Date.now() - startedAt}, published = true,
+      reliable = ${reliable} WHERE id = ${runId}`);
+
     // Carry forward what this run did not see.
     //
     // Complete crawl: an offer that disappeared is retained as out of stock, with
@@ -250,15 +300,15 @@ export async function runStore(
     // failed run cannot look like a stock wipe. That is the whole reason
     // BaseScraper.crawlComplete exists — see gamelocker.ts, whose crawl can be
     // bounded with GL_MAX_CARDS for a test run.
-    const retainAs = scraper.crawlComplete ? sql`false` : sql`old.in_stock`;
-    const retentionWindow = scraper.crawlComplete
+    const retainAs = reliable ? sql`false` : sql`old.in_stock`;
+    const retentionWindow = reliable
       ? sql`old.scraped_at >= CURRENT_TIMESTAMP - ${DELISTED_LISTING_RETENTION_DAYS}::int * INTERVAL '1 day'`
       : sql`true`;
     await tx.execute(sql`
-      INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at)
+      INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata)
       SELECT DISTINCT ON (old.printing_id, old.price_type, old.condition, old.seller_id)
         old.printing_id, old.store_id, old.seller_id, old.seller_name, old.price_aud, old.shipping_aud,
-        old.price_type, old.condition, ${retainAs}, old.url, old.scraped_at
+        old.price_type, old.condition, ${retainAs}, old.url, old.scraped_at, old.inventory_quantity, old.original_price, old.source_metadata
       FROM previous_store_listings old
       WHERE ${retentionWindow}
         AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
@@ -274,9 +324,14 @@ export async function runStore(
       ORDER BY old.printing_id, old.price_type, old.condition, old.seller_id, old.scraped_at DESC
     `);
   });
+  } catch (err) {
+    await db.execute(sql`UPDATE scrape_runs SET completed_at = clock_timestamp(), status = 'failed', total = ${total},
+      matched = ${matched}, unmatched = ${unmatched}, duration_ms = ${Date.now() - startedAt} WHERE id = ${runId}`);
+    throw err;
+  }
 
   const rate = matchRate(matched, total);
-  const issue = scraper.crawlComplete === false && matched > 0 ? "partial" : classifyStoreHealth(total, matched);
+  const issue = (!publishedReliable && matched > 0 && classifyStoreHealth(total, matched) === "ok") || scraper.crawlComplete === false && matched > 0 ? "partial" : classifyStoreHealth(total, matched);
 
   if (issue !== "ok") {
     log.error({ store: storeId, total, matched, match_rate: rate, issue }, "Store health check failed");
@@ -291,6 +346,7 @@ export async function runStore(
       // only evidence was intuition.
       duration_ms: Date.now() - startedAt,
       complete: scraper.crawlComplete,
+      reliable: publishedReliable,
     },
     "Store scrape complete",
   );
@@ -300,7 +356,7 @@ export async function runStore(
 
 // ── Row builders ──────────────────────────────────────────────────────────────
 
-function buildPriceRow(
+export function buildPriceRow(
   storeId: string,
   card: ScrapedCard,
   printingId: string,
@@ -313,25 +369,15 @@ function buildPriceRow(
     sellerId: card.sellerId ?? null,
     sellerName: card.sellerName ?? null,
     priceAud: card.price,
+    shippingAud: card.shippingCost ?? null,
+    inventoryQuantity: card.inventoryQuantity ?? null,
+    originalPrice: card.originalPrice ?? null,
+    sourceMetadata: { productId: card.sourceProductId ?? null, variantId: card.sourceVariantId ?? null,
+      sku: card.sourceSku ?? null, createdAt: card.sourceCreatedAt ?? null, modifiedAt: card.sourceModifiedAt ?? null },
     priceType: card.priceType,
     condition: card.condition,
     inStock: card.inStock,
     url: card.sourceUrl,
-  };
-}
-
-function buildHistoryRow(
-  storeId: string,
-  card: ScrapedCard,
-  printingId: string,
-  recordedAt: string,
-): typeof schema.priceHistory.$inferInsert {
-  return {
-    printingId,
-    storeId,
-    priceAud: card.price,
-    priceType: card.priceType,
-    recordedAt,
   };
 }
 
@@ -429,6 +475,7 @@ async function scrapeAllStores(): Promise<void> {
   ]);
 
   logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth]);
+  await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 
 /**

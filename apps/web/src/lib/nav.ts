@@ -15,6 +15,7 @@ export type NavLink = {
 export const APP_PAGES: NavLink[] = [
   { href: "/", label: "Search" },
   { href: "/sets", label: "Browse Sets" },
+  { href: "/stats", label: "Stats" },
   { href: "/want-list", label: "Want list" },
 ];
 

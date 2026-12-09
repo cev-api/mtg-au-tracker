@@ -117,7 +117,10 @@
     "scrape:the_collectorsmith": "tsx src/stores/run-store.ts the_collectorsmith",
     "scrape:heroes_quarters": "tsx src/stores/run-store.ts heroes_quarters",
     "scrape:omega_games": "tsx src/stores/run-store.ts omega_games",
-    "scrape:good_games_cannington": "tsx src/stores/run-store.ts good_games_cannington"
+    "scrape:good_games_cannington": "tsx src/stores/run-store.ts good_games_cannington",
+    "refresh:market": "tsx src/market/refresh-market.ts",
+    "refresh:mechanics": "tsx src/scryfall/refresh-mechanics.ts",
+    "initialize:discovery": "tsx src/market/initialize-discovery.ts"
   },
   "dependencies": {
     "@mtg-au/shared": "workspace:*",

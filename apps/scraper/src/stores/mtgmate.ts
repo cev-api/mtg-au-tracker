@@ -100,6 +100,8 @@ export function mapEntry(entry: MtgMateCardEntry): ScrapedCard {
     finish,
     isFoil: finish !== "nonfoil",
     inStock: entry.quantity > 0,
+    inventoryQuantity: entry.quantity,
+    sourceProductId: entry.uuid,
     sourceUrl: `${MTGMATE_BASE_URL}${entry.link_path}`,
   };
 }
@@ -134,6 +136,7 @@ export class MtgMateScraper extends BaseScraper {
     const allCodes = parseSetCodes(setsHtml);
 
     if (allCodes.length === 0) {
+      this.crawlComplete = false;
       log.warn("No set codes found on /magic_sets");
       return;
     }
@@ -167,6 +170,7 @@ export class MtgMateScraper extends BaseScraper {
         // doesn't drop a whole set from prices until the next full scan.
         if (entries === null) {
           failed++;
+          this.crawlComplete = false;
           validCodes.push(batch[j]);
           continue;
         }

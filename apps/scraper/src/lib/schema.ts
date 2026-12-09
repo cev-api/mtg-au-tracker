@@ -25,6 +25,8 @@ import {
   uniqueIndex,
   jsonb,
   serial,
+  bigint,
+  bigserial,
   integer,
   date,
   numeric,
@@ -64,6 +66,7 @@ export const cards = pgTable(
     id: text("id").primaryKey(),                           // Scryfall oracle_id
     name: text("name").notNull(),
     slug: text("slug"),                                    // URL-safe slug, e.g. "lightning-bolt"
+    manaValue: numeric("mana_value"),
     manaCost: text("mana_cost"),
     typeLine: text("type_line").notNull(),
     oracleText: text("oracle_text"),
@@ -210,6 +213,9 @@ export const storePrices = pgTable(
     inStock: boolean("in_stock").notNull().default(true),
     url: text("url"),
     scrapedAt: timestamp("scraped_at").notNull().defaultNow(),
+    inventoryQuantity: integer("inventory_quantity"),
+    originalPrice: numeric("original_price"),
+    sourceMetadata: jsonb("source_metadata"),
   },
   (table) => [
     index("store_prices_printing_store_idx").on(table.printingId, table.storeId),
@@ -480,4 +486,66 @@ export const scraperCache = pgTable("scraper_cache", {
   key: text("key").primaryKey(),
   lastFullScanAt: timestamp("last_full_scan_at").notNull(),
   validKeys: jsonb("valid_keys").$type<string[]>().notNull(),
+});
+
+// Prospective market infrastructure. No legacy history is inferred into these tables.
+export const scrapeRuns = pgTable("scrape_runs", {
+  id: text("id").primaryKey(), storeId: text("store_id").notNull().references(() => stores.id),
+  startedAt: timestamp("started_at").notNull().defaultNow(), completedAt: timestamp("completed_at"),
+  status: text("status").notNull().default("running"), crawlComplete: boolean("crawl_complete").notNull().default(false),
+  total: integer("total").notNull().default(0), matched: integer("matched").notNull().default(0), unmatched: integer("unmatched").notNull().default(0),
+  matchingRate: numeric("matching_rate"), durationMs: bigint("duration_ms", { mode: "number" }),
+  published: boolean("published").notNull().default(false), reliable: boolean("reliable").notNull().default(false),
+}, (t) => [index("scrape_runs_source_date_idx").on(t.storeId, t.startedAt.desc())]);
+export const offerState = pgTable("offer_state", {
+  offerKey: text("offer_key").primaryKey(), storeId: text("store_id").notNull(), printingId: text("printing_id").notNull(),
+  sellerId: text("seller_id"), condition: text("condition"), priceType: text("price_type").notNull(),
+  price: numeric("price").notNull(), inStock: boolean("in_stock").notNull(), availability: text("availability").notNull(),
+  inventoryQuantity: integer("inventory_quantity"), shipping: numeric("shipping"), originalPrice: numeric("original_price"),
+  url: text("url"), sourceMetadata: jsonb("source_metadata"), firstSeenAt: timestamp("first_seen_at").notNull(),
+  lastSeenAt: timestamp("last_seen_at").notNull(), priceChangedAt: timestamp("price_changed_at"),
+  availabilityChangedAt: timestamp("availability_changed_at"), runId: text("run_id").notNull(), retailerKey: text("retailer_key").notNull(),
+}, (t) => [index("offer_state_source_idx").on(t.storeId), index("offer_state_printing_idx").on(t.printingId)]);
+export const offerEvents = pgTable("offer_events", {
+  id: bigserial("id", { mode: "number" }).primaryKey(), runId: text("run_id").notNull(), offerKey: text("offer_key").notNull(),
+  storeId: text("store_id").notNull(), printingId: text("printing_id").notNull(), sellerId: text("seller_id"),
+  retailerKey: text("retailer_key").notNull(), condition: text("condition"), priceType: text("price_type").notNull(), eventType: text("event_type").notNull(),
+  oldValue: jsonb("old_value"), newValue: jsonb("new_value"), observedAt: timestamp("observed_at").notNull().default(sql`statement_timestamp()`),
+}, (t) => [uniqueIndex("offer_events_run_id_offer_key_event_type_key").on(t.runId, t.offerKey, t.eventType),
+  index("offer_events_date_idx").on(t.observedAt), index("offer_events_printing_date_idx").on(t.printingId, t.observedAt)]);
+export const marketDaily = pgTable("market_daily", {
+  printingId: text("printing_id").notNull(), condition: text("condition").notNull(), priceType: text("price_type").notNull(),
+  recordedAt: date("recorded_at").notNull(), minPrice: numeric("min_price"), medianPrice: numeric("median_price"), maxPrice: numeric("max_price"),
+  retailers: integer("retailers").notNull(), cohort: text("cohort").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.recordedAt, t.printingId, t.condition, t.priceType] }),
+  index("market_daily_printing_idx").on(t.printingId, t.condition, t.priceType, t.recordedAt)]);
+export const marketCurrent = pgTable("market_current", {
+  printingId: text("printing_id").notNull(), condition: text("condition").notNull(), priceType: text("price_type").notNull(),
+  minPrice: numeric("min_price"), medianPrice: numeric("median_price"), maxPrice: numeric("max_price"), retailers: integer("retailers").notNull(),
+  originalPrice: numeric("original_price"), shipping: numeric("shipping"), metrics: jsonb("metrics").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.printingId, t.condition, t.priceType] }), index("market_current_min_idx").on(t.minPrice)]);
+export const cardMechanics = pgTable("card_mechanics", {
+  cardId: text("card_id").primaryKey().references(() => cards.id), version: integer("version").notNull(),
+  sourceText: text("source_text").notNull(), tags: text("tags").array().notNull(), abilities: jsonb("abilities").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [index("card_mechanics_tags_idx").using("gin", t.tags)]);
+
+export const marketReports = pgTable("market_reports", {
+  kind: text("kind").notNull(), key: text("key").notNull(), payload: jsonb("payload").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.kind, t.key] })]);
+
+export const marketIndexBasket = pgTable("market_index_basket", {
+  printingId: text("printing_id").primaryKey(), basePrice: numeric("base_price").notNull(), cohort: text("cohort").notNull(),
+  baseDate: date("base_date").notNull(), segments: text("segments").array().notNull(), retailerKeys: text("retailer_keys").array().notNull(),
+});
+export const marketIndexDaily = pgTable("market_index_daily", {
+  segment: text("segment").notNull(), recordedAt: date("recorded_at").notNull(), value: numeric("value").notNull(), members: integer("members").notNull(),
+}, (t) => [primaryKey({ columns: [t.segment, t.recordedAt] })]);
+
+export const discoveryPrices = pgTable("discovery_prices", {
+  cardId: text("card_id").primaryKey(), minPrice: numeric("min_price"), retailers: integer("retailers").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

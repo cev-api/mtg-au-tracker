@@ -55,6 +55,7 @@ import { parseStandardTitle } from "./title-parsers/standard.js";
 import { parseAllInTitleFormat } from "./title-parsers/all-in-title.js";
 import { parseFlagPrefixTitle } from "./title-parsers/flag-prefix.js";
 import { parseSetSlashCollectorTitle } from "./title-parsers/set-slash-collector.js";
+import { audCents } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
 import { ART_CARD } from "../matching/card-matcher.js";
 
@@ -296,10 +297,22 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
           isFoil: finishKey !== "nonfoil",
           finish: finishKey,
           treatment,
+          sourceProductId: String(product.id),
+          sourceVariantId: String(variant.id),
+          sourceSku: variant.sku,
+          sourceCreatedAt: product.createdAt ?? null,
+          sourceModifiedAt: product.updatedAt ?? null,
+          originalPrice: variant.compareAtPrice ?? null,
           inStock: variant.available,
           sourceUrl,
         });
       } else {
+        if (variant.available && !existing.inStock || variant.available === existing.inStock && audCents(variant.price) < audCents(existing.price)) {
+          existing.price = variant.price;
+          existing.sourceVariantId = String(variant.id);
+          existing.sourceSku = variant.sku;
+          existing.originalPrice = variant.compareAtPrice ?? null;
+        }
         existing.inStock ||= variant.available;
       }
     }
@@ -352,6 +365,12 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       isFoil: finish !== "nonfoil",
       finish,
       treatment,
+      sourceProductId: String(product.id),
+      sourceVariantId: String(variant.id),
+      sourceSku: variant.sku,
+      sourceCreatedAt: product.createdAt ?? null,
+      sourceModifiedAt: product.updatedAt ?? null,
+      originalPrice: variant.compareAtPrice ?? null,
       inStock: isInStock(variant),
       sourceUrl: config.strictMatching ? `${sourceUrl}?variant=${variant.id}` : sourceUrl,
     });

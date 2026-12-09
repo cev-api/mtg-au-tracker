@@ -51,12 +51,13 @@ interface WooProduct {
   is_in_stock: boolean;
   attributes: { name: string; terms: { name: string; slug: string }[] }[];
   variations: { id: number; attributes: { name: string; value: string }[] }[];
-  prices: { price: string; currency_code: string; currency_minor_unit: number };
+  prices: { price: string; regular_price?: string; currency_code: string; currency_minor_unit: number };
 }
 
 interface WooVariation {
   variation_id?: number;
   display_price?: number;
+  display_regular_price?: number;
   is_in_stock?: boolean;
   attributes?: Record<string, string>;
 }
@@ -175,9 +176,11 @@ export function toOffers(
   if (!collectorNumber) return [];
 
   const out: ScrapedCard[] = [];
-  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched") => {
+  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched", variantId?: number, originalPrice?: string | null) => {
     if (!price) return;
     out.push({
+      sourceProductId: String(product.id), sourceVariantId: variantId == null ? null : String(variantId),
+      sourceSku: product.sku ?? null, originalPrice: originalPrice ?? null,
       rawName: parsed.cardName,
       setCode,
       setName: parsed.setName,
@@ -203,6 +206,8 @@ export function toOffers(
         price,
         conditionOf(axisOf(variation.attributes, "condition")),
         finishOf(axisOf(variation.attributes, "finish")),
+        variation.variation_id,
+        variation.display_regular_price == null ? null : variation.display_regular_price.toFixed(2),
       );
     }
     return out;
@@ -217,6 +222,8 @@ export function toOffers(
     priceFromMinorUnits(product.prices.price, product.prices.currency_minor_unit ?? 2),
     conditionOf(axisOf(axes, "condition")),
     finishOf(axisOf(axes, "finish")),
+    only?.id,
+    product.prices.regular_price ? priceFromMinorUnits(product.prices.regular_price, product.prices.currency_minor_unit ?? 2) : null,
   );
   return out;
 }

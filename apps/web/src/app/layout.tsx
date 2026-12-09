@@ -92,6 +92,7 @@ export default function RootLayout({
                     <span className="sm:hidden">Sets</span>
                     <span className="hidden sm:inline">Browse Sets</span>
                   </a>
+                  <a href="/stats" aria-label="Stats" className="hidden h-11 items-center justify-center sm:inline-flex sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Stats</a>
                   <WantListBadge />
                   <ThemeToggle />
                 </div>

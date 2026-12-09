@@ -238,3 +238,17 @@ describe("deriveTreatment", () => {
     expect(printingRows.map((p) => p.treatment)).toEqual(["borderless", "borderless"]);
   });
 });
+
+
+describe("derived discovery input", () => {
+  it("retains both face rules and Scryfall mana value without normalising original text", () => {
+    const front = "Create a 2/2 red Goblin Shaman creature token.";
+    const back = "{1}, {T}: Create a token that's a copy of another target nonlegendary creature you control, except it has haste.";
+    const {cardRow} = transform(baseCard({name:"Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",layout:"transform",cmc:3,
+      oracle_text:undefined,mana_cost:undefined,card_faces:[{name:"Fable of the Mirror-Breaker",oracle_text:front,mana_cost:"{2}{R}"},
+        {name:"Reflection of Kiki-Jiki",oracle_text:back}]}));
+    expect(cardRow.oracleText).toBe(front + "\n//\n" + back);
+    expect(cardRow.manaCost).toBe("{2}{R}");
+    expect(cardRow.manaValue).toBe("3");
+  });
+});

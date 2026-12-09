@@ -25,6 +25,13 @@ export interface ScrapedCard {
   treatment?: string;            // canonical variant: "borderless" | "showcase" | "extendedart" | "fullart"
   inStock: boolean;
   sourceUrl: string;             // Full URL to the product page
+  inventoryQuantity?: number | null; // Only reported quantities; never synthetic Shopify zero
+  sourceProductId?: string | null;
+  sourceVariantId?: string | null;
+  sourceSku?: string | null;
+  sourceCreatedAt?: string | null;
+  sourceModifiedAt?: string | null;
+  originalPrice?: string | null;
   shippingCost?: string | null;  // AUD shipping cost as decimal string, "0.00" for free, null if unknown
 }
 

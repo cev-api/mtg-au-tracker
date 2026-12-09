@@ -105,6 +105,7 @@ export function parseProductPage(html: string, setName: string): ScrapedCard[] {
       isFoil: false,
       finish: "nonfoil",
       inStock: !/SOLD OUT/i.test($tile.text()),
+      sourceProductId: /-(\d+)\.aspx(?:$|\?)/.exec(href)?.[1] ?? null,
       sourceUrl: `${CARDTASTIC_BASE_URL}/${href}`,
     });
   });
@@ -124,6 +125,7 @@ export class CardtasticScraper extends BaseScraper {
       try {
         html = await this.fetchHtml(url);
       } catch (err) {
+        this.crawlComplete = false;
         log.warn({ url, err: String(err) }, "Giving up on page — rest of set skipped");
         return { cards, pages, failed: true };
       }
@@ -132,6 +134,7 @@ export class CardtasticScraper extends BaseScraper {
       if (page === 1) {
         pageCount = Math.ceil(parseRecordCount(html) / PAGE_SIZE);
         if (pageCount > MAX_PAGES_PER_SET) {
+          this.crawlComplete = false;
           log.warn({ set: set.name, pageCount, max_pages: MAX_PAGES_PER_SET }, "Set exceeds page cap — listings are being dropped");
           pageCount = MAX_PAGES_PER_SET;
         }
@@ -149,6 +152,7 @@ export class CardtasticScraper extends BaseScraper {
     log.info("Fetching Cardtastic set list");
     const sets = parseSetCategories(await this.fetchHtml(`${CARDTASTIC_BASE_URL}/${SINGLES_CATEGORY}`));
     if (sets.length === 0) {
+      this.crawlComplete = false;
       log.warn("No set categories found on the singles page");
       return;
     }

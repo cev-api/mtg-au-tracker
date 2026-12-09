@@ -10,8 +10,8 @@ vi.mock("../lib/db.js", async (importOriginal) => {
     where: async () => undefined,
     values: () => ({ onConflictDoNothing: async () => undefined, then: (r: (v: unknown) => void) => r(undefined) }),
   };
-  const tx = { execute: async () => undefined, delete: () => chain, insert: () => chain };
-  return { ...actual, db: { transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx) } };
+  const tx = { execute: async () => [], delete: () => chain, insert: () => chain };
+  return { ...actual, db: { execute: async () => [], transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx) } };
 });
 
 const { runStore } = await import("./run-all.js");
