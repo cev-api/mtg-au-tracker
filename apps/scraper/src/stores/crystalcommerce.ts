@@ -242,6 +242,7 @@ export function parseCategoryPage(html: string, baseUrl: string, fallbackSetName
         finish,
         treatment,
         inStock: true, // in-stock filter is applied server-side
+        sourceVariantId: $form.attr("data-id") ?? null,
         sourceUrl,
       });
     });
@@ -359,19 +360,22 @@ export class CrystalCommerceScraper extends BaseScraper {
       { store: this.config.id, category: category.slug, cards: cards.length, pages, failed, truncated },
       "Category done",
     );
-    return { categoryId: category.id, cards, pages, failed };
+    if (failed || truncated) this.crawlComplete = false;
+    return { categoryId: category.id, cards, pages, failed: failed || truncated };
   }
 
   async *scrapeAll(): AsyncGenerator<ScrapedCard> {
     log.info({ store: this.config.id }, "Fetching CrystalCommerce category list");
     const homeHtml = await this.fetchWithRetry(this.config.baseUrl);
     if (!homeHtml) {
+      this.crawlComplete = false;
       log.error({ store: this.config.id }, "Could not load homepage — no categories to scrape");
       return;
     }
 
     const categories = parseCategoryLinks(homeHtml, this.config.categoryPrefix);
     if (categories.length === 0) {
+      this.crawlComplete = false;
       log.warn({ store: this.config.id, prefix: this.config.categoryPrefix }, "No categories found on homepage");
       return;
     }

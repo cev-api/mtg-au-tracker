@@ -84,6 +84,7 @@ describe("parseProductPage", () => {
       isFoil: false,
       finish: "nonfoil",
       inStock: true,
+      sourceProductId: "62713",
       sourceUrl: "https://www.cardtastic.com.au/product-keen-eyed-curator-62713.aspx",
     });
   });

@@ -15,16 +15,18 @@ vi.mock("../lib/db.js", async (importOriginal) => {
     where: async () => undefined,
     values: () => ({ onConflictDoNothing: async () => undefined, then: (r: (v: unknown) => void) => r(undefined) }),
   };
-  const tx = { execute: async () => undefined, delete: () => chain, insert: () => chain };
+  const tx = { execute: async () => [], delete: () => chain, insert: () => chain };
   return {
     ...actual,
     withStoreScrapeLock: async (work: () => Promise<void>) => { await work(); return true; },
     db: {
+      execute: async () => [],
       select: () => ({ from: () => ({ where: async () => state.stores }) }),
       transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx),
     },
   };
 });
+vi.mock("../market/refresh-market.js", () => ({ refreshMarket: async () => undefined }));
 vi.mock("../seed.js", () => ({ seedStores: async () => undefined }));
 vi.mock("../matching/card-matcher.js", () => ({
   CardMatcher: class {

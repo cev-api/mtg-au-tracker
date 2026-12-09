@@ -131,11 +131,16 @@ async function computeScrymarketPrices(): Promise<void> {
  * can land while a store scrape is still writing, so yesterday's row set may have
  * grown since we last saw it.
  */
-export async function refreshSetCardDaily(): Promise<void> {
+export async function refreshSetCardDaily({ days }: { days?: number } = {}): Promise<void> {
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > SET_CARD_DAILY_RETENTION_DAYS)) {
+    throw new Error(`Backfill days must be between 1 and ${SET_CARD_DAILY_RETENTION_DAYS}`);
+  }
   const pending = await db.execute(sql`
     SELECT DISTINCT ph.recorded_at::text AS recorded_at
     FROM price_history ph
-    WHERE ph.recorded_at >= COALESCE((SELECT MAX(recorded_at) FROM set_card_daily), '-infinity'::date)
+    WHERE ph.recorded_at >= CASE WHEN ${days ?? null}::int IS NOT NULL
+      THEN CURRENT_DATE - (${days ?? 1}::int - 1)
+      ELSE COALESCE((SELECT MAX(recorded_at) FROM set_card_daily), CURRENT_DATE) - 1 END
       -- Also bounded by retention, so a first run against an empty table doesn't
       -- spend hours inserting days the prune below would delete on the same pass.
       AND ph.recorded_at >= CURRENT_DATE - ${SET_CARD_DAILY_RETENTION_DAYS}::int

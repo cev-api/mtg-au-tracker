@@ -4,6 +4,7 @@
  * Example: pnpm --filter @mtg-au/scraper scrape:goodgames
  */
 
+import { refreshMarket } from "../market/refresh-market.js";
 import { fileURLToPath } from "url";
 import { CardMatcher } from "../matching/card-matcher.js";
 import { SCRAPERS, runStore } from "./run-all.js";
@@ -55,6 +56,7 @@ async function main() {
   // it only buys a confusing dev environment where search shows yesterday's prices.
   await refreshCardPrices();
   await rebuildCardListings(`run-store:${storeId}`);
+  await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

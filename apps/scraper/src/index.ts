@@ -11,6 +11,8 @@
  * so the service is usable without a manual bootstrap step.
  */
 
+import { initializeDiscovery } from "./market/initialize-discovery.js";
+import { refreshMarket } from "./market/refresh-market.js";
 import cron from "node-cron";
 import { count } from "drizzle-orm";
 import { db, schema } from "./lib/db.js";
@@ -92,6 +94,7 @@ async function main(): Promise<void> {
       log.error({ err }, "set_card_daily refresh failed");
     }
 
+    await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
     log.info("Market cron — computing market stats");
     try {
       await computeMarketStats();
@@ -104,6 +107,8 @@ async function main(): Promise<void> {
     { scryfall: CRON_SCRYFALL, stores: CRON_STORES, ebay: CRON_EBAY, market: CRON_MARKET, tz: CRON_TIMEZONE },
     "Cron jobs scheduled. Service running.",
   );
+  // Existing installations must initialize derived data without waiting for any scrape.
+  await initializeDiscovery().catch((err) => log.error({err}, "Discovery initialization can be retried with initialize:discovery"));
 }
 
 main().catch((err) => {

@@ -212,6 +212,7 @@ describe("parseCategoryPage", () => {
       finish: "foil",
       treatment: "borderless",
       inStock: true,
+      sourceVariantId: "693701",
       sourceUrl: `${baseUrl}/catalog/magic_singles-standard-bloomburrow_variants/baylen/693701`,
     });
     expect(cards[1].condition).toBe("LP");

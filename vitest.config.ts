@@ -30,7 +30,7 @@ export default defineConfig({
         test: {
           name: "scraper",
           environment: "node",
-          include: ["apps/scraper/src/**/*.test.ts"],
+          include: ["apps/scraper/src/**/*.test.ts", "apps/scraper/test/**/*.test.ts"],
           env: { DATABASE_URL },
         },
       },

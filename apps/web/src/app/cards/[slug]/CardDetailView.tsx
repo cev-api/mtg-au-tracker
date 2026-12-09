@@ -200,7 +200,7 @@ export function CardDetailView({
             )}
           </div>
 
-          <div className="flex w-full shrink-0 items-center gap-3 sm:w-auto sm:flex-col sm:items-end sm:self-start">
+          <div className="flex flex-wrap w-full shrink-0 items-center gap-3 sm:w-auto sm:flex-col sm:items-end sm:self-start">
             {snapshot && (
               <div className="flex-1 sm:flex-none sm:shrink-0 rounded-lg border border-subtle bg-surface px-4 py-2.5">
                 {/* Top row: USD ref price + trend badge */}
@@ -227,6 +227,7 @@ export function CardDetailView({
                 </div>
               </div>
             )}
+            <a href={`/cards/${card.slug ?? card.id}/similar`} className="rounded-lg border border-accent-border bg-muted px-4 py-2 text-sm font-medium text-accent-light hover:text-cream">Find Similar</a>
             <button type="button" onClick={toggleWanted} disabled={!printings.length} aria-pressed={Boolean(wanted)}
               aria-label={wanted ? "Remove from want list" : "Add to want list"}
               title={wanted ? "Remove from want list" : "Add to want list"}

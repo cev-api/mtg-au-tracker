@@ -79,13 +79,17 @@ describe("mapWithConcurrency", () => {
     // One slow item alongside many fast ones. With fixed batching the fast
     // items behind the slow one would be blocked; a pool keeps working.
     const order: number[] = [];
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>((resolve) => { releaseSlow = resolve; });
     await mapWithConcurrency([0, 1, 2, 3, 4, 5], 2, async (n) => {
-      await tick(n === 0 ? 60 : 5);
+      if (n === 0) await slow;
       order.push(n);
+      // The second worker must reach the final item while the first is blocked.
+      // Real timers can all expire during a busy CI event loop and reverse this order.
+      if (n === 5) releaseSlow();
     });
 
-    // The slow first item must finish last despite starting first.
-    expect(order[order.length - 1]).toBe(0);
+    expect(order).toEqual([1, 2, 3, 4, 5, 0]);
   });
 
   it("propagates the first rejection", async () => {

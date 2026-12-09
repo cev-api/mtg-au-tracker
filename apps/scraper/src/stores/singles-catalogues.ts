@@ -39,6 +39,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
       const card = row(name.replace(/^\s*\([^)]+\)\s*/, ""), r.find(".views-field-field-set").text().trim(),
         printing?.[1]?.toLowerCase() ?? null, printing?.[2] ?? null, finishOf(name), normaliseCondition(r.find(".views-field-field-condition").text().trim().replace(/^NM\/M$/, "NM")),
         r.find(".views-field-commerce-price").text().trim().replace(/^\$/, ""), local(title.attr("href") ?? "", url), Number(stock) > 0);
+      card.inventoryQuantity = Number(stock);
       card.treatment = extractTreatment(label);
       offers.push(card);
     });
@@ -59,6 +60,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
       const card = row(stripVariant(clean), null, printing?.[1].toLowerCase() ?? null, printing?.[2].replace(/^0+(?=\d)/,"") ?? null,
         finishOf(name+" "+(/-F$/i.test(sku)?"foil":"")), null, p.find('[itemprop="price"]').text().trim().replace(/^AUD\s*\$/,""),
         local(title.attr("href") ?? "",url), !!p.find("button.addtocart").length);
+      card.sourceSku = sku || null;
       if (!printing) card.unmatchedReason = "Unverified Decked Out printing SKU";
       card.treatment = extractTreatment(name);
       offers.push(card);
@@ -81,6 +83,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
       if (f.graded || !f.href || !/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(f.variantId)) continue;
       const card = row(stripVariant(c.name), c.setName, c.setCode?.toLowerCase() ?? null, c.number, finishOf(f.label),
         normaliseCondition(f.condition ?? ""), String(f.price), local(f.href,url), f.availability === "available");
+      card.sourceVariantId = f.variantId;
       if (!/^(normal|nonfoil|foil|etched|etched foil)$/i.test(f.label)) card.unmatchedReason = "Unverified Warhold finish";
       card.treatment = extractTreatment(c.name);
       offers.push(card);

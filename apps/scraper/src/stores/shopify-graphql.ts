@@ -74,6 +74,7 @@ export const PRODUCTS_QUERY = `
           handle
           productType
           createdAt
+          updatedAt
           tags
           options { name values }
           variants(first: $variantLimit) {
@@ -84,6 +85,7 @@ export const PRODUCTS_QUERY = `
                 sku
                 availableForSale
                 price { amount currencyCode }
+                compareAtPrice { amount currencyCode }
                 selectedOptions { name value }
               }
             }
@@ -122,6 +124,8 @@ export const COLLECTION_QUERY = `
             title
             handle
             productType
+            createdAt
+            updatedAt
             tags
             options { name values }
             variants(first: $variantLimit) {
@@ -132,6 +136,7 @@ export const COLLECTION_QUERY = `
                   sku
                   availableForSale
                   price { amount currencyCode }
+                compareAtPrice { amount currencyCode }
                   selectedOptions { name value }
                 }
               }
@@ -176,6 +181,7 @@ interface GqlVariantNode {
   sku: string | null;
   availableForSale: boolean;
   price: { amount: string; currencyCode?: string } | null;
+  compareAtPrice?: { amount: string; currencyCode?: string } | null;
   selectedOptions: GqlSelectedOption[];
 }
 
@@ -184,8 +190,9 @@ interface GqlProductNode {
   title: string;
   handle: string;
   productType: string | null;
-  /** Only requested by PRODUCTS_QUERY — the collection walk never needs it. */
+  /** Source provenance from the existing collection/product requests. */
   createdAt?: string;
+  updatedAt?: string;
   tags: string[];
   options: Array<{ name: string; values: string[] }>;
   variants: {
@@ -324,6 +331,7 @@ function toShopifyVariant(node: GqlVariantNode): ShopifyVariant {
     // see what the REST path produced.
     currencyCode: node.price?.currencyCode,
     price: node.price ? Number.parseFloat(node.price.amount).toFixed(2) : "0.00",
+    ...(node.compareAtPrice ? { compareAtPrice: node.compareAtPrice.amount } : {}),
     sku: node.sku,
     available: node.availableForSale,
     // Unavailable without an inventory access scope. isInStock() prefers
@@ -349,6 +357,8 @@ export function toShopifyProduct(node: GqlProductNode): ShopifyProduct {
     title: node.title,
     handle: node.handle,
     product_type: node.productType ?? "",
+    ...(node.createdAt ? { createdAt: node.createdAt } : {}),
+    ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
     tags: node.tags,
     options,
     variants: [...variants.values()],

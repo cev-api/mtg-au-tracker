@@ -5,10 +5,9 @@
  * runs all four passes, including the two whole-table ones that are paused for good
  * reason. This runs only the incremental pass.
  *
- * The first run against an empty table works through every date in price_history —
- * on production that is ~162 dates of ~764k rows each, so budget hours, not minutes,
- * and run it overnight. It is resumable: refreshSetCardDaily() starts from
- * MAX(recorded_at) in set_card_daily, so an interrupted run picks up where it stopped.
+ * Cold starts only process yesterday/today. An explicit --days=N requests a bounded,
+ * date-at-a-time, idempotent legacy backfill. Existing rows are preserved. Scheduled
+ * refreshes resume from the latest summary rather than scanning all history.
  */
 
 import { refreshSetCardDaily } from "./compute-market-stats.js";
@@ -16,7 +15,8 @@ import { logger } from "../lib/logger.js";
 
 const log = logger.child({ component: "refresh-set-card-daily" });
 
-refreshSetCardDaily()
+const arg = process.argv.find((value) => value.startsWith("--days="));
+refreshSetCardDaily({ days: arg ? Number(arg.slice(7)) : undefined })
   .then(() => process.exit(0))
   .catch((err) => {
     log.error({ err }, "set_card_daily refresh failed");

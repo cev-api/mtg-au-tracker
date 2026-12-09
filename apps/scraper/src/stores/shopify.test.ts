@@ -63,6 +63,15 @@ describe("mapProduct — art cards", () => {
 });
 
 describe("Shopify printing identity", () => {
+  it("retains the cheapest available location variant and never reports synthetic quantity", () => {
+    const config: ShopifyStoreConfig = {id:"guf",baseUrl:"https://guf.example",collectionHandle:null,locationVariants:true};
+    const variants = [
+      {id:1,price:"1.00",available:false}, {id:2,price:"4.00",available:true}, {id:3,price:"3.00",available:true},
+    ].map((v)=>({...v,title:"Location",sku:"M11-149-EN-NF-1",compareAtPrice:"5.00",inventory_quantity:0,option1:null,option2:null,option3:null}));
+    const [card]=mapProduct({...product("Lightning Bolt [Magic 2011]"),variants},config);
+    expect(card).toMatchObject({price:"3.00",inStock:true,sourceVariantId:"3",originalPrice:"5.00"});
+    expect(card.inventoryQuantity).toBeUndefined();
+  });
   it("keeps GUF's location stock on the Japanese printing and separates same-name variants", () => {
     const setName = "Secrets of Strixhaven Mystical Archive";
     const config: ShopifyStoreConfig = { id: "guf", baseUrl: "https://guf.example", collectionHandle: null, locationVariants: true };

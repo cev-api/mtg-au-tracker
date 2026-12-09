@@ -17,6 +17,7 @@ export interface ScryfallCard {
   lang: string;
   layout: string;
   digital: boolean;
+  cmc?: number;
   mana_cost?: string;
   type_line?: string;
   oracle_text?: string;
@@ -37,6 +38,9 @@ export interface ScryfallCard {
   promo_types?: string[];        // ["serialized"] | ["surgefoil"] | ...
   image_uris?: { normal?: string };
   card_faces?: Array<{           // double-faced cards store images here
+    name?: string;
+    oracle_text?: string;
+    mana_cost?: string;
     image_uris?: { normal?: string };
   }>;
   scryfall_uri: string;
@@ -52,6 +56,7 @@ export interface ScryfallCard {
 export interface CardRow {
   id: string;           // oracle_id — one row per unique card name/rules
   name: string;
+  manaValue?: string | null;
   manaCost: string | null;
   typeLine: string;
   oracleText: string | null;
@@ -165,9 +170,10 @@ export function transform(card: ScryfallCard): {
   const cardRow: CardRow = {
     id: card.oracle_id!,
     name: card.name,
-    manaCost: card.mana_cost ?? null,
+    manaValue: card.cmc == null ? null : String(card.cmc),
+    manaCost: card.mana_cost ?? card.card_faces?.[0]?.mana_cost ?? null,
     typeLine: card.type_line ?? "Unknown",
-    oracleText: card.oracle_text ?? null,
+    oracleText: card.oracle_text ?? card.card_faces?.map((f) => f.oracle_text ?? "").filter(Boolean).join("\n//\n") ?? null,
     colors: card.colors ?? [],
     colorIdentity: card.color_identity ?? [],
     legalities: card.legalities ?? {},
