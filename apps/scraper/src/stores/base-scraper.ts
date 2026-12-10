@@ -28,7 +28,10 @@
  * their own pacing via concurrency limits rather than this global timer.
  */
 
-import { chromium, type Browser, type BrowserContext } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page, type Response } from "playwright";
+import { mkdir } from "fs/promises";
+import { homedir } from "os";
+import { join } from "path";
 import type { ScrapedCard, StoreScraper } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
 import {
@@ -39,6 +42,34 @@ import {
 } from "../lib/config.js";
 
 const log = logger.child({ component: "base-scraper" });
+
+/** Where persistent browser profiles live; one directory per store that opts in. */
+const BROWSER_PROFILE_ROOT = process.env.BROWSER_PROFILE_DIR ?? join(homedir(), "browser-profiles");
+
+/**
+ * How long to wait for a challenge to clear before treating the request as blocked.
+ *
+ * Measured on MTG Mate: a Cloudflare interstitial in headless Chromium never clears
+ * by itself — five probes held for 60s kept the "Just a moment..." title the whole
+ * time. Waiting 45s per attempt therefore bought nothing and made every challenged
+ * set cost two minutes. The clearance cookie *is* set by the challenged response, so
+ * one immediate re-request is worth trying; beyond that, the store needs a pause.
+ */
+const CHALLENGE_TIMEOUT_MS = 4_000;
+/** Attempts per browser request before it counts as challenged. */
+const CHALLENGE_ATTEMPTS = 2;
+
+/**
+ * Page loads before the browser session is replaced.
+ *
+ * A Cloudflare challenge is answered against the session that triggered it, and a
+ * session that has been challenged once tends to be challenged again. Observed on
+ * MTG Mate: probes succeed for a few hundred requests, then a rising share are
+ * challenged until the browser is relaunched, after which they succeed again.
+ * Recycling on a fixed count keeps a whole run inside the healthy window instead of
+ * degrading for hours.
+ */
+const RECYCLE_AFTER_REQUESTS = 60;
 
 /** Thrown by the plain-fetch path when the response looks like a bot challenge. */
 export class ChallengeDetectedError extends Error {}
@@ -102,9 +133,29 @@ export abstract class BaseScraper implements StoreScraper {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private lastRequestAt = 0;
-  private readonly rateLimitMs = 500;
+  /** Gap between requests. Subclasses that share a host's budget override it. */
+  protected readonly rateLimitMs: number = 500;
+  /**
+   * Keep the browser profile on disk under this name, so a clearance cookie earned
+   * once survives the run that earned it.
+   *
+   * Cloudflare issues `cf_clearance` for the browser fingerprint it challenged and
+   * then stops challenging that fingerprint. A fresh context per run throws that
+   * away and starts from zero every night; a persistent profile keeps it. One
+   * directory per store, because Chromium allows a single process per profile.
+   */
+  protected readonly browserProfile: string | null = null;
   /** false: a challenge or 403 is a refusal — throw instead of retrying in Chromium. */
   protected readonly browserFallback: boolean = true;
+  /**
+   * Send every JSON request through Chromium instead of plain fetch().
+   *
+   * For a store whose edge rejects non-browser TLS fingerprints, the plain attempt
+   * can never succeed — MTG Mate answers 403 to undici and to curl while Chromium
+   * navigations load fine. Without this the first few hundred requests are spent
+   * discovering that, and every one of them is a wasted challenge.
+   */
+  protected readonly browserOnlyJson: boolean = false;
   /**
    * Whether this run saw the store's whole catalogue.
    *
@@ -119,17 +170,54 @@ export abstract class BaseScraper implements StoreScraper {
   // run so we don't keep re-discovering the same block on every subsequent call.
   private useBrowserForJson = false;
   private useBrowserForHtml = false;
+  /** Page loads since the browser session was last replaced. */
+  private requestsSinceRecycle = 0;
+
+  /** Count a browser request and recycle the session when it has done its share. */
+  private async countBrowserRequest(): Promise<void> {
+    if (++this.requestsSinceRecycle < RECYCLE_AFTER_REQUESTS) return;
+    log.debug({ recycle_after: RECYCLE_AFTER_REQUESTS }, "Recycling browser session");
+    await this.recycleContext();
+  }
 
   private async getContext(): Promise<BrowserContext> {
     if (!this.context) {
-      this.browser = await chromium.launch({ headless: true });
-      this.context = await this.browser.newContext({
+      // --disable-blink-features=AutomationControlled removes navigator.webdriver,
+      // which is one of the cheapest signals a challenge uses to decide whether to
+      // issue an interstitial at all.
+      const options = {
+        headless: true,
+        args: ["--disable-blink-features=AutomationControlled"],
         userAgent: USER_AGENT,
         locale: "en-AU",
         timezoneId: "Australia/Sydney",
-      });
+      };
+      if (this.browserProfile) {
+        const dir = join(BROWSER_PROFILE_ROOT, this.browserProfile);
+        await mkdir(dir, { recursive: true });
+        this.context = await chromium.launchPersistentContext(dir, options);
+      } else {
+        this.browser = await chromium.launch({ headless: true, args: options.args });
+        this.context = await this.browser.newContext(options);
+      }
     }
     return this.context;
+  }
+
+  /**
+   * Close the browser and start a new session, keeping any cookie the profile holds.
+   *
+   * This is what a challenged fingerprint needs: the clearance cookie survives on
+   * disk, but the flagged TLS/JS session does not.
+   */
+  private async recycleContext(): Promise<void> {
+    const context = this.context;
+    const browser = this.browser;
+    this.context = null;
+    this.browser = null;
+    await context?.close().catch(() => {});
+    await browser?.close().catch(() => {});
+    this.requestsSinceRecycle = 0;
   }
 
   private async rateLimit(): Promise<void> {
@@ -137,12 +225,59 @@ export abstract class BaseScraper implements StoreScraper {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   }
 
-  private async waitForCloudflare(page: import("playwright").Page): Promise<void> {
-    await page
-      .waitForFunction(() => !document.title.includes("Just a moment"), { timeout: 15000 })
-      .catch(() => {
-        log.warn("Cloudflare challenge may not have cleared");
-      });
+  /**
+   * Wait for a Cloudflare interstitial to finish, or report that it did not.
+   *
+   * Returns true when the page is no longer the challenge, false when it still is.
+   * Callers must not treat a still-challenged page as content: an interstitial
+   * served as HTML parses as a page with no products, which a paginating scraper
+   * cannot tell apart from an empty catalogue.
+   */
+  private async waitForCloudflare(page: Page): Promise<boolean> {
+    try {
+      await page.waitForFunction(
+        () => !document.title.includes("Just a moment") && !document.title.includes("Attention Required"),
+        { timeout: CHALLENGE_TIMEOUT_MS },
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Navigate until the page is real content, retrying a challenge with backoff.
+   *
+   * A challenge that survives one round is usually the edge rate-limiting the
+   * whole browser, not a permanent refusal — waiting and asking again is what
+   * turns it back into a normal request. Only after every attempt does the URL
+   * count as failed, which leaves the store's previous inventory intact.
+   */
+  private async navigateForContent(page: Page, url: string): Promise<{ response: Response | null; text: string }> {
+    let lastResponse: Response | null = null;
+    for (let attempt = 0; attempt < CHALLENGE_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        const backoff = 2_000 * attempt;
+        log.warn({ url, attempt, backoff }, "Retrying after a bot challenge");
+        await new Promise((r) => setTimeout(r, backoff));
+      }
+      lastResponse = await page.goto(url, { waitUntil: "load", timeout: 30_000 });
+      this.lastRequestAt = Date.now();
+
+      const challenged = !(await this.waitForCloudflare(page));
+      // A cleared challenge leaves the interstitial body behind; asking for the
+      // same URL again is what returns the JSON. goto rather than reload: the
+      // clearance cookie belongs to the new request, not the challenged one.
+      const response = challenged || !lastResponse?.ok()
+        ? await page.goto(url, { waitUntil: "load", timeout: 30_000 })
+        : lastResponse;
+      this.lastRequestAt = Date.now();
+
+      const text = await response?.text().catch(() => "") ?? "";
+      if (response?.ok() && !isChallengeBody(text)) return { response, text };
+      lastResponse = response;
+    }
+    return { response: lastResponse, text: "" };
   }
 
   // Fetch a page and return its HTML after the load event + CF challenge clear
@@ -151,18 +286,22 @@ export abstract class BaseScraper implements StoreScraper {
     const context = await this.getContext();
     const page = await context.newPage();
     try {
-      const response = await page.goto(url, { waitUntil: "load", timeout: 30000 });
-      await this.waitForCloudflare(page);
-      // Without this an error page comes back as perfectly valid HTML, so
-      // callers that key off "HTTP 404" (CrystalCommerce's fetchWithRetry)
-      // silently treat a dead URL as an empty one. 403 is excluded: that's the
-      // challenge status this browser path exists to clear.
-      this.assertBrowserResponseOk(response, url);
-      const content = await page.content();
-      this.lastRequestAt = Date.now();
-      return content;
+      const { response, text } = await this.navigateForContent(page, url);
+      if (isChallengeBody(text) || !response?.ok()) {
+        // Without this an error page comes back as perfectly valid HTML, so
+        // callers that key off "HTTP 404" (CrystalCommerce's fetchWithRetry)
+        // silently treat a dead URL as an empty one. 403 is excluded: that's the
+        // challenge status this browser path exists to clear.
+        if (response?.status() === 403) {
+          throw new ChallengeDetectedError(`Bot challenge fetching ${url}`);
+        }
+        this.assertBrowserResponseOk(response, url);
+      }
+      // Rendered DOM, not the raw body: callers parse the page after hydration.
+      return await page.content();
     } finally {
-      await page.close();
+      await page.close().catch(() => {});
+      await this.countBrowserRequest();
     }
   }
 
@@ -195,7 +334,6 @@ export abstract class BaseScraper implements StoreScraper {
       await page.close();
     }
   }
-
   /**
    * Retry `attempt` while it fails transiently — a RetryableHttpError
    * (429/502/503/504) or a request that timed out or dropped.
@@ -235,6 +373,8 @@ export abstract class BaseScraper implements StoreScraper {
   // browser page only if this store turns out to be behind a bot challenge.
   protected async fetchJson<T>(url: string): Promise<T> {
     await this.rateLimit();
+
+    if (this.browserOnlyJson) return this.fetchJsonViaBrowser<T>(url);
 
     if (!this.useBrowserForJson) {
       try {
@@ -347,21 +487,28 @@ export abstract class BaseScraper implements StoreScraper {
     return text;
   }
 
-  // Fetch a JSON endpoint by navigating a real browser page (handles Referer/cookies/CF)
+  // Fetch a JSON endpoint by navigating a real browser page (handles Referer/cookies/CF).
+  //
+  // A Cloudflare interstitial answers with a 403 "Just a moment" document and then
+  // clears itself once its script has run. Reading the body immediately treated that
+  // as a refusal, so the browser fallback could never do the one thing it exists for.
   private async fetchJsonViaBrowser<T>(url: string): Promise<T> {
     const context = await this.getContext();
     const page = await context.newPage();
+    let delivered = false;
     try {
-      const response = await page.goto(url, { waitUntil: "load", timeout: 30000 });
-      this.lastRequestAt = Date.now();
-      if (!response || !response.ok()) {
+      const { response, text } = await this.navigateForContent(page, url);
+      if (isChallengeBody(text) || !response?.ok()) {
         throw new Error(`HTTP ${response?.status() ?? "?"} fetching JSON from ${url}`);
       }
-      // page.content() wraps body in HTML — read raw response body instead
-      const text = await response.text();
+      delivered = true;
       return JSON.parse(text) as T;
     } finally {
-      await page.close();
+      await page.close().catch(() => {});
+      await this.countBrowserRequest();
+      // Ending in a challenge means this session is being challenged. Retrying into
+      // the same one keeps failing; replacing it is what gets the next request through.
+      if (!delivered) await this.recycleContext().catch(() => {});
     }
   }
 

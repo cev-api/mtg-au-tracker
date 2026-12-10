@@ -27,7 +27,7 @@
  *     - Only NM variants are emitted.
  */
 
-import { type ScrapedCard, normaliseCondition, extractTreatment } from "@mtg-au/shared";
+import { type ScrapedCard, normaliseCondition, extractTreatment, isSurgeFoil, parseFinishLabel } from "@mtg-au/shared";
 import { BaseScraper, RetryableHttpError } from "./base-scraper.js";
 import type { ShopifyStoreConfig } from "./stores.config.js";
 import type { ShopifyOption, ShopifyProduct, ShopifyVariant, DialectTitleResult } from "./shopify-types.js";
@@ -62,22 +62,14 @@ import { ART_CARD } from "../matching/card-matcher.js";
 export { parseProductTitle, isSkippedVariant } from "./title-parsers/standard.js";
 export { parseSkuData } from "./sku-parser.js";
 
-// Gameology encodes foil in tags: "Printing_Non-Foil" or "Printing_Foil".
-// Mega Games (and others) use plain "Foil" / "Non-Foil" tags.
-//
-// TODO(future-store): plain "Foil" tag is safe here only because every store that
-// uses it (Good Games, Ronin, Plenty of Games) also has Format A SKUs, so skuFoil
-// is always non-null and tagFoil is never reached in the ?? chain.  If a future
-// store has (a) no/null-foil SKU AND (b) uses "Foil" as a catalog-wide tag (not
-// a per-product indicator), it will be mis-classified.  Such a store sets
-// `ignoreFoilTags` (Arcane Alfred tags a product "Foil" if any variant is).
+// Tags describe a whole product. Mixed foil/nonfoil tags convey no variant finish.
 function extractFoilFromTags(tags: string[]): boolean | null {
-  for (const tag of tags) {
-    const lower = tag.toLowerCase();
-    if (lower === "printing_non-foil" || lower === "printing_nonfoil" || lower === "non-foil" || lower === "nonfoil") return false;
-    if (lower === "printing_foil" || lower === "foil") return true;
-  }
-  return null;
+  const values = tags.map((tag) => tag.toLowerCase().replace(/^printing_/i, ""))
+    .map((tag) => /^non[ -]?foil$/.test(tag) ? "nonfoil" : tag === "foil" ? "foil" : null)
+    .filter((v) => v !== null);
+  const foil = values.some((v) => v !== "nonfoil");
+  const nonfoil = values.includes("nonfoil");
+  return foil === nonfoil ? null : foil;
 }
 
 // ── Variant option parsing ────────────────────────────────────────────────────
@@ -88,10 +80,9 @@ interface ParsedVariant {
   condition: string;
   isFoil: boolean;
   finish: "nonfoil" | "foil" | "etched";
+  declaredFinish?: "nonfoil" | "foil" | "etched" | null;
 }
 
-const FOIL_KEYWORDS = ["foil", "etched", "galaxy foil", "gilded foil", "surge foil", "rainbow foil", "textured foil"];
-const NON_FOIL_KEYWORDS = ["non-foil", "nonfoil", "non foil", "regular"];
 const CONDITION_AXES = ["condition", "conditions"];
 const FOIL_AXES = ["finish", "foil", "treatment", "printing", "style"];
 
@@ -140,24 +131,11 @@ function parseVariant(variant: ShopifyVariant, options: ShopifyOption[]): Parsed
     foilRaw = variant.title.split(/\s*\/\s*/).at(-1)?.toLowerCase() ?? "";
   }
 
-  // Some stores encode foil in the condition string: "Near Mint Foil"
-  // Strip the foil suffix and treat as isFoil=true
-  const foilSuffix = /\s+foil$/i;
-  let foilFromCondition = false;
-  if (foilSuffix.test(conditionRaw)) {
-    conditionRaw = conditionRaw.replace(foilSuffix, "").trim();
-    foilFromCondition = true;
-  }
+  const declaredFinish = parseFinishLabel(foilRaw) ?? parseFinishLabel(conditionRaw);
+  const condition = conditionRaw ? normaliseCondition(conditionRaw.replace(/\s+(?:(?:non[ -]?|etched[ -]?)?foil|etched)$/i, "")) : "NM";
+  const finish = declaredFinish ?? "nonfoil";
+  return { condition, isFoil: finish !== "nonfoil", finish, declaredFinish };
 
-  // If still nothing, default to NM non-foil and let downstream matching handle it
-  const condition = conditionRaw ? normaliseCondition(conditionRaw) : "NM";
-  const isFoil = foilFromCondition || (foilRaw
-    ? FOIL_KEYWORDS.some((k) => foilRaw.includes(k)) && !NON_FOIL_KEYWORDS.some((k) => foilRaw.includes(k))
-    : false);
-  const finish: "nonfoil" | "foil" | "etched" =
-    isFoil && foilRaw.includes("etched") ? "etched" : isFoil ? "foil" : "nonfoil";
-
-  return { condition, isFoil, finish };
 }
 
 // ── Stock check ───────────────────────────────────────────────────────────────
@@ -248,7 +226,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     setName = parsed.setName;
     titleFoil = parsed.titleFoil;
   } else {
-    const parsed = parseStandardTitle(product);
+    const parsed = parseStandardTitle(product, config.skuFormat);
     if (parsed === null) return [];
     cardName = parsed.cardName;
     setCode = parsed.setCode;
@@ -257,10 +235,14 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     skuFoil = parsed.skuFoil;
     titleFinish = parsed.titleFinish;
     // A title that names its finish also settles whether the card is foil.
-    if (parsed.titleFinish !== null) titleFoil = true;
+    if (parsed.titleFinish !== null) titleFoil = parsed.titleFinish !== "nonfoil";
   }
 
   const tagFoil = config.ignoreFoilTags ? null : extractFoilFromTags(product.tags);
+  const hasFoilVariants = product.variants.some((v) => {
+    const declared = parseVariant(v, product.options).declaredFinish;
+    return declared === "foil" || declared === "etched";
+  });
   const treatment = dialectTreatment ?? extractTreatment(product.title);
 
   const sourceUrl = `${baseUrl}/products/${product.handle}`;
@@ -275,18 +257,26 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     for (const variant of product.variants) {
       const priceNum = parseFloat(variant.price);
       if (isNaN(priceNum) || priceNum <= 0) continue;
-      const skuData = parseSkuData(variant.sku);
-      const isFoil = skuData.isFoil ?? (treatment === "silverscroll" || /\bfoil\b/i.test(variant.title));
-      const isEtched = /\betched\b/i.test(variant.title);
+      const skuData = parseSkuData(variant.sku, config.skuFormat);
+      const declared = parseFinishLabel(variant.title);
+      const statedFinish = declared ?? titleFinish;
+      const isFoil = skuData.isFoil ?? (statedFinish != null ? statedFinish !== "nonfoil" : titleFoil ?? treatment === "silverscroll");
+      const isEtched = statedFinish === "etched" || (skuData.isFoil === true && /(?:^|-)ETCHED(?:-|$)/i.test(variant.sku ?? ""));
+      const conflict = skuData.isFoil !== null && (
+        (statedFinish != null && skuData.isFoil !== (statedFinish !== "nonfoil"))
+        || (titleFoil !== null && skuData.isFoil !== titleFoil))
+        || (declared != null && titleFinish != null && (declared === "nonfoil") !== (titleFinish === "nonfoil"));
       const finishKey: FinishKey = isEtched ? "etched" : isFoil ? "foil" : "nonfoil";
       const language = variantLanguage(product, variant);
       const variantSet = skuData.setCode ?? setCode;
       const variantCollector = skuData.collectorNumber ?? collectorNumber;
-      const key = JSON.stringify([variantSet, variantCollector, language, finishKey]);
+      const key = JSON.stringify([variantSet, variantCollector, language, finishKey, conflict, isSurgeFoil(`${product.title} ${variant.title}`)]);
       const existing = groups.get(key);
       if (!existing) {
         groups.set(key, {
           rawName: cardName,
+          ...(conflict ? { unmatchedReason: "Variant finish contradicts its SKU" } : {}),
+          sourceTitle: `${product.title} ${variant.title}`,
           setCode: variantSet,
           setName,
           collectorNumber: variantCollector,
@@ -304,12 +294,14 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
           sourceModifiedAt: product.updatedAt ?? null,
           originalPrice: variant.compareAtPrice ?? null,
           inStock: variant.available,
-          sourceUrl,
+          sourceUrl: `${sourceUrl}?variant=${variant.id}`,
         });
       } else {
         if (variant.available && !existing.inStock || variant.available === existing.inStock && audCents(variant.price) < audCents(existing.price)) {
           existing.price = variant.price;
           existing.sourceVariantId = String(variant.id);
+          existing.sourceUrl = `${sourceUrl}?variant=${variant.id}`;
+          existing.sourceTitle = `${product.title} ${variant.title}`;
           existing.sourceSku = variant.sku;
           existing.originalPrice = variant.compareAtPrice ?? null;
         }
@@ -327,28 +319,38 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       throw new Error(`${config.id}: expected AUD price, got ${variant.currencyCode}`);
     }
 
-    const { condition, isFoil: variantFoil, finish: variantFinish } = parseVariant(variant, product.options);
+    const { condition, isFoil: variantFoil, declaredFinish } = parseVariant(variant, product.options);
     if (condition !== "NM") continue;
 
-    const variantSku = parseSkuData(variant.sku);
+    const variantSku = parseSkuData(variant.sku, config.skuFormat);
     const scryfallSku = config.titleFormat === "pipe-printing"
       ? /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::(foil|etched))?$/i.exec(variant.sku ?? "")
       : null;
     if (config.titleFormat === "pipe-printing" && !scryfallSku) continue;
-    const isFoil = titleFoil ?? (treatment === "silverscroll" || (config.strictMatching
-      ? variantSku.isFoil ?? (variantFoil || tagFoil === true)
-      : skuFoil ?? tagFoil ?? variantFoil));
+    // Per-variant evidence wins over product-wide tags and the first variant's SKU.
+    const perVariantFoil = declaredFinish == null ? (hasFoilVariants ? false : null) : declaredFinish !== "nonfoil";
+    const isFoil = variantSku.isFoil ?? perVariantFoil ?? titleFoil ?? skuFoil ?? tagFoil ?? variantFoil;
+    const finishConflict = declaredFinish != null && (
+      (variantSku.isFoil !== null && variantSku.isFoil !== (declaredFinish !== "nonfoil"))
+      || (titleFinish != null && (titleFinish === "nonfoil") !== (declaredFinish === "nonfoil")))
+      || (variantSku.isFoil !== null && titleFoil !== null && variantSku.isFoil !== titleFoil);
     // For all-in-title stores, etched finish is declared in the title via
     // "(Foil Etched)" treatment rather than a variant option.
     const titleEtched = config.titleFormat === "all-in-title" &&
       /\bFoil\s+Etched\b|\bEtched\s+Foil\b/i.test(product.title);
     const skuFinish = scryfallSku ? (scryfallSku[2]?.toLowerCase() as "foil" | "etched" | undefined) ?? "nonfoil" : null;
     if (skuFinish && titleFinish && skuFinish !== titleFinish) continue;
+    const skuEtched = variantSku.isFoil === true && /(?:^|-)ETCHED(?:-|$)/i.test(variant.sku ?? "");
     const finish: "nonfoil" | "foil" | "etched" =
-      skuFinish ?? titleFinish ?? (titleEtched ? "etched" : (variantFinish === "etched" ? "etched" : isFoil ? "foil" : "nonfoil"));
+      skuFinish ?? (declaredFinish === "etched" || skuEtched ? "etched" : titleFinish)
+      ?? (titleEtched ? "etched" : isFoil ? "foil" : "nonfoil");
 
     results.push({
       rawName: cardName,
+      ...(config.skuFormat && (!variantSku.setCode || !variantSku.collectorNumber)
+        ? { unmatchedReason: "Unverified printing SKU" }
+        : finishConflict ? { unmatchedReason: "Variant finish contradicts its SKU" } : {}),
+      sourceTitle: `${product.title} ${variant.title}`,
       ...(!config.titleFormat && /\[[^\]]+\]\s+(?:Etched\s+)?Foil$/i.test(product.title)
         ? { requiresExactPrinting: true as const } : {}),
       ...(config.reskinNameSuffix && cardName.includes(" // ") ? { alternateName: cardName.split(" // ").at(-1)!.trim() } : {}),
@@ -372,7 +374,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       sourceModifiedAt: product.updatedAt ?? null,
       originalPrice: variant.compareAtPrice ?? null,
       inStock: isInStock(variant),
-      sourceUrl: config.strictMatching ? `${sourceUrl}?variant=${variant.id}` : sourceUrl,
+      sourceUrl: `${sourceUrl}?variant=${variant.id}`,
     });
   }
 

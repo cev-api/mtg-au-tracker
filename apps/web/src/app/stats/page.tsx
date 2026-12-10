@@ -8,7 +8,7 @@ import {
   type StatsFilters,
   type StatsRow,
 } from "@/lib/db/stats";
-import { fmtAUD } from "@/lib/utils";
+import { cardHref, fmtAUD } from "@/lib/utils";
 import { getSearchActivity } from "@/lib/db/stats-searches";
 
 export const metadata = {
@@ -66,7 +66,7 @@ function Results({ rows, metric }: { rows: StatsRow[]; metric: Statistic }) {
           className="rounded-lg border border-subtle bg-surface p-3 flex gap-3"
         >
           <a
-            href={`/cards/${r.slug ?? r.card_id}?printing=${r.printing_id}`}
+            href={cardHref(r.slug, r.card_id, { printing: r.printing_id })}
             className="shrink-0"
           >
             <CardThumb
@@ -78,7 +78,7 @@ function Results({ rows, metric }: { rows: StatsRow[]; metric: Statistic }) {
           <div className="min-w-0 flex-1">
             <a
               className="font-semibold text-accent-light"
-              href={`/cards/${r.slug ?? r.card_id}?printing=${r.printing_id}`}
+              href={cardHref(r.slug, r.card_id, { printing: r.printing_id })}
             >
               {r.name}
             </a>

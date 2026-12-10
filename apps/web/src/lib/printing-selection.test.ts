@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolvePrinting } from "./printing-selection";
+import { requestedPrinting, resolvePrinting } from "./printing-selection";
 
 const printings = [
   { id: "standard", collectorNumber: "204", finish: "nonfoil", image: "original.jpg" },
@@ -20,5 +20,23 @@ describe("exact printing selection", () => {
 
   it("allows comparing all printings once the exact selection is cleared", () => {
     expect(resolvePrinting(printings, null)).toBeNull();
+  });
+});
+
+describe("which printing a card URL asks for", () => {
+  it("keeps server and client selection consistent when a query contradicts the path", () => {
+    expect(requestedPrinting("foil", "borderless-foil")).toBe("borderless-foil");
+  });
+
+  it("keeps the printing named in a scoped path when the query is absent", () => {
+    expect(requestedPrinting(null, "borderless-foil")).toBe("borderless-foil");
+  });
+
+  it("keeps legacy query selection on a card-wide path", () => {
+    expect(requestedPrinting("foil", null)).toBe("foil");
+  });
+
+  it("stays card-wide on the plain card page", () => {
+    expect(requestedPrinting(null, null)).toBeNull();
   });
 });

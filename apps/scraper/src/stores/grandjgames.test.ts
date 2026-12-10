@@ -41,6 +41,7 @@ describe("parseTitle", () => {
   it("reads the bracketed shape", () => {
     expect(parseTitle("[DFT-0387](R) Afterburner Expert (Extended Art) (Foil)")).toEqual({
       rawName: "Afterburner Expert (Extended Art) (Foil)",
+      sourceTitle: "[DFT-0387](R) Afterburner Expert (Extended Art) (Foil)",
       setCode: "dft",
       setName: null,
       collectorNumber: "387",

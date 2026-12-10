@@ -43,6 +43,7 @@ describe("cardHref", () => {
   it("keeps the search query and the exact printing in a shareable link", () => {
     const href = cardHref("jadzia-dax-living-legacy", "card", { q: "jadzia dax & legacy", printing: "borderless-foil" });
     const url = new URL(href, "https://example.com");
+    expect(url.pathname).toBe("/cards/jadzia-dax-living-legacy/printing/borderless-foil");
     expect(url.searchParams.get("q")).toBe("jadzia dax & legacy");
     expect(url.searchParams.get("printing")).toBe("borderless-foil");
   });

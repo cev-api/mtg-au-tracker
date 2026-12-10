@@ -375,6 +375,7 @@ export function scryfallSetName(raw: string | null | undefined): string | null {
 
 /** Game Locker's finish vocabulary is exactly Normal and Foil. */
 function finishOf(variant: string, isFoil: boolean): "nonfoil" | "foil" | "etched" {
+  if (/\bnon[ -]?foil\b/i.test(variant)) return "nonfoil";
   if (/etched/i.test(variant)) return "etched";
   if (/foil/i.test(variant) || isFoil) return "foil";
   return "nonfoil";
@@ -416,6 +417,7 @@ export function toCards(item: GameLockerItem, sourceUrl: string, sellerNames?: M
     if (!Number.isFinite(listing.available) || listing.available <= 0) continue;
     out.push({
       rawName: stripVariant(item.itemName),
+      sourceTitle: `${item.itemName} ${item.variant ?? ""}`,
       setName: scryfallSetName(item.setName),
       setCode: null, // resolved through catalogue set aliases
       collectorNumber: collector,

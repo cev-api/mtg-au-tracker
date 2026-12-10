@@ -56,13 +56,12 @@ export async function refreshMarket(): Promise<void> {
     `);
     await tx.execute(sql`
       CREATE TEMP TABLE retailer_prices ON COMMIT DROP AS
-      SELECT DISTINCT ON(printing_id, condition, price_type, retailer_key) * FROM comparable_offers
+      SELECT DISTINCT ON(printing_id, condition, price_type, retailer_key)
+        store_id,printing_id,seller_id,condition,price_type,price,retailer_key,original_price,postage
+      FROM comparable_offers
       WHERE in_stock AND availability = 'in_stock'
       ORDER BY printing_id, condition, price_type, retailer_key, (seller_id IS NULL) DESC, price, store_id
     `);
-    await tx.execute(
-      sql`CREATE INDEX ON retailer_prices(printing_id, condition, price_type, retailer_key)`,
-    );
     await tx.execute(sql`ANALYZE retailer_prices`);
     // Exact numeric median, including the average of the central two for even samples.
     await tx.execute(sql`
@@ -82,6 +81,8 @@ export async function refreshMarket(): Promise<void> {
       FROM (SELECT printing_id, condition, price_type,bool_and(historical) AS complete FROM comparable_offers GROUP BY printing_id,condition,price_type) dims
       LEFT JOIN agg a USING(printing_id, condition, price_type)
     `);
+    // This session-only input is no longer needed once the snapshot is built.
+    await tx.execute(sql`DROP TABLE comparable_offers`);
     await tx.execute(sql`
       INSERT INTO market_daily(printing_id, condition, price_type, recorded_at, min_price, median_price,
         max_price, retailers, cohort)
@@ -135,6 +136,7 @@ export async function refreshMarket(): Promise<void> {
     await tx.execute(
       sql`DELETE FROM market_daily WHERE recorded_at < CURRENT_DATE - 120`,
     );
+    await tx.execute(sql`DROP TABLE market_history,event_summary`);
     await tx.execute(
       sql`DELETE FROM offer_events WHERE observed_at < now() - INTERVAL '180 days'`,
     );
@@ -172,6 +174,10 @@ export async function refreshMarket(): Promise<void> {
       ) d(kind,code,name,type,parent)
     `);
 
+    await tx.execute(sql`CREATE INDEX ON set_memberships(id)`);
+    await tx.execute(sql`ANALYZE set_memberships`);
+    await tx.execute(sql`ANALYZE market_current`);
+
     await tx.execute(sql`
       INSERT INTO market_reports(kind, key, payload)
       SELECT p.kind, p.set_code || ':' || p.finish || ':' || p.treatment || ':' || p.language,
@@ -186,14 +192,19 @@ export async function refreshMarket(): Promise<void> {
       GROUP BY p.kind, p.set_code, p.finish, p.treatment, p.language
     `);
     await tx.execute(sql`
-      WITH paired AS (
-        SELECT p.kind,p.set_code || ':' || p.finish || ':' || p.treatment || ':' || p.language AS key, period,
-          count(*) AS basket, sum(m.min_price) AS current_total,
-          sum((m.metrics->'days'->period::text->>'price')::numeric) AS reference_total
-        FROM market_current m JOIN set_memberships p ON p.id = m.printing_id CROSS JOIN unnest(ARRAY[7,14,30,60,90]) period
+      -- Project and filter the five reference quotes before joining set memberships.
+      -- Keeping the large metrics JSON out of that join bounds temporary storage.
+      WITH reference_quotes AS MATERIALIZED (
+        SELECT m.printing_id,m.min_price,period,
+          (m.metrics->'days'->period::text->>'price')::numeric AS reference_price
+        FROM market_current m CROSS JOIN unnest(ARRAY[7,14,30,60,90]) period
         WHERE m.condition='NM' AND m.price_type='sell' AND m.min_price IS NOT NULL
           AND (m.metrics->'days'->period::text->>'price')::numeric > 0
-        GROUP BY p.kind,p.set_code, p.finish, p.treatment, p.language, period
+      ), paired AS (
+        SELECT p.kind,p.set_code || ':' || p.finish || ':' || p.treatment || ':' || p.language AS key,q.period,
+          count(*) AS basket,sum(q.min_price) AS current_total,sum(q.reference_price) AS reference_total
+        FROM reference_quotes q JOIN set_memberships p ON p.id=q.printing_id
+        GROUP BY p.kind,p.set_code,p.finish,p.treatment,p.language,q.period
       ), changes AS (
         SELECT kind,key, jsonb_object_agg('change_' || period, 100*(current_total-reference_total)/NULLIF(reference_total,0))
           || jsonb_object_agg('basket_' || period, basket) AS payload FROM paired GROUP BY kind,key
@@ -212,6 +223,7 @@ export async function refreshMarket(): Promise<void> {
       ) UPDATE market_reports r SET payload=r.payload || jsonb_build_object('foil_ratio',ratios.foil_ratio)
       FROM ratios WHERE r.kind=ratios.kind AND r.key=ratios.key
     `);
+    await tx.execute(sql`DROP TABLE set_memberships`);
     await tx.execute(sql`
       INSERT INTO market_reports(kind, key, payload)
       SELECT CASE WHEN GROUPING(p.set_code)=1 THEN 'retailers' ELSE 'retailer_sets' END,
@@ -241,6 +253,8 @@ export async function refreshMarket(): Promise<void> {
       FROM card_searches WHERE searched_at >= now() - INTERVAL '14 days' AND card_id IS NOT NULL
       GROUP BY card_id HAVING count(*) >= 10
     `);
+    // Only the final basket lookup needs this large temporary index.
+    await tx.execute(sql`CREATE INDEX ON retailer_prices(printing_id, condition, price_type, retailer_key)`);
     // Freeze once: up to 500 deterministic, multi-retailer English NM printings that each
     // have 14 days of stable source coverage. Never replace a missing member to rescue an index.
     await tx.execute(sql`

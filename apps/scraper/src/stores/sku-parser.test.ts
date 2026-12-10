@@ -1,19 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { parseSkuData } from "./sku-parser.js";
-
 describe("parseSkuData", () => {
   it("returns nulls for null SKU", () => {
     expect(parseSkuData(null)).toEqual({ setCode: null, collectorNumber: null, isFoil: null });
   });
-
   it("returns nulls for empty string", () => {
     expect(parseSkuData("")).toEqual({ setCode: null, collectorNumber: null, isFoil: null });
   });
-
   it("returns nulls for undefined", () => {
     expect(parseSkuData(undefined)).toEqual({ setCode: null, collectorNumber: null, isFoil: null });
   });
-
   // Format A — Good Games / Plenty of Games
   it("parses nonfoil Format A SKU", () => {
     expect(parseSkuData("MOC-381-EN-NF-1")).toEqual({
@@ -22,7 +18,6 @@ describe("parseSkuData", () => {
       isFoil: false,
     });
   });
-
   it("parses foil Format A SKU", () => {
     expect(parseSkuData("MOC-381-EN-FO-1")).toEqual({
       setCode: "moc",
@@ -30,7 +25,6 @@ describe("parseSkuData", () => {
       isFoil: true,
     });
   });
-
   it("parses Format A SKU with letter-suffixed collector number", () => {
     expect(parseSkuData("PTHB-244S-EN-FO-1")).toEqual({
       setCode: "pthb",
@@ -38,7 +32,6 @@ describe("parseSkuData", () => {
       isFoil: true,
     });
   });
-
   it("parses DFC collector number (ignores the //NNN part)", () => {
     expect(parseSkuData("MH3-244//244-EN-NF-1")).toEqual({
       setCode: "mh3",
@@ -46,7 +39,6 @@ describe("parseSkuData", () => {
       isFoil: false,
     });
   });
-
   // Format B — Gameology
   it("parses Format B (Gameology) SKU — isFoil is null (determined from tags)", () => {
     expect(parseSkuData("MTG-TLA-336-01WREUQWQQ")).toEqual({
@@ -55,28 +47,23 @@ describe("parseSkuData", () => {
       isFoil: null,
     });
   });
-
   it("reads the finish in The Card Cave's MTG-SET-COLLECTOR-FINISH-SUFFIX SKU", () => {
     expect(parseSkuData("MTG-TMT-302-F-QGBASUIJ2Z")).toEqual({ setCode: "tmt", collectorNumber: "302", isFoil: true });
     expect(parseSkuData("MTG-EMA-158-NF-QGBASUIJ2Z")).toEqual({ setCode: "ema", collectorNumber: "158", isFoil: false });
     expect(parseSkuData("MTG-HOC-059-ETCHED-QGBASUIJ2Z")).toEqual({ setCode: "hoc", collectorNumber: "59", isFoil: true });
   });
-
   it("returns nulls for unrecognised SKU format", () => {
     expect(parseSkuData("GARBAGE")).toEqual({ setCode: null, collectorNumber: null, isFoil: null });
   });
-
   // Format D — Archivum Custodio (real SKUs from the live store)
   it("parses Format D nonfoil and foil SKUs", () => {
     expect(parseSkuData("AC-MTG-DSK-253-Nonfoil-66898970")).toEqual({ setCode: "dsk", collectorNumber: "253", isFoil: false });
     expect(parseSkuData("AC-MTG-LTR-240-Foil-b14eaeec")).toEqual({ setCode: "ltr", collectorNumber: "240", isFoil: true });
   });
-
   it("keeps Format D collector numbers that carry a prefix or letter", () => {
     expect(parseSkuData("AC-MTG-PLST-CON-31-Nonfoil-c438a6a7")).toEqual({ setCode: "plst", collectorNumber: "CON-31", isFoil: false });
     expect(parseSkuData("AC-MTG-PSPM-165s-Foil-e48b28da")).toEqual({ setCode: "pspm", collectorNumber: "165s", isFoil: true });
   });
-
   // Format C — Mega Games
   it("parses standard single-letter color code nonfoil", () => {
     expect(parseSkuData("SOS-C-L-0267-N")).toEqual({
@@ -85,7 +72,6 @@ describe("parseSkuData", () => {
       isFoil: false,
     });
   });
-
   it("parses standard single-letter color code foil", () => {
     expect(parseSkuData("SOS-C-G-0162-F")).toEqual({
       setCode: "sos",
@@ -93,7 +79,6 @@ describe("parseSkuData", () => {
       isFoil: true,
     });
   });
-
   it("parses two-char color code Bu (Blue) nonfoil", () => {
     expect(parseSkuData("SOA-U-Bu-0089-N")).toEqual({
       setCode: "soa",
@@ -101,7 +86,6 @@ describe("parseSkuData", () => {
       isFoil: false,
     });
   });
-
   it("parses two-char color code Bu (Blue) foil", () => {
     expect(parseSkuData("SOA-U-Bu-0153-F")).toEqual({
       setCode: "soa",
@@ -109,7 +93,6 @@ describe("parseSkuData", () => {
       isFoil: true,
     });
   });
-
   it("parses two-char color code Bk (Black)", () => {
     expect(parseSkuData("EOE-U-Bk-0123-N")).toEqual({
       setCode: "eoe",
@@ -117,12 +100,27 @@ describe("parseSkuData", () => {
       isFoil: false,
     });
   });
-
   it("strips leading zeros from collector number", () => {
     expect(parseSkuData("DFT-M-M-0001-N")).toEqual({
       setCode: "dft",
       collectorNumber: "1",
       isFoil: false,
     });
+  });
+});
+
+describe("SKU shapes seen in the 2026-12-10 deals audit", () => {
+  it("maps a promotional pack to the Scryfall 'p' collector suffix", () => {
+    expect(parseSkuData("PELD-239-PROMO-PACK-EN-NF-1")).toEqual({ setCode: "peld", collectorNumber: "239p", isFoil: false });
+    expect(parseSkuData("PSTX-245-PPACK-EN-FO-1")).toEqual({ setCode: "pstx", collectorNumber: "245p", isFoil: true });
+  });
+
+  it("keeps a marker word out of the collector number", () => {
+    expect(parseSkuData("PSSH-5-GUAY-EN-FO-1")).toEqual({ setCode: "pssh", collectorNumber: "5", isFoil: true });
+  });
+
+  it("takes the set from a ScryPOS SKU that carries a card name instead of a number", () => {
+    expect(parseSkuData("MTG-EN-TRC-VINDICATE-001-NO-1")).toEqual({ setCode: "trc", collectorNumber: null, isFoil: false });
+    expect(parseSkuData("MTG-EN-SOA-34-NO-1")).toEqual({ setCode: "soa", collectorNumber: "34", isFoil: false });
   });
 });

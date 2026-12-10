@@ -20,7 +20,7 @@ function row(name: string, setName: string | null, setCode: string | null, colle
   return { rawName: name, setName, setCode, collectorNumber, finish, isFoil: finish !== "nonfoil", condition,
     price: Number(amount).toFixed(2), sourceUrl, inStock, priceType: "sell" };
 }
-const finishOf = (label: string) => /etched/i.test(label) ? "etched" : /foil/i.test(label) ? "foil" : "nonfoil";
+const finishOf = (label: string) => /\bnon[ -]?foil\b/i.test(label) ? "nonfoil" : /etched/i.test(label) ? "etched" : /foil/i.test(label) ? "foil" : "nonfoil";
 
 export function readCatalogue(id: Retailer, html: string, url: string) {
   const $ = cheerio.load(html);
@@ -40,6 +40,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
         printing?.[1]?.toLowerCase() ?? null, printing?.[2] ?? null, finishOf(name), normaliseCondition(r.find(".views-field-field-condition").text().trim().replace(/^NM\/M$/, "NM")),
         r.find(".views-field-commerce-price").text().trim().replace(/^\$/, ""), local(title.attr("href") ?? "", url), Number(stock) > 0);
       card.inventoryQuantity = Number(stock);
+      card.sourceTitle = name;
       card.treatment = extractTreatment(label);
       offers.push(card);
     });
@@ -62,6 +63,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
         local(title.attr("href") ?? "",url), !!p.find("button.addtocart").length);
       card.sourceSku = sku || null;
       if (!printing) card.unmatchedReason = "Unverified Decked Out printing SKU";
+      card.sourceTitle = name;
       card.treatment = extractTreatment(name);
       offers.push(card);
     });
@@ -85,6 +87,7 @@ export function readCatalogue(id: Retailer, html: string, url: string) {
         normaliseCondition(f.condition ?? ""), String(f.price), local(f.href,url), f.availability === "available");
       card.sourceVariantId = f.variantId;
       if (!/^(normal|nonfoil|foil|etched|etched foil)$/i.test(f.label)) card.unmatchedReason = "Unverified Warhold finish";
+      card.sourceTitle = `${c.name} ${f.label}`;
       card.treatment = extractTreatment(c.name);
       offers.push(card);
     }

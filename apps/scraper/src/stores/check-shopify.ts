@@ -8,13 +8,19 @@ import {
   PRODUCTS_QUERY, storefrontUrl, type CollectionResponse, type StorefrontResponse,
 } from "./shopify-graphql.js";
 import { mapProduct } from "./shopify.js";
+import { mapWithConcurrency } from "../lib/utils.js";
+import { sql } from "drizzle-orm";
+import { db } from "../lib/db.js";
+import { findPublishedFinishConflicts, type PublishedFinish } from "./finish-audit.js";
+import type { ScrapedCard } from "@mtg-au/shared";
 import { STORE_REGISTRY } from "./stores.config.js";
 
 async function main() {
   const secretLair = process.argv.includes("--secret-lair");
-  const ids = process.argv.slice(2).filter((arg) => arg !== "--secret-lair");
-  const stores = STORE_REGISTRY.filter((store) => ids.includes(store.id) && store.shopify);
-  if (!ids.length || stores.length !== new Set(ids).size) {
+  const all = process.argv.includes("--all");
+  const ids = process.argv.slice(2).filter((arg) => arg !== "--secret-lair" && arg !== "--all");
+  const stores = STORE_REGISTRY.filter((store) => (all ? store.scraperEnabled : ids.includes(store.id)) && store.shopify);
+  if (!all && (!ids.length || stores.length !== new Set(ids).size)) {
     throw new Error("Supply one or more registered Shopify store IDs");
   }
   const matcher = new CardMatcher();
@@ -26,7 +32,7 @@ async function main() {
     await matcher.build();
   }
 
-  for (const store of stores) {
+  await mapWithConcurrency(stores, 3, async (store) => {
     let legacyMatched = 0, strictMatched = 0, legacyOnly = 0, changedPrinting = 0;
     const config = { id: store.id, baseUrl: store.baseUrl, ...store.shopify! };
     const start = performance.now();
@@ -40,6 +46,7 @@ async function main() {
       const seen = new Set<number>();
       let variants = 0, matched = 0, unmatched = 0, inStockMatched = 0;
       const examples: object[] = [];
+      const offers: ScrapedCard[] = [];
       for (const scope of scopes) {
         if (seen.size) await new Promise((resolve) => setTimeout(resolve, 1_000));
         const response = await fetch(storefrontUrl(config.baseUrl), {
@@ -62,6 +69,7 @@ async function main() {
           seen.add(product.id);
           variants += product.variants.length;
           for (const card of mapProduct(product, config)) {
+            offers.push(card);
             const legacy = matcher.match(card, false);
             const strict = matchSourceCard(matcher, card, true);
             if (legacy.printingId) legacyMatched++;
@@ -82,14 +90,21 @@ async function main() {
           }
         }
       }
-      console.log(JSON.stringify({ store: store.id, products: seen.size, variants, rejected: variants - matched - unmatched, matched, unmatched,
+      const urls = [...new Set(offers.map((o) => o.sourceUrl.split("?")[0]))];
+      const published = urls.length ? await db.execute<PublishedFinish>(sql`
+        SELECT sp.url,sp.price_aud AS price,sp.in_stock AS "inStock",sp.condition,p.finish
+        FROM store_prices sp JOIN printings p ON p.id=sp.printing_id
+        WHERE sp.store_id=${store.id} AND split_part(sp.url,'?',1)=ANY(ARRAY[${sql.join(urls.map((u) => sql`${u}`),sql`, `)}]::text[])
+      `) : [];
+      const conflicts = findPublishedFinishConflicts(offers,published);
+      console.log(JSON.stringify({ legacyFinishConflicts: conflicts.length, conflicts: conflicts.slice(0,4), store: store.id, products: seen.size, variants, rejected: variants - matched - unmatched, matched, unmatched,
         inStockMatched, legacyMatched, strictMatched, legacyOnly, changedPrinting,
         seconds: Number(((performance.now() - start) / 1000).toFixed(2)), examples }));
     } catch (error) {
       console.error(JSON.stringify({ store: store.id, error: String(error) }));
       process.exitCode = 1;
     }
-  }
+  });
 }
 
 main().then(() => process.exit(process.exitCode ?? 0)).catch((error) => {

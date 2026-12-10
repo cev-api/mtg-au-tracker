@@ -11,6 +11,7 @@ import { BuyLink } from "@/app/BuyLink";
 import { HeartIcon } from "@/app/HeartIcon";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
 import { getVariantTags, variantBadge, VARIANT_LABELS, VARIANT_ORDER, type VariantTag } from "@/lib/variant-utils";
+import { compareListings, type ListingStock } from "@/lib/listing-stock";
 
 type SortBy = "price_asc" | "price_desc" | "total_asc" | "total_desc" | "newest" | "oldest";
 
@@ -20,7 +21,7 @@ const STOCK_OPTIONS = [
   { value: "all", label: "All listings" },
 ] as const;
 
-type Stock = (typeof STOCK_OPTIONS)[number]["value"];
+type Stock = ListingStock;
 
 const SORT_LABELS: Record<SortBy, string> = {
   price_asc: "Price: Low → High",
@@ -82,7 +83,7 @@ function WantListButton({
             isFoil: row.printing.isFoil,
             finish: row.printing.finish,
             borderColor: row.printing.borderColor,
-            frameEffects: row.printing.frameEffects,
+            frameEffects: row.printing.frameEffects, promoTypes: row.printing.promoTypes,
             storeId: row.storeId,
             storeName: row.displayName,
             priceAud: row.priceAud,
@@ -247,7 +248,7 @@ export function PricesTable({
         });
       }
     }
-    return flat.sort((a, b) => {
+    const compare = (a: Row, b: Row) => {
       const totalA = a.priceAud + (a.shippingAud ?? 0);
       const totalB = b.priceAud + (b.shippingAud ?? 0);
       switch (sortBy) {
@@ -258,7 +259,12 @@ export function PricesTable({
         case "newest":       return String(b.printing.releasedAt ?? "").localeCompare(String(a.printing.releasedAt ?? ""));
         case "oldest":       return String(a.printing.releasedAt ?? "").localeCompare(String(b.printing.releasedAt ?? ""));
       }
-    });
+    };
+    // Showing every stock state must not let an unavailable bargain outrank the copy
+    // someone can actually buy; the chosen price order still applies inside each group.
+    return stock === "all"
+      ? flat.sort((a, b) => compareListings(a, b, compare))
+      : flat.sort(compare);
   }, [printings, language, stock, selectedVariants, selectedStores, selectedSets, sortBy]);
 
   // When filters change, update the displayed image to the first visible printing
@@ -285,6 +291,7 @@ export function PricesTable({
   const totalPages = Math.ceil(rows.length / PAGE_SIZE);
   const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const storeCount = new Set(rows.map((row) => row.storeId)).size;
+  const inStockCount = rows.filter((row) => row.inStock).length;
   const stockLabel = STOCK_OPTIONS.find((option) => option.value === stock)?.label ?? "In stock";
 
   // Build variant chip label
@@ -393,6 +400,12 @@ export function PricesTable({
           <span className="font-semibold text-accent-light">{rows.length}</span> {rows.length === 1 ? "listing" : "listings"}
           {" from "}
           <span className="font-semibold text-accent-light">{storeCount}</span> {storeCount === 1 ? "store" : "stores"}
+          {stock === "all" && inStockCount !== rows.length && (
+            <>
+              {" · "}
+              <span className="font-semibold text-green-400">{inStockCount}</span> in stock
+            </>
+          )}
         </p>
       )}
 

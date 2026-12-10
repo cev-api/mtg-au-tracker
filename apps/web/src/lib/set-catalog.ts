@@ -187,6 +187,7 @@ export type SetCardOffer = {
   finish: "nonfoil" | "foil" | "etched";
   borderColor: string | null;
   frameEffects: string[];
+  promoTypes?: string[];
   condition: string | null;
   shippingAud: string | null;
   storeId: string | null;
@@ -227,7 +228,7 @@ export async function getSetCardOffers(code: string, collectorNumbers: string[],
       CASE WHEN offer.seller_name IS NOT NULL
         THEN offer.seller_name || ' (via ' || s.name || ')'
         ELSE s.name END AS "storeName", offer.price_aud AS price, offer.url,
-      p.rarity, p.is_foil AS "isFoil", p.finish, p.border_color AS "borderColor", p.frame_effects AS "frameEffects",
+      p.rarity, p.is_foil AS "isFoil", p.finish, p.border_color AS "borderColor", p.frame_effects AS "frameEffects", p.promo_types AS "promoTypes",
       offer.condition, offer.shipping_aud AS "shippingAud",
       -- Same "+N more stores" the search tiles show, for the printing this row displays.
       (SELECT count(DISTINCT l2.retailer_key)::int FROM card_listings l2

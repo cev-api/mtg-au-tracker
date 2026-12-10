@@ -90,6 +90,21 @@ export const DELISTED_LISTING_RETENTION_DAYS = positiveIntEnv("DELISTED_LISTING_
 /** Bounds the derived exact-printing history table, including foil and etched finishes. */
 export const PRINTING_DAILY_RETENTION_DAYS = positiveIntEnv("PRINTING_DAILY_RETENTION_DAYS", 90);
 
+/**
+ * How many days of raw price_history to keep.
+ *
+ * This is the only table that grows without bound. Every in-stock offer writes one
+ * row per day — production adds ~1.0–1.5M rows (~200MB with indexes) a day, so the
+ * 20GB VPS disk fills in weeks and a year would be ~70GB.
+ *
+ * Nothing the site renders reads it: the card chart uses set_card_daily,
+ * printing_price_daily and market_daily, which are derived from here and retained
+ * longer. What the window really bounds is how far back a rebuild of those caches
+ * can reach — truncating set_card_daily and re-running only restores what is still
+ * in raw history. 21 days matches what the disk can hold, not a product decision.
+ */
+export const PRICE_HISTORY_RETENTION_DAYS = positiveIntEnv("PRICE_HISTORY_RETENTION_DAYS", 21);
+
 // ── Batch processing ─────────────────────────────────────────────────────────
 
 /** Shared batch size for all DB bulk inserts (store prices, history, printings) */
@@ -174,7 +189,37 @@ export const HTTP_RETRY_BACKOFF_MS = [2_000, 6_000];
 
 // ── MTG Mate ─────────────────────────────────────────────────────────────────
 
-export const MTGMATE_CONCURRENCY = 3;
+/**
+ * Set-data probes in flight.
+ *
+ * One, not three. Cloudflare sits in front of mtgmate.com.au and challenges bursts
+ * of page loads: three concurrent navigations tripped it every couple of minutes and
+ * each challenge failed a whole set, while a single sequential stream of the same
+ * requests ran clean.
+ */
+export const MTGMATE_CONCURRENCY = 1;
+
+/**
+ * Gap between MTG Mate set-data probes.
+ *
+ * Cloudflare's budget here is tight and measured, not guessed: after a quiet period,
+ * 22 consecutive probes at 4s spacing succeeded 22/22, while the same probes at
+ * 0.5s were challenged within a couple of minutes and then the whole IP stayed
+ * blocked for several more. 690 sets at this spacing is ~45 minutes, which fits
+ * comfortably in the medium lane.
+ */
+export const MTGMATE_REQUEST_DELAY_MS = positiveIntEnv("MTGMATE_REQUEST_DELAY_MS", 4000);
+
+/**
+ * Pause after consecutive challenge failures.
+ *
+ * A challenge is not a per-request coin flip — once it starts, every request is
+ * refused for a while. Continuing to probe spends the recovery window and delays
+ * it further, so the scraper stops asking and waits for the penalty to lapse.
+ */
+export const MTGMATE_CHALLENGE_COOLDOWN_MS = positiveIntEnv("MTGMATE_CHALLENGE_COOLDOWN_MS", 300_000);
+/** Consecutive failed sets that trigger the cooldown above. */
+export const MTGMATE_COOLDOWN_AFTER_FAILURES = positiveIntEnv("MTGMATE_COOLDOWN_AFTER_FAILURES", 3);
 
 /** Days between full re-probes of every set code (vs. only those known to be valid). */
 export const MTGMATE_FULL_SCAN_DAYS = positiveIntEnv("MTGMATE_FULL_SCAN_DAYS", 7);

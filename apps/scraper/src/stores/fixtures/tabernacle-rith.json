@@ -1,0 +1,151 @@
+{
+  "id": 1937739644991,
+  "title": "Rith, the Awakener [Invasion]",
+  "handle": "mtg-rith-the-awakenerinvasion",
+  "tags": [
+    "Commander",
+    "Creature",
+    "Duel",
+    "Foil",
+    "Green",
+    "Invasion",
+    "Legacy",
+    "Legendary",
+    "NonFoil",
+    "Normal",
+    "Rare",
+    "Red",
+    "Vintage",
+    "White"
+  ],
+  "product_type": "Magic Single",
+  "options": [
+    {
+      "name": "Title",
+      "values": [
+        "Near Mint",
+        "Near Mint Foil",
+        "Lightly Played",
+        "Lightly Played Foil",
+        "Moderately Played",
+        "Moderately Played Foil",
+        "Heavily Played",
+        "Heavily Played Foil",
+        "Damaged",
+        "Damaged Foil"
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": 15579820032063,
+      "title": "Near Mint",
+      "sku": "MTG-23209-NF-0",
+      "available": true,
+      "option1": "Near Mint",
+      "option2": null,
+      "option3": null,
+      "price": "3.50",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579820916799,
+      "title": "Near Mint Foil",
+      "sku": "undefined-F-0",
+      "available": false,
+      "option1": "Near Mint Foil",
+      "option2": null,
+      "option3": null,
+      "price": "206.00",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579820130367,
+      "title": "Lightly Played",
+      "sku": "MTG-23209-NF-1",
+      "available": false,
+      "option1": "Lightly Played",
+      "option2": null,
+      "option3": null,
+      "price": "3.50",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579821244479,
+      "title": "Lightly Played Foil",
+      "sku": "undefined-F-1",
+      "available": false,
+      "option1": "Lightly Played Foil",
+      "option2": null,
+      "option3": null,
+      "price": "185.50",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579820294207,
+      "title": "Moderately Played",
+      "sku": "MTG-23209-NF-2",
+      "available": false,
+      "option1": "Moderately Played",
+      "option2": null,
+      "option3": null,
+      "price": "3.00",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579821539391,
+      "title": "Moderately Played Foil",
+      "sku": "undefined-F-2",
+      "available": false,
+      "option1": "Moderately Played Foil",
+      "option2": null,
+      "option3": null,
+      "price": "165.00",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579820458047,
+      "title": "Heavily Played",
+      "sku": "MTG-23209-NF-3",
+      "available": false,
+      "option1": "Heavily Played",
+      "option2": null,
+      "option3": null,
+      "price": "2.50",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579821768767,
+      "title": "Heavily Played Foil",
+      "sku": "undefined-F-3",
+      "available": false,
+      "option1": "Heavily Played Foil",
+      "option2": null,
+      "option3": null,
+      "price": "134.00",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579820654655,
+      "title": "Damaged",
+      "sku": "MTG-23209-NF-4",
+      "available": false,
+      "option1": "Damaged",
+      "option2": null,
+      "option3": null,
+      "price": "2.00",
+      "inventory_quantity": 0
+    },
+    {
+      "id": 15579822129215,
+      "title": "Damaged Foil",
+      "sku": "undefined-F-4",
+      "available": false,
+      "option1": "Damaged Foil",
+      "option2": null,
+      "option3": null,
+      "price": "103.00",
+      "inventory_quantity": 0
+    }
+  ]
+}

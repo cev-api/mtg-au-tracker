@@ -1,5 +1,5 @@
 export type { ScrapedCard, StoreScraper } from "./types/scraper.js";
-export { normalizeName, stripVariant, levenshteinDistance, normalizeSetName, extractTreatment } from "./utils/matching.js";
+export { parseFinishLabel, isSurgeFoil, normalizeName, stripVariant, levenshteinDistance, normalizeSetName, extractTreatment } from "./utils/matching.js";
 export { normaliseCondition, isKnownCondition, CARD_CONDITIONS, type CardCondition } from "./utils/condition.js";
 export { createLogger } from "./utils/logger.js";
 export { audCents, centsToAud } from "./utils/money.js";

@@ -43,7 +43,7 @@ type SkipReason = "art" | "token" | "language" | "unrecognised";
 type CardIdentity = Pick<ScrapedCard, "rawName" | "setCode" | "setName" | "collectorNumber">;
 
 type ParsedTitle =
-  | (CardIdentity & Pick<ScrapedCard, "condition" | "isFoil" | "finish" | "treatment">)
+  | (CardIdentity & Pick<ScrapedCard, "condition" | "isFoil" | "finish" | "treatment" | "sourceTitle">)
   | { skip: SkipReason };
 
 type ListedProduct =
@@ -106,6 +106,7 @@ export function parseTitle(title: string): ParsedTitle {
 
   return {
     ...identity,
+    sourceTitle: title,
     condition: groups.map(normaliseCondition).find(isKnownCondition) ?? "NM",
     isFoil: finish !== "nonfoil",
     finish,

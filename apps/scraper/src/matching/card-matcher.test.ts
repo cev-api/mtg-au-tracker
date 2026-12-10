@@ -1,12 +1,10 @@
 import type { ScrapedCard } from "@mtg-au/shared";
 import { describe, it, expect, beforeEach } from "vitest";
 import { CardMatcher } from "./card-matcher.js";
-
 // ─── Fixture data ─────────────────────────────────────────────────────────────
 //
 // A minimal in-memory card catalogue used across all tests.
 // Real Scryfall IDs are not required — we only test matching logic.
-
 const LIGHTNING_BOLT_M10_NF = {
   id: "lb-m10-nf",
   setCode: "m10",
@@ -70,7 +68,6 @@ const DELVER_ISD_F = {
   isFoil: true,
   cardName: "Delver of Secrets // Insectile Aberration",
 };
-
 const ALL_ENTRIES = [
   LIGHTNING_BOLT_M10_NF,
   LIGHTNING_BOLT_M10_F,
@@ -80,18 +77,13 @@ const ALL_ENTRIES = [
   DELVER_ISD_NF,
   DELVER_ISD_F,
 ];
-
 // ─── Setup ────────────────────────────────────────────────────────────────────
-
 let matcher: CardMatcher;
-
 beforeEach(() => {
   matcher = new CardMatcher();
   matcher.buildForTesting(ALL_ENTRIES);
 });
-
 // ─── Level 0 — set + collector + foil ─────────────────────────────────────────
-
 describe("Level 0 — set_collector", () => {
   it("requires exact identifiers for strict stores and refuses mismatched finish or Scryfall ID", () => {
     const card = {
@@ -106,7 +98,6 @@ describe("Level 0 — set_collector", () => {
     expect(matcher.match({ ...card, finish: "etched" }, true).printingId).toBeNull();
     expect(matcher.match({ ...card, scryfallId: "incorrect-id" }, true).printingId).toBeNull();
   });
-
   it("matches nonfoil via set+collector+foil", () => {
     const result = matcher.match({
       rawName: "Lightning Bolt",
@@ -124,7 +115,6 @@ describe("Level 0 — set_collector", () => {
     expect(result.printingId).toBe("lb-m10-nf");
     expect(result.confidence).toBe(1.0);
   });
-
   it("matches foil via set+collector+foil", () => {
     const result = matcher.match({
       rawName: "Lightning Bolt",
@@ -141,7 +131,6 @@ describe("Level 0 — set_collector", () => {
     expect(result.matchType).toBe("set_collector");
     expect(result.printingId).toBe("lb-m10-f");
   });
-
   it("rejects a listing when its collector number does not identify the printing", () => {
     const result = matcher.match({
       rawName: "Lightning Bolt",
@@ -157,7 +146,6 @@ describe("Level 0 — set_collector", () => {
     }, true);
     expect(result.matchType).toBe("unmatched");
   });
-
   // Raptor listed "Strike It Rich (Retro Frame) 12 Foil Uncommon Modern Horizons 2 NM/M";
   // MH2 #12 is Esper Sentinel. The collector number must not win over the name.
   describe("name cross-check", () => {
@@ -173,11 +161,9 @@ describe("Level 0 — set_collector", () => {
       price: "12.00", priceType: "sell" as const, condition: "NM",
       inStock: true, sourceUrl: "https://example.com", setName: null,
     };
-
     beforeEach(() => {
       matcher.buildForTesting([ESPER_SENTINEL_MH2_F, STRIKE_IT_RICH_MH2_F]);
     });
-
     it("rejects a set+collector hit whose name is a different card", () => {
       const result = matcher.match({
         ...base, rawName: "Strike It Rich", setCode: "mh2", collectorNumber: "12", isFoil: true,
@@ -185,18 +171,22 @@ describe("Level 0 — set_collector", () => {
       expect(result.printingId).toBe("sir-mh2-f");
       expect(result.matchType).not.toBe("set_collector");
     });
-
     // Flavour-name-only titles ("Godzilla, King of the Monsters" for Zilortha) name no
-    // card in the index, so the collector number is the only evidence left.
-    it("keeps a disputed hit when the name identifies no other card", () => {
+    // card in the index, so the collector number is the only evidence left — but only
+    // when the printing records that printed name as its flavor name.
+    it("keeps a disputed hit only for a printing that carries the printed name", () => {
       const result = matcher.match({
         ...base, rawName: "Sentinel of Esper, the Watcher", setCode: "mh2", collectorNumber: "12", isFoil: true,
       });
-      expect(result.printingId).toBe("esper-mh2-f");
-      expect(result.matchType).toBe("set_collector");
-      expect(result.confidence).toBeLessThan(1);
+      expect(result.printingId).toBeNull();
+      const reskin = new CardMatcher();
+      reskin.buildForTesting([{ ...ESPER_SENTINEL_MH2_F, flavorName: "Sentinel of Esper, the Watcher" }]);
+      const viaFlavor = reskin.match({
+        ...base, rawName: "Sentinel of Esper, the Watcher", setCode: "mh2", collectorNumber: "12", isFoil: true,
+      });
+      expect(viaFlavor.printingId).toBe("esper-mh2-f");
+      expect(viaFlavor.matchType).toBe("set_collector");
     });
-
     it("still accepts a hit with a small typo in the name", () => {
       const result = matcher.match({
         ...base, rawName: "Esper Sentinal", setCode: "mh2", collectorNumber: "12", isFoil: true,
@@ -204,7 +194,6 @@ describe("Level 0 — set_collector", () => {
       expect(result.matchType).toBe("set_collector");
       expect(result.printingId).toBe("esper-mh2-f");
     });
-
     it("accepts a hit whose listing prefixes a flavour name to the real name", () => {
       const result = matcher.match({
         ...base, rawName: "Sentinel of Esper, the Watcher Esper Sentinel", setCode: "mh2", collectorNumber: "12", isFoil: true,
@@ -212,7 +201,6 @@ describe("Level 0 — set_collector", () => {
       expect(result.matchType).toBe("set_collector");
       expect(result.printingId).toBe("esper-mh2-f");
     });
-
     it("ignores 'foil' injected into the listing name", () => {
       const result = matcher.match({
         ...base, rawName: "Esper Foil Sentinel", setCode: "mh2", collectorNumber: "12", isFoil: true,
@@ -220,7 +208,6 @@ describe("Level 0 — set_collector", () => {
       expect(result.matchType).toBe("set_collector");
       expect(result.printingId).toBe("esper-mh2-f");
     });
-
     it("accepts a DFC hit listed by front face only", () => {
       const result = matcher.match({
         ...base, rawName: "Delver of Secrets", setCode: "isd", collectorNumber: "51", isFoil: false,
@@ -228,7 +215,6 @@ describe("Level 0 — set_collector", () => {
       expect(result.matchType).toBe("set_collector");
       expect(result.printingId).toBe("delver-isd-nf");
     });
-
     it("accepts a DFC hit listed by full name", () => {
       const result = matcher.match({
         ...base, rawName: "Delver of Secrets // Insectile Aberration", setCode: "isd", collectorNumber: "51", isFoil: false,
@@ -238,9 +224,7 @@ describe("Level 0 — set_collector", () => {
     });
   });
 });
-
 // ─── Level 1 — exact (name + set + foil) ──────────────────────────────────────
-
 describe("Level 1 — exact", () => {
   it("leaves same-set artwork unmatched when no treatment distinguishes it", () => {
     const result = matcher.match({
@@ -257,7 +241,6 @@ describe("Level 1 — exact", () => {
     }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
-
   it("resolves set from set name index when setCode not provided", () => {
     const result = matcher.match({
       rawName: "Lightning Bolt",
@@ -277,9 +260,7 @@ describe("Level 1 — exact", () => {
     expect(result.confidence).toBe(1.0);
   });
 });
-
 // ─── Level 2 — name + foil ────────────────────────────────────────────────────
-
 describe("Level 2 — name_foil", () => {
   it("matches single foil candidate across all sets at confidence 0.85", () => {
     // Only one foil Lightning Bolt in our index (m10)
@@ -299,7 +280,6 @@ describe("Level 2 — name_foil", () => {
     expect(result.printingId).toBe("lb-m10-f");
     expect(result.confidence).toBe(0.85);
   });
-
   it("leaves multiple foil reprints unmatched when the set is missing", () => {
     const matcher2 = new CardMatcher();
     matcher2.buildForTesting([
@@ -321,9 +301,7 @@ describe("Level 2 — name_foil", () => {
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 });
-
 // ─── Level 3 — name only ──────────────────────────────────────────────────────
-
 describe("Level 3 — name_only", () => {
   it("does not pick an arbitrary nonfoil reprint by name", () => {
     const result = matcher.match({
@@ -340,7 +318,6 @@ describe("Level 3 — name_only", () => {
     }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
-
   it("rejects a foil listing if only nonfoil printings exist", () => {
     const result = matcher.match({
       rawName: "Tarmogoyf",
@@ -357,9 +334,7 @@ describe("Level 3 — name_only", () => {
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null }); // multiple nonfoil tarmogoyf candidates
   });
 });
-
 // ─── Level 4 — front-face DFC ─────────────────────────────────────────────────
-
 describe("Level 4 — front_face", () => {
   it("matches DFC by front face name alone at confidence 0.85 when single printing", () => {
     const singleMatcher = new CardMatcher();
@@ -380,7 +355,6 @@ describe("Level 4 — front_face", () => {
     expect(result.printingId).toBe("delver-isd-nf");
     expect(result.confidence).toBe(0.85);
   });
-
   it("narrows to correct printing via finish when both foil and nonfoil DFC exist", () => {
     // ALL_ENTRIES has DELVER_ISD_NF and DELVER_ISD_F.
     // Finish narrowing resolves to 1 → confidence 0.85.
@@ -400,7 +374,6 @@ describe("Level 4 — front_face", () => {
     expect(result.printingId).toBe("delver-isd-nf");
     expect(result.confidence).toBe(0.85);
   });
-
   it("prefers foil DFC when isFoil matches", () => {
     const result = matcher.match({
       rawName: "Delver of Secrets",
@@ -417,7 +390,6 @@ describe("Level 4 — front_face", () => {
     expect(result.matchType).toBe("front_face");
     expect(result.printingId).toBe("delver-isd-f");
   });
-
   it("leaves same-name front faces unmatched when multiple variants remain", () => {
     const matcher2 = new CardMatcher();
     matcher2.buildForTesting([
@@ -439,9 +411,7 @@ describe("Level 4 — front_face", () => {
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
 });
-
 // ─── Level 5 — fuzzy ──────────────────────────────────────────────────────────
-
 describe("Level 5 — fuzzy", () => {
   it("matches at confidence 0.8 for 1 typo", () => {
     const result = matcher.match({
@@ -459,7 +429,6 @@ describe("Level 5 — fuzzy", () => {
     expect(result.matchType).toBe("fuzzy");
     expect(result.confidence).toBeCloseTo(0.8);
   });
-
   it("matches at confidence 0.6 for 2 typos", () => {
     const result = matcher.match({
       rawName: "Lghtning Blt",   // two missing characters
@@ -477,9 +446,7 @@ describe("Level 5 — fuzzy", () => {
     expect(result.confidence).toBeCloseTo(0.6);
   });
 });
-
 // ─── Level 6 — unmatched ──────────────────────────────────────────────────────
-
 describe("Level 6 — unmatched", () => {
   it("returns unmatched for a completely unknown card name", () => {
     const result = matcher.match({
@@ -498,14 +465,12 @@ describe("Level 6 — unmatched", () => {
     expect(result.printingId).toBeNull();
     expect(result.confidence).toBe(0);
   });
-
   // Art Series cards aren't imported from Scryfall, so any name match is the real card.
   describe("art cards", () => {
     const listing = {
       setCode: null, collectorNumber: null, isFoil: false, price: "0.50", priceType: "sell" as const,
       condition: "NM", inStock: true, sourceUrl: "https://example.com",
     };
-
     it.each([
       ["name", { rawName: "Lightning Bolt (Art Series)", setName: null }],
       ["set name", { rawName: "Lightning Bolt", setName: "Art Series: Magic 2010" }],
@@ -517,9 +482,7 @@ describe("Level 6 — unmatched", () => {
     });
   });
 });
-
 // ─── Treatment filtering ──────────────────────────────────────────────────────
-
 describe("treatment filtering", () => {
   it("does not prefer standard art when another printing also fits", () => {
     const result = matcher.match({
@@ -536,7 +499,6 @@ describe("treatment filtering", () => {
     }, true);
     expect(result).toMatchObject({ matchType: "unmatched", printingId: null });
   });
-
   it("filters to borderless via treatment field, confidence 1.0", () => {
     const result = matcher.match({
       rawName: "Tarmogoyf",
@@ -554,7 +516,6 @@ describe("treatment filtering", () => {
     expect(result.printingId).toBe("tgoyf-fst-brd"); // borderColor: "borderless"
     expect(result.confidence).toBe(1.0); // set + treatment narrowed to 1
   });
-
   it("filters to borderless via treatment field", () => {
     const result = matcher.match({
       rawName: "Tarmogoyf",
@@ -572,7 +533,6 @@ describe("treatment filtering", () => {
     expect(result.printingId).toBe("tgoyf-fst-brd");
     expect(result.confidence).toBe(1.0);
   });
-
   it("handles showcase treatment via frameEffects", () => {
     const matcher2 = new CardMatcher();
     matcher2.buildForTesting([
@@ -595,7 +555,6 @@ describe("treatment filtering", () => {
     expect(result.printingId).toBe("card-showcase");
     expect(result.confidence).toBe(1.0);
   });
-
   it("handles extendedart treatment via frameEffects", () => {
     const matcher2 = new CardMatcher();
     matcher2.buildForTesting([
@@ -618,7 +577,6 @@ describe("treatment filtering", () => {
     expect(result.printingId).toBe("card-ea");
     expect(result.confidence).toBe(1.0);
   });
-
   it("rejects a treatment that disagrees with all matching printings", () => {
     const result = matcher.match({
       rawName: "Tarmogoyf",
@@ -637,7 +595,6 @@ describe("treatment filtering", () => {
   });
 });
 
-
 describe("localized listings without collector numbers", () => {
   const card: ScrapedCard = { rawName: "Crop Rotation", setName: "Mystical Archive", setCode: null, collectorNumber: null,
     language: "ja", finish: "nonfoil", isFoil: false, condition: "NM", price: "33.17", priceType: "sell", inStock: true, sourceUrl: "https://example.test" };
@@ -651,7 +608,6 @@ describe("localized listings without collector numbers", () => {
     m.buildForTesting([{ ...entry, language: "en" }]);
     expect(m.match(card).printingId).toBeNull();
   });
-
   it("requires the declared special treatment when several Japanese foils share a name", () => {
     const matcher = new CardMatcher();
     const entry = { cardName: "Crop Rotation", setCode: "soa", setName: "Mystical Archive", isFoil: true, language: "ja" };
@@ -665,7 +621,6 @@ describe("localized listings without collector numbers", () => {
     expect(matcher.match({ ...foil, collectorNumber: "116", treatment: "silverscroll" }).printingId).toBeNull();
   });
 });
-
 describe("matching policy scope", () => {
   const listing: ScrapedCard = { rawName: "Tarmogoyf", setCode: "fst", setName: null, collectorNumber: null,
     isFoil: false, price: "1", priceType: "sell", condition: "NM", inStock: true, sourceUrl: "https://example.test" };
@@ -681,7 +636,6 @@ describe("matching policy scope", () => {
     expect(matcher.match({ ...listing, language: "ja" }).printingId).toBeNull();
   });
 });
-
 // ─── An unknown set code must not resolve across sets ─────────────────────────
 //
 // A reskin set reprints a card under a new printed name while keeping the oracle
@@ -689,7 +643,6 @@ describe("matching policy scope", () => {
 // names a set we cannot resolve (its own promo abbreviation, say) used to be
 // matched by taking the first candidate — the lowest collector number — which put
 // a Throne of Eldraine promo's price on a Star Trek reprint. This is that case.
-
 describe("unknown set code", () => {
   const KENRITH_ELD_303 = {
     id: "ken-eld-303", setCode: "eld", setName: "Throne of Eldraine", collectorNumber: "303",
@@ -704,18 +657,15 @@ describe("unknown set code", () => {
     cardName: "Kenrith, the Returned King",
   };
   const KENRITH_SDS_3_F = { ...KENRITH_SDS_3, id: "ken-sds-3-f", isFoil: true, finish: "foil" as const };
-
   const listing = {
     rawName: "Kenrith, the Returned King", setName: null, price: "3.40", priceType: "sell" as const,
     condition: "NM", inStock: true, sourceUrl: "https://shuffled.test/p",
   };
-
   let kenrith: CardMatcher;
   beforeEach(() => {
     kenrith = new CardMatcher();
     kenrith.buildForTesting([KENRITH_ELD_303, KENRITH_ELD_303_F, KENRITH_SDS_3, KENRITH_SDS_3_F]);
   });
-
   it("resolves by the printed collector number instead of another set's printing", () => {
     // "BABP" is the store's name for the Buy-a-Box promo; Scryfall files it as eld #303.
     const result = kenrith.match({ ...listing, setCode: "babp", collectorNumber: "303", finish: "foil", isFoil: true });
@@ -723,13 +673,11 @@ describe("unknown set code", () => {
     expect(kenrith.match({ ...listing, setCode: "peld", collectorNumber: "303", finish: "nonfoil", isFoil: false }))
       .toMatchObject({ printingId: "ken-eld-303" });
   });
-
   it("refuses when the unknown set supplies no collector to disambiguate it", () => {
     // Previously this returned the lowest collector number — the Star Trek reprint.
     const result = kenrith.match({ ...listing, setCode: "babp", collectorNumber: null, finish: "foil", isFoil: true });
     expect(result).toMatchObject({ printingId: null, matchType: "unmatched" });
   });
-
   it("still resolves a known set with a collector the set does not contain", () => {
     // Legacy behaviour, deliberately kept: a known set pins the printing family, so a
     // store's own numbering slip is tolerated rather than dropping the listing.
@@ -738,7 +686,6 @@ describe("unknown set code", () => {
     expect(single.match({ ...listing, setCode: "eld", collectorNumber: "999", finish: "nonfoil", isFoil: false }).printingId)
       .toBe("ken-eld-303");
   });
-
   it("prefers the collector over an inferred treatment", () => {
     // "Full Art" in a title is marketing text; the printed number is better evidence.
     const swamp = new CardMatcher();
@@ -759,7 +706,6 @@ describe("unknown set code", () => {
 // old lookup fell through to name matching and priced the ~$100 card at the
 // common Swamp's cost. Set + collector + finish identify the printing on their
 // own, so the language is only allowed to narrow, never to hide.
-
 describe("language disagreement", () => {
   const swamp = (collector: string, language: string, id: string) => ({
     id, setCode: "one", setName: "Phyrexia: All Will Be One", collectorNumber: collector,
@@ -770,7 +716,6 @@ describe("language disagreement", () => {
     isFoil: true, treatment: "fullart", price: "35.00", priceType: "sell" as const,
     condition: "NM", inStock: true, sourceUrl: "https://x.test",
   };
-
   it("matches the uniquely identified printing when the store says English", () => {
     const m = new CardMatcher();
     m.buildForTesting([swamp("264", "en", "sw-264-f"), swamp("367", "ph", "sw-367-f"), swamp("274", "en", "sw-274-f")]);
@@ -778,24 +723,174 @@ describe("language disagreement", () => {
     // finish identify it, so the label must not hide it.
     expect(m.match({ ...listing, language: "en" }).printingId).toBe("sw-367-f");
   });
-
   it("still refuses when two language variants share set, collector and finish", () => {
     // Then the language is the only thing that can decide it, and the store's is wrong.
     const m = new CardMatcher();
     m.buildForTesting([swamp("367", "ph", "sw-367-ph"), swamp("367", "en", "sw-367-en")]);
     expect(m.match({ ...listing, language: "ja" }).printingId).toBeNull();
   });
-
   it("keeps a real language match ahead of the language-free fallback", () => {
     const m = new CardMatcher();
     m.buildForTesting([swamp("367", "en", "sw-367-en"), swamp("9", "ph", "sw-9-ph")]);
     expect(m.match({ ...listing, collectorNumber: "367", language: "en" }).printingId).toBe("sw-367-en");
   });
-
   it("does not let an inferred treatment reject the collector's printing", () => {
     // "Full Art" in a title is marketing text; #367 is what the store printed.
     const m = new CardMatcher();
     m.buildForTesting([swamp("264", "en", "sw-264-f"), swamp("367", "ph", "sw-367-f")]);
     expect(m.match({ ...listing, treatment: "showcase" }).printingId).toBe("sw-367-f");
   });
+});
+describe("Surge Foil identity across all matching paths", () => {
+  const regular = { id: "regular_foil", cardName: "Gleaming Splendor", setCode: "hob", setName: "The Hobbit",
+    collectorNumber: "239", isFoil: true, finish: "foil" as const, borderColor: "borderless" };
+  const surge = { ...regular, id: "surge_foil", collectorNumber: "275", promoTypes: ["surgefoil"] };
+  const card: ScrapedCard = { rawName: "Gleaming Splendor", setCode: "hob", setName: null,
+    collectorNumber: null, isFoil: true, finish: "foil", treatment: "borderless", condition: "NM",
+    price: "180.00", priceType: "sell", inStock: true, sourceUrl: "https://example.com/card" };
+  beforeEach(() => { matcher = new CardMatcher(); matcher.buildForTesting([regular, surge]); });
+  it.each([false, true])("separates traditional and surge with exact matching = %s", (exact) => {
+    expect(matcher.match(card, exact).printingId).toBe(regular.id);
+    expect(matcher.match({ ...card, sourceTitle: "Gleaming Splendor (Borderless Surge Foil)" }, exact).printingId).toBe(surge.id);
+  });
+  it.each([false, true])("rejects the live retailer's contradictory HOB-275 foil SKU, exact = %s", (exact) => {
+    expect(matcher.match({ ...card, collectorNumber: "275", sourceTitle: "Gleaming Splendor (Borderless) Near Mint Foil" }, exact).printingId).toBeNull();
+    expect(matcher.match({ ...card, collectorNumber: "239", sourceTitle: "Gleaming Splendor (Surge Foil)" }, exact).printingId).toBeNull();
+  });
+  it("cannot relax a language lookup into a different foil treatment", () => {
+    matcher = new CardMatcher();
+    matcher.buildForTesting([{ ...surge, language: "ph" }]);
+    expect(matcher.match({ ...card, collectorNumber: "275" }, true).printingId).toBeNull();
+  });
+  it("cannot use fuzzy fallback to cross foil treatments", () => {
+    matcher = new CardMatcher();
+    matcher.buildForTesting([surge]);
+    expect(matcher.match({ ...card, rawName: "Gleaming Splendorr" }).printingId).toBeNull();
+    expect(matcher.match({ ...card, rawName: "Gleaming Splendorr", sourceTitle: "Gleaming Splendor Surge Foil" }).printingId).toBe(surge.id);
+  });
+  it("cannot bypass the constraint through catalogue cleanup", () => {
+    expect(matcher.matchCatalogueName({ ...card, collectorNumber: "275", sourceNameCleanup: true }).printingId).toBeNull();
+  });
+  it("requires the source's Scryfall ID to agree with its foil label", () => {
+    expect(matcher.match({ ...card, scryfallId: "surge" }, true).printingId).toBeNull();
+    expect(matcher.match({ ...card, scryfallId: "surge", sourceTitle: "Gleaming Splendor Surgefoil" }, true).printingId).toBe(surge.id);
+  });
+});
+
+describe("hard finish constraints for every source", () => {
+  it.each([false,true])("never substitutes foil for nonfoil or vice versa, strict = %s", (strict) => {
+    const card: ScrapedCard = { rawName: "Rith, the Awakener", setCode: "inv", setName: null, collectorNumber: null,
+      isFoil: false, finish: "nonfoil", price: "3.50", priceType: "sell", condition: "NM", inStock: true, sourceUrl: "https://example.com" };
+    const m = new CardMatcher();
+    m.buildForTesting([{ id: "rith_foil", cardName: card.rawName, setCode: "inv", setName: "Invasion", collectorNumber: "267", isFoil: true }]);
+    expect(m.match(card, strict).printingId).toBeNull();
+    expect(m.match({ ...card, rawName: "Rith, the Awakenerr" }, strict).printingId).toBeNull();
+    expect(m.match({ ...card, collectorNumber: "267" }, strict).printingId).toBeNull();
+    expect(m.match({ ...card, finish: "foil", isFoil: true }, strict).printingId).toBe("rith_foil");
+    expect(m.match({ ...card, finish: "etched", isFoil: true }, strict).printingId).toBeNull();
+  });
+});
+
+// ─── Store category labels ────────────────────────────────────────────────────
+
+const RIDDLES_HOB_EA = { id: "riddles_hob", cardName: "Riddles in the Dark", setCode: "hob", setName: "The Hobbit",
+  collectorNumber: "292", isFoil: false, finish: "nonfoil" as const, frameEffects: ["extendedart"] };
+const RIDDLES_HOB_EA_F = { ...RIDDLES_HOB_EA, id: "riddles_hob_foil", isFoil: true, finish: "foil" as const };
+const RIDDLES_PSPL_EA = { id: "riddles_pspl", cardName: "Riddles in the Dark", setCode: "pspl", setName: "Spotlight Series",
+  collectorNumber: "12", isFoil: false, finish: "nonfoil" as const, frameEffects: ["extendedart"] };
+const FORGE_APC_F = { id: "forge_apc_foil", cardName: "Battlefield Forge", setCode: "apc", setName: "Apocalypse",
+  collectorNumber: "139", isFoil: true, finish: "foil" as const };
+const FORGE_TRC_SURGE = { id: "forge_trc_surge", cardName: "Battlefield Forge", setCode: "trc", setName: "Star Trek Commander",
+  collectorNumber: "514", isFoil: true, finish: "foil" as const, promoTypes: ["surgefoil"] };
+const AVACYN_2XM_F = { id: "avacyn_2xm_foil", cardName: "Avacyn, Angel of Hope", setCode: "2xm", setName: "Double Masters",
+  collectorNumber: "8", isFoil: true, finish: "foil" as const };
+const RISE_SLD_233 = { id: "rise_sld_233", cardName: "Rise of the Dark Realms", setCode: "sld", setName: "Secret Lair Drop",
+  collectorNumber: "233", isFoil: false, finish: "nonfoil" as const, borderColor: "borderless" };
+const ZILORTHA_IKO = { id: "zilortha_iko", cardName: "Zilortha, Strength Incarnate", setCode: "iko", setName: "Ikoria: Lair of Behemoths",
+  collectorNumber: "275", isFoil: false, finish: "nonfoil" as const, flavorName: "Godzilla, King of the Monsters" };
+
+const base = (fields: Partial<ScrapedCard>): ScrapedCard => ({ rawName: "Riddles in the Dark", price: "1.00",
+  priceType: "sell", condition: "NM", isFoil: false, inStock: true, sourceUrl: "https://example.com",
+  setCode: null, setName: null, collectorNumber: null, ...fields });
+
+describe("store category labels", () => {
+  const catalogue = [RIDDLES_HOB_EA, RIDDLES_HOB_EA_F, RIDDLES_PSPL_EA, FORGE_APC_F, FORGE_TRC_SURGE];
+  beforeEach(() => { matcher = new CardMatcher(); matcher.buildForTesting(catalogue); });
+
+  it("resolves a category's packaging qualifier to the parent set", () => {
+    const card = base({ rawName: "Riddles in the Dark", setName: "The Hobbit Variants", treatment: "extendedart" });
+    expect(matcher.match(card).printingId).toBe("riddles_hob");
+    expect(matcher.match({ ...card, finish: "foil", isFoil: true }).printingId).toBe("riddles_hob_foil");
+  });
+
+  it("does not let a surge foil category settle for an ordinary foil of another set", () => {
+    const card = base({ rawName: "Battlefield Forge", setName: "Star Trek Commander Variants", finish: "foil", isFoil: true,
+      sourceTitle: "Battlefield Forge - Surge Foil" });
+    expect(matcher.match(card).printingId).toBe("forge_trc_surge");
+    expect(matcher.match({ ...card, setName: null, sourceTitle: "Battlefield Forge - Foil" }).printingId).toBe("forge_apc_foil");
+  });
+
+  it("refuses to guess when an unknown category leaves more than one set", () => {
+    const m = new CardMatcher(); m.buildForTesting([LIGHTNING_BOLT_M10_NF, LIGHTNING_BOLT_M11_NF]);
+    const card = base({ rawName: "Lightning Bolt", setName: "Singles Bin", finish: "nonfoil" });
+    expect(m.match(card).printingId).toBeNull();
+    // With no set named at all the legacy best-effort path still applies.
+    expect(m.match({ ...card, setName: null }).printingId).not.toBeNull();
+  });
+});
+
+describe("contradictory collector numbers", () => {
+  it("does not price a token product as the card sharing its number", () => {
+    const m = new CardMatcher(); m.buildForTesting([AVACYN_2XM_F]);
+    const token = base({ rawName: "Beast Token // Thopter Token", setCode: "2xm", collectorNumber: "8", finish: "foil", isFoil: true });
+    expect(m.match(token).printingId).toBeNull();
+    expect(m.match(token, true).printingId).toBeNull();
+  });
+
+  it("does not price a store's wrong SKU beside a different card title", () => {
+    const m = new CardMatcher(); m.buildForTesting([RISE_SLD_233]);
+    const wrong = base({ rawName: "Ludevic, Necrogenius // Olag, Ludevic's Hubris", setCode: "sld", collectorNumber: "233" });
+    expect(m.match(wrong).printingId).toBeNull();
+    expect(m.match(wrong, true).printingId).toBeNull();
+  });
+
+  it("accepts a collector number for a reskin named by its printed flavor name", () => {
+    const m = new CardMatcher(); m.buildForTesting([ZILORTHA_IKO]);
+    const reskin = base({ rawName: "Godzilla, King of the Monsters", setCode: "iko", collectorNumber: "275" });
+    expect(m.match(reskin).printingId).toBe("zilortha_iko");
+    expect(m.match(reskin, true).printingId).toBe("zilortha_iko");
+  });
+});
+
+describe("catalogue set-name spellings", () => {
+  const dgm = { id: "dgm", cardName: "Legion Loyalist", setCode: "dgm", setName: "Dragon's Maze",
+    collectorNumber: "3", isFoil: false, finish: "nonfoil" as const };
+  const v14 = { id: "v14", cardName: "Exalted Angel", setCode: "v14", setName: "From the Vault: Annihilation",
+    collectorNumber: "1", isFoil: false, finish: "nonfoil" as const };
+  const msc = { id: "msc", cardName: "Loyal Retainers", setCode: "msc", setName: "Marvel Super Heroes Commander",
+    collectorNumber: "136", isFoil: false, finish: "nonfoil" as const };
+
+  it("treats an omitted apostrophe as the same set", () => {
+    const m = new CardMatcher(); m.buildForTesting([dgm]);
+    expect(m.match(base({ rawName: "Legion Loyalist", setName: "Dragons Maze", collectorNumber: "3" })).printingId).toBe("dgm");
+  });
+
+  it("expands the storefront's FTV shorthand", () => {
+    const m = new CardMatcher(); m.buildForTesting([v14]);
+    expect(m.match(base({ rawName: "Exalted Angel", setName: "Ftv Annihilation", collectorNumber: "1" })).printingId).toBe("v14");
+  });
+
+  it("maps a Commander: label the same way on the legacy path", () => {
+    const m = new CardMatcher(); m.buildForTesting([msc]);
+    expect(m.match(base({ rawName: "Loyal Retainers", setName: "Commander: Marvel Super Heroes", collectorNumber: "136" })).printingId).toBe("msc");
+  });
+});
+
+it("resolves a plain set's singles category", () => {
+  const m = new CardMatcher();
+  m.buildForTesting([
+    { id: "trk", cardName: "Engineered Explosives", setCode: "trk", setName: "Star Trek", collectorNumber: "382", isFoil: false, finish: "nonfoil" as const },
+    { id: "5dn", cardName: "Engineered Explosives", setCode: "5dn", setName: "Fifth Dawn", collectorNumber: "118", isFoil: false, finish: "nonfoil" as const },
+  ]);
+  expect(m.match(base({ rawName: "Engineered Explosives", setName: "Star Trek Singles" })).printingId).toBe("trk");
 });

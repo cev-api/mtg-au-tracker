@@ -1,0 +1,158 @@
+{
+  "id": 8067425927321,
+  "title": "Aether Spellbomb [Mirrodin]",
+  "handle": "aether-spellbomb-mirrodin-1",
+  "product_type": "MTG Single",
+  "createdAt": "2024-05-27T01:38:53+09:30",
+  "updatedAt": "2024-05-27T01:38:53+09:30",
+  "tags": [
+    "Artifact",
+    "Brawl",
+    "Colorless",
+    "Commander",
+    "Common",
+    "Duel",
+    "Foil",
+    "Gladiator",
+    "Historic",
+    "Legacy",
+    "Mirrodin",
+    "Modern",
+    "Normal",
+    "Oathbreaker",
+    "Pauper",
+    "Paupercommander",
+    "Predh",
+    "Timeless",
+    "Vintage"
+  ],
+  "options": [
+    {
+      "name": "Title",
+      "values": [
+        "Near Mint",
+        "Lightly Played",
+        "Moderately Played",
+        "Heavily Played",
+        "Damaged",
+        "Near Mint Foil",
+        "Lightly Played Foil",
+        "Moderately Played Foil",
+        "Heavily Played Foil",
+        "Damaged Foil"
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": 44401356996761,
+      "title": "Near Mint",
+      "sku": "MTG-MRD-141-EN-NF-1",
+      "price": "1.00",
+      "available": true,
+      "inventory_quantity": 0,
+      "option1": "Near Mint",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357029529,
+      "title": "Lightly Played",
+      "sku": "MTG-MRD-141-EN-NF-2",
+      "price": "0.95",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Lightly Played",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357062297,
+      "title": "Moderately Played",
+      "sku": "MTG-MRD-141-EN-NF-3",
+      "price": "0.85",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Moderately Played",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357095065,
+      "title": "Heavily Played",
+      "sku": "MTG-MRD-141-EN-NF-4",
+      "price": "0.75",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Heavily Played",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357127833,
+      "title": "Damaged",
+      "sku": "MTG-MRD-141-EN-NF-5",
+      "price": "0.70",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Damaged",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357160601,
+      "title": "Near Mint Foil",
+      "sku": "MTG-MRD-141-EN-FO-1",
+      "price": "53.30",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Near Mint Foil",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357193369,
+      "title": "Lightly Played Foil",
+      "sku": "MTG-MRD-141-EN-FO-2",
+      "price": "50.60",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Lightly Played Foil",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357226137,
+      "title": "Moderately Played Foil",
+      "sku": "MTG-MRD-141-EN-FO-3",
+      "price": "45.30",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Moderately Played Foil",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357258905,
+      "title": "Heavily Played Foil",
+      "sku": "MTG-MRD-141-EN-FO-4",
+      "price": "40.00",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Heavily Played Foil",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 44401357291673,
+      "title": "Damaged Foil",
+      "sku": "MTG-MRD-141-EN-FO-5",
+      "price": "37.30",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Damaged Foil",
+      "option2": null,
+      "option3": null
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "id": 8953071370376,
+  "title": "Loyal Retainers (136) (Commander: Marvel Super Heroes)",
+  "handle": "loyal-retainers-136-commander-marvel-super-heroes",
+  "product_type": "MTG Single",
+  "createdAt": "2026-06-18T12:59:24+10:00",
+  "updatedAt": "2026-06-18T12:59:24+10:00",
+  "tags": [
+    "136",
+    "commander",
+    "Commander Marvel Super Heroes",
+    "duel",
+    "legacy",
+    "MSC",
+    "MTG Single",
+    "Mythic",
+    "oathbreaker",
+    "predh",
+    "tlr",
+    "vintage"
+  ],
+  "options": [
+    {
+      "name": "Title",
+      "values": [
+        "Near Mint",
+        "Lightly Played"
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": 46120908587144,
+      "title": "Near Mint",
+      "sku": "9349591",
+      "price": "1.50",
+      "available": true,
+      "inventory_quantity": 0,
+      "option1": "Near Mint",
+      "option2": null,
+      "option3": null
+    },
+    {
+      "id": 46120908619912,
+      "title": "Lightly Played",
+      "sku": "9349592",
+      "price": "1.76",
+      "available": false,
+      "inventory_quantity": 0,
+      "option1": "Lightly Played",
+      "option2": null,
+      "option3": null
+    }
+  ]
+}

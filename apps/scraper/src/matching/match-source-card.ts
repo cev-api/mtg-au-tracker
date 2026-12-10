@@ -3,6 +3,7 @@ import type { CardMatcher, MatchResult } from "./card-matcher.js";
 
 /** Shared by ingestion and read-only compatibility checks. All conversions are opt-in. */
 export function matchSourceCard(matcher: CardMatcher, card: ScrapedCard, exactPrinting: boolean): MatchResult {
+  card = { ...card, sourceTitle: card.sourceTitle ?? card.rawName };
   exactPrinting ||= card.requiresExactPrinting === true;
   if (card.unmatchedReason) return { printingId: null, matchType: "unmatched", confidence: 0 };
   let result = matcher.match(card, exactPrinting);

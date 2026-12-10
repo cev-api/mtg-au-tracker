@@ -32,6 +32,8 @@ export interface ShopifyStoreConfig {
   productTypes?: readonly string[];
   /** Reject ambiguous printing/finish assignments for newly onboarded stores. */
   strictMatching?: true;
+  /** Opt-in SKU convention; never interpret another store's short inventory IDs this way. */
+  skuFormat?: import("./sku-parser.js").SkuFormat;
   // Per-store product-title dialect. Omit for the default parser (SKU first,
   // then the title conventions in title-parsers/standard.ts). Each value maps to
   // one file in title-parsers/, which documents the shape it reads.
@@ -231,7 +233,8 @@ export const STORE_REGISTRY: StoreConfig[] = [
     flatShippingAud: 8.50, shopify: { collectionHandles: ["all-magic-the-gathering"], productTypes: ["MTG Single"] },
   },
   {
-    id: "chromatic_games", name: "Chromatic Games", baseUrl: "https://chromaticgamestcg.com.au", scraperEnabled: true, logoUrl: null,
+    // Paused 2026-12-09: old Shopify origin redirects to Square Online; no verified singles adapter.
+    id: "chromatic_games", name: "Chromatic Games", baseUrl: "https://www.chromaticgames.com.au", scraperEnabled: false, logoUrl: null,
     flatShippingAud: 6.50, shopify: { collectionHandle: "mtg-singles-in-stock" },
   },
   {
@@ -269,7 +272,11 @@ export const STORE_REGISTRY: StoreConfig[] = [
   },
   {
     id: "playmantis", name: "Playmantis", baseUrl: "https://playmantis.com.au", scraperEnabled: true, logoUrl: null,
-    flatShippingAud: 6.50, shopify: { collectionHandle: "magic-the-gathering-singles" },
+    // Verified 2026-12-10: the singles collection has passed 25,000 products, so the
+    // product-type fallback must be configured. All 25,000 sampled products are
+    // "Single Card"; sealed product is "Sealed Product", and the store's other TCGs
+    // (Cyberpunk, Hellbreak) are sealed only.
+    flatShippingAud: 6.50, shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, skuFormat: "finish-prefixed-set-collector", productTypes: ["Single Card"] },
   },
   {
     id: "raptor_games", name: "Raptor Games", baseUrl: "https://raptorgames.com", scraperEnabled: true,

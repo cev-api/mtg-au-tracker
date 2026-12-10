@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
         p.is_foil,
         p.finish,
         p.border_color,
-        p.frame_effects,
+        p.frame_effects, p.promo_types,
         p.image_uri,
         sp.price_aud,
         sp.shipping_aud,

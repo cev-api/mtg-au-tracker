@@ -211,3 +211,11 @@ describe("extractTreatment", () => {
     expect(extractTreatment("Sol Ring Foil NM")).toBeUndefined();
   });
 });
+
+
+it("parses nonfoil finish labels before foil substrings", async () => {
+  const { parseFinishLabel } = await import("./matching.js");
+  for (const label of ["NonFoil","Non-Foil","Non Foil","Near Mint Non-Foil","Regular"]) expect(parseFinishLabel(label)).toBe("nonfoil");
+  expect(parseFinishLabel("Etched Foil")).toBe("etched");
+  expect(parseFinishLabel("Surge Foil")).toBe("foil");
+});

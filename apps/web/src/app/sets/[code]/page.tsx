@@ -138,7 +138,7 @@ export default async function SetPage({
       wishlistItem: offer ? toWantListItem({
         printingId: offer.printingId, setCode: set.code, setName: set.name,
         rarity: offer.rarity, isFoil: offer.isFoil, finish: offer.finish,
-        borderColor: offer.borderColor, frameEffects: offer.frameEffects,
+        borderColor: offer.borderColor, frameEffects: offer.frameEffects, promoTypes: offer.promoTypes,
         imageUri: offer.imageUri ?? card.imageUri, storeId: offer.storeId ?? "",
         storeName: offer.storeName ?? "No current listing", priceAud: Number(offer.price ?? 0),
         shippingAud: offer.shippingAud === null ? null : Number(offer.shippingAud),

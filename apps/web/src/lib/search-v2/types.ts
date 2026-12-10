@@ -26,6 +26,7 @@ export type SearchTile = {
   treatment: string;
   border_color: string | null;
   frame_effects: string[];
+  promo_types?: string[];
   image_uri: string | null;
   price: number;
   shipping_aud: string | null;

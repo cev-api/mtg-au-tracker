@@ -189,3 +189,42 @@ describe("parseStandardTitle — collector before a set parenthetical (Chromatic
   });
 });
 
+describe("parenthesised collector and set annotations", () => {
+  const product = (title: string) => ({ id: 1, title, handle: "x", product_type: "MTG Single", tags: [],
+    options: [{ name: "Title", values: ["Near Mint"] }],
+    variants: [{ id: 1, title: "Near Mint", sku: "9349591", price: "1.50", available: true, inventory_quantity: 0,
+      option1: "Near Mint", option2: null, option3: null }] });
+
+  it("reads the set's Commander annotation as part of the set", () => {
+    expect(parseStandardTitle(product("Wave of Reckoning (112) (Secrets of Strixhaven)(Commander)")))
+      .toMatchObject({ cardName: "Wave of Reckoning", collectorNumber: "112", setName: "Secrets of Strixhaven Commander" });
+  });
+
+  it("reads a parenthesised collector before the set", () => {
+    expect(parseStandardTitle(product("Loyal Retainers (136) (Commander: Marvel Super Heroes)")))
+      .toMatchObject({ cardName: "Loyal Retainers", collectorNumber: "136", setName: "Commander: Marvel Super Heroes" });
+  });
+});
+
+it("reads the promo-coded parenthetical and the set named after it", () => {
+  const product = { id: 1, title: "Exalted Angel (30A-P-010) - 30th Anniversary Play Promos Foil",
+    handle: "x", product_type: "MTG Single", tags: [],
+    options: [{ name: "Title", values: ["Near Mint"] }],
+    variants: [{ id: 1, title: "Near Mint", sku: "MTG-30A-P-010-F-DA1TKSCRGC-1", price: "2.10", available: true,
+      inventory_quantity: 0, option1: "Near Mint", option2: null, option3: null }] };
+  expect(parseStandardTitle(product)).toMatchObject({
+    cardName: "Exalted Angel", setName: "30th Anniversary Play Promos", collectorNumber: "10", titleFinish: "foil",
+  });
+});
+
+it("accepts two parentheticals with no space between them", () => {
+  const product = { id: 1, title: "Morbid Opportunist (188)(Commander: Tarkir: Dragonstorm)",
+    handle: "x", product_type: "MTG Single", tags: [],
+    options: [{ name: "Title", values: ["Near Mint"] }],
+    variants: [{ id: 1, title: "Near Mint", sku: "8626636", price: "1.00", available: true,
+      inventory_quantity: 0, option1: "Near Mint", option2: null, option3: null }] };
+  expect(parseStandardTitle(product)).toMatchObject({
+    cardName: "Morbid Opportunist", setName: "Commander: Tarkir: Dragonstorm", collectorNumber: "188",
+  });
+});
+

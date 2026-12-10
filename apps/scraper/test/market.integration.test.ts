@@ -154,11 +154,11 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     state.db = drizzle(makeClient(pg) as never);
     await pg.exec(`CREATE TABLE cards(id text PRIMARY KEY, name text, slug text, oracle_text text, type_line text,
       mana_cost text, legalities jsonb DEFAULT '{}', colors text[] DEFAULT '{}', color_identity text[] DEFAULT '{}',
-      facets text[] DEFAULT '{}', primary_image_uri text, cheapest_price_aud numeric, in_stock_store_count int DEFAULT 0);
+      facets text[] DEFAULT '{}', primary_image_uri text, cheapest_price_aud numeric, cheapest_printing_id text, updated_at timestamp DEFAULT now(), in_stock_store_count int DEFAULT 0);
       CREATE TABLE printings(id text PRIMARY KEY, card_id text, set_code text, set_name text, language text DEFAULT 'en',
         collector_number text, rarity text, is_foil boolean DEFAULT false, finish text DEFAULT 'nonfoil',
         treatment text DEFAULT 'normal', released_at date DEFAULT '2020-01-01', image_uri text,
-        flavor_name text, border_color text, frame_effects text[] DEFAULT '{}');
+        flavor_name text, border_color text, frame_effects text[] DEFAULT '{}', promo_types text[] DEFAULT '{}');
       CREATE TABLE stores(id text PRIMARY KEY, name text, flat_shipping_aud text);
       CREATE TABLE store_prices(id serial PRIMARY KEY, printing_id text, store_id text, seller_id text, seller_name text,
         price_aud text NOT NULL, shipping_aud text, price_type text, condition text, in_stock boolean, url text,
@@ -202,6 +202,34 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
   });
   afterAll(async () => {
     await pg?.close();
+  });
+  it("audits every source and repairs explicit SKU finish contradictions with collision-safe backups", async () => {
+    const { auditStoredFinishes } = await import("../src/stores/audit-finishes.js");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { randomUUID } = await import("node:crypto");
+    const { readFileSync, rmSync } = await import("node:fs");
+    await pg.exec(`INSERT INTO printings(id,card_id,set_code,set_name,collector_number,rarity,is_foil,finish)
+      VALUES('p1_foil','c1','tst','Test','1','rare',true,'foil');`);
+    await scrape("a", [card("p1", { price: "5.00", sourceSku: "TST-1-EN-NF-1" }),
+      card("p1_foil", { price: "3.50", sourceSku: "MTG-23209-NF-0" })]);
+    await scrape("b", [card("p1", { price: "8.00", sourceSku: "TST-1-EN-FO-1" })]);
+    const report = await auditStoredFinishes();
+    expect(report.findings).toBe(2);
+    expect(report.byStore).toEqual({ a: 1, b: 1 });
+    expect((await rows("SELECT count(*)::int AS n FROM store_prices"))[0].n).toBe(3);
+    const backup = join(tmpdir(), `mtg-finish-${randomUUID()}.json`);
+    try {
+      const repaired = await auditStoredFinishes(true, backup);
+      expect(repaired.findings).toBe(2);
+      expect(JSON.parse(readFileSync(backup, "utf8")).findings).toHaveLength(2);
+      expect(await rows("SELECT store_id,printing_id,price_aud FROM store_prices ORDER BY store_id")).toEqual([
+        { store_id: "a", printing_id: "p1", price_aud: "3.50" },
+        { store_id: "b", printing_id: "p1_foil", price_aud: "8.00" },
+      ]);
+      expect((await auditStoredFinishes()).findings).toBe(0);
+      expect(await rows("SELECT * FROM offer_events WHERE event_type IN ('disappeared','out_of_stock')")).toHaveLength(0);
+    } finally { rmSync(backup, { force: true }); }
   });
   it("initializes rules and current statistics from an existing installation without any scrape", async () => {
     await pg.exec(`UPDATE cards SET oracle_text='At the beginning of your upkeep, create a 1/1 white Spirit creature token with flying.',mana_cost='{2}{G}';
@@ -344,6 +372,21 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         )
       )[0],
     ).toMatchObject({ status: "failed", published: false });
+  });
+  it("supersedes a corrected placement instead of retaining it as out of stock", async () => {
+    await scrape("a", [
+      card("lgn_foil", { sourceUrl: "https://example.test/product", sourceVariantId: "v1" }),
+      card("other", { sourceUrl: "https://example.test/other", sourceVariantId: "v2" }),
+    ]);
+    await scrape("a", [
+      card("dmr_foil", { sourceUrl: "https://example.test/product?variant=v1", sourceVariantId: "v1" }),
+    ]);
+    expect(
+      await rows("SELECT printing_id, in_stock FROM store_prices ORDER BY printing_id"),
+    ).toEqual([
+      { printing_id: "dmr_foil", in_stock: true },
+      { printing_id: "other", in_stock: false },
+    ]);
   });
   it("keeps sellers and conditions distinct, and chooses the cheapest in-stock legacy observation", async () => {
     await scrape("game_locker", [
