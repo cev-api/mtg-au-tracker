@@ -152,6 +152,87 @@ import calls it too (`ebay-import.ts`). Running the script by hand
 (`pnpm --filter @mtg-au/scraper exec tsx src/market/compute-market-stats.ts`) still
 executes regardless — that's a deliberate human decision to pay the IO cost.
 
+### Incremental scraping, checkpoints and source scheduling
+Full implementation notes, capability audit and measurements are in
+[`docs/scraper-performance.md`](docs/scraper-performance.md). The load-bearing rules:
+
+- **Retrieval never runs inside the publication transaction.** A crawl writes matched
+  offers to `scrape_stage_offers` in bounded, committed batches (`STAGE_BATCH_SIZE`), and
+  each page's observation commits in the same short transaction as its offers. The
+  publication (`publishStagedRun`) is one short transaction that reconciles the whole run
+  into `store_prices`. Without this a four-hour Game Locker crawl held a transaction open
+  for four hours and any failure discarded every fetched page.
+- **The two checkpoints are separate.** `scrape_runs.status` is `staging` while crawling,
+  `staged` once retrieval is durable, then `success`/`partial` after publication. A run left
+  `staging`/`staged` by a crash is published oldest-first by `publishOutstandingRuns()` at
+  the start of the next invocation — before new work. The stage is deleted in the same
+  transaction that publishes it, `store_prices` is upserted on its offer key and
+  `offer_events` is unique on `(run_id, offer_key, event_type)`, so publication is
+  idempotent. Staged rows are never read by the web app, so a partial crawl cannot look
+  like published inventory.
+- **A failed crawl publishes what it retrieved, and nothing else.** The run is `partial`
+  (`crawl_complete=false`), so no disappearance is inferred; offers it did observe are
+  published and their real price moves recorded. A crawl that yields no verifiable
+  printing still retains the previous inventory entirely.
+- **Wall-clock budget as well as a page cap.** `GL_MAX_RUN_MINUTES` (120) can expire before
+  `GL_MAX_PAGES_PER_RUN`; workers check it *before* making a request, in-flight pages finish
+  and are published, and the rest stay due. `assessRefreshBudget()` logs a warning when the
+  configured intervals cannot be met by the request budget — the schedule otherwise looks
+  correct while the real verification age drifts past its bound.
+- **Adaptive classes are measured, not assumed.** `source_page_state` stores separate price
+  and stock fingerprints plus `verifications`/`priceChanges`/`stockChanges`/`restocks`. A
+  page that moved in at least a third of its verifications is `volatile` and gets the short
+  interval; `new`/`active`/`empty`/`failed` are separate. Demand (recent `card_searches`)
+  only ever *shortens* an interval, is re-computed authoritatively each run, and never makes
+  correctness depend on user activity. Pages are selected most-overdue-first, so the oldest
+  due page cannot be starved.
+
+- **Game Locker is scheduled page by page, not run wholesale.** `source_page_state` holds one
+  row per card URL with `next_due_at`, classification (`new`/`active`/`stable`/`empty`/`failed`),
+  offer count and a content fingerprint. A daily run fetches only due pages; the sitemap is
+  still read every run so new cards are discovered independently of page refreshes. The
+  classification intervals are `GL_CHANGED_REFRESH_HOURS` (24), `GL_STABLE_REFRESH_HOURS` (48)
+  and `GL_EMPTY_REFRESH_HOURS` (168); **every offer-bearing page is bounded by
+  `GL_MAX_VERIFICATION_AGE_HOURS` (72)**. That ceiling is not arbitrary: the web app treats an
+  offer older than three days as no longer current (`search-v2`, similar cards,
+  `refresh-market`), so a longer interval would silently remove stock from those views.
+  `SCRAPE_CRON_GAME_LOCKER` (default `0 */4 * * *`) runs the lane four times a day so due pages
+  are picked up promptly and a long crawl cannot make the next daily run a no-op.
+- **Checkpoints are the page state itself, and they commit with the offers.** The scraper
+  buffers its observations in memory; `runStore()` writes them inside the publication
+  transaction. A crash rolls both back, so a cursor can never advance past observations that
+  were lost, and a restart simply re-selects whatever is still due. Failed pages back off
+  (`GL_FAILURE_RETRY_MINUTES`, doubling, capped at 24h) and are retried once before being
+  recorded as failed.
+- **Only verified pages may lose stock.** `runStore` marks an unseen offer out of stock only
+  when its URL is in the transaction's `verified_pages` set. A page that was not fetched is
+  untouched — same `in_stock`, same `scraped_at`. `offer_state` disappearance events are scoped
+  the same way. A sitemap that shrinks by more than half is treated as broken, not as a
+  catalogue deletion.
+- **Scraping reconciles, it does not replace.** The old `DELETE`-all-then-reinsert is gone.
+  Source variants are staged in a temp table, reduced once with `DISTINCT ON` (cheapest
+  in-stock variant per printing/seller/condition/price type, independent of streaming order),
+  then upserted into `store_prices`. Unchanged rows are updated in place; removed rows are
+  retained out of stock for `DELISTED_LISTING_RETENTION_DAYS`. `scraped_at` is refreshed for
+  every re-observed offer because it is what the site reads as freshness.
+- **`source_match_cache` reuses verified mappings only.** `set_collector`/`exact` results are
+  reused when `source_key` (variant id → product id → canonical URL) and the identity
+  fingerprint (name, set, collector, language, finish, treatment, scryfall id and matcher flags)
+  are unchanged. Name-only/fuzzy guesses are never cached as verified. An unmatched result is
+  kept as a negative for `MATCH_CACHE_NEGATIVE_TTL_HOURS` (24); `MATCHER_REVISION` in
+  `matching/identity.ts` must be bumped whenever matching logic changes.
+- **Sources are scheduled and locked individually.** `source_schedule` holds a cadence and
+  `next_due_at` per source; `runAllStores` only considers due sources (`SCHEDULE_ENABLED`).
+  The global store-scrape advisory lock is replaced by `withSourceScrapeLock(storeId)`, so the
+  Game Locker cron and the daily pool can run concurrently without racing the same source.
+  `run-store <id>` is always explicit and ignores the schedule.
+- **`scrape_runs` carries the evidence.** `mode`, HTTP requests/skipped, targets
+  discovered/verified/skipped/overdue, match-cache hits/misses, offers inserted/re-verified/
+  removed, `unmatched_reasons` and `verified_until`. An incremental run is never reported as
+  having verified the whole catalogue: `crawl_complete` means "every known page is verified
+  within the freshness horizon", and `offers_updated` is a re-verification, not a claim that
+  the price changed.
+
 ### `apps/scraper/src/lib/schema.ts`
 Drizzle ORM schema — **source of truth for DB structure**.
 
@@ -204,6 +285,10 @@ Tables:
 - **`unmatched_cards`** — Scraped listings that couldn't be matched to a Scryfall printing. **Current run only** — every writer clears its own rows before inserting (`run-all.ts` per store, `ebay-import.ts` for `ebay_au`). An unmatched listing names no printing, so nothing in the UI can reach it; it's only useful for debugging the run that produced it. The eBay path used to append without ever deleting, which is how the table reached 14.4M rows / 3.4GB.
 - **`ebay_search_log`** — Tracks when each card name was last searched on eBay + result count. Drives tiered eBay scheduler.
 - **`scraper_cache`** — Probe-cache state for the discover-then-probe scrapers (MTG Mate set codes, CrystalCommerce category slugs). One row per cache key holding the hits from the last full scan. Lives here rather than in JSON files on the scraper's disk: it was the only local state the container had, and losing it forces a full CrystalCommerce sweep (1.5–4h).
+- **`scrape_stage_offers` / `scrape_stage_pages`** — Durable per-run staging (migration 0027). Written in bounded committed batches during the crawl, read once by `publishStagedRun()` and deleted in the same transaction that publishes them. Never read by the web app. A run left unpublished by a crash is recovered on the next invocation (`STAGE_MAX_AGE_HOURS`, default 48h, after which it is discarded and re-crawled).
+- **`source_page_state`** — Per-target incremental state for Game Locker (migrations 0026/0027): due time, classification, offer count, content/price/stock fingerprints, `verifications`/`priceChanges`/`stockChanges`/`restocks`, priority, consecutive unchanged/failures and last verified/changed times. Written in the staging transaction alongside the offers, bounded by `GL_MAX_VERIFICATION_AGE_HOURS`. Never treat "not fetched" as "verified empty".
+- **`source_match_cache`** — Persistent source-product → printing mappings (migration 0026), keyed by source key with an identity fingerprint and matcher revision. Verified matches only; negative results expire daily; no FK to `printings` (stale ids are filtered at load so a Scryfall re-import cannot block a scrape).
+- **`source_schedule`** — Per-source cadence and `next_due_at` (migration 0026), so one slow crawl cannot hold up the fast retailers. Advisory per-source locks back it up.
 - **`card_searches`** — Append-only log of user search queries. `card_id` FK populated from top search result. Powers demand-gap analytics (cards searched but not in stock anywhere).
 - **`set_card_daily`** — Pre-aggregated cheapest non-foil sell price per (set, card, day), built nightly from `price_history` by `refreshSetCardDaily()`. Backs the card detail price chart — see [The card price chart reads pre-aggregated data](#the-card-price-chart-reads-pre-aggregated-data). Exists because `price_history` carries no `set_code`, so answering "cheapest per card per day, per set" live meant scanning all ~18GB of it per request. Foils and basic lands are filtered at build time. Pruned to `SET_CARD_DAILY_RETENTION_DAYS` (default 365) on each refresh; without that it grows ~29k rows/day forever.
 - **`market_movers`** — **Orphaned.** Fed the /sets top-movers leaderboard; that page and its writer are gone. Slated for a drop migration.
@@ -609,9 +694,26 @@ See `.env.example` for all variables. Key ones:
 | `SET_CARD_DAILY_RETENTION_DAYS` | Days of `set_card_daily` to keep before pruning | `365` |
 | `STORE_CONCURRENCY` | Stores scraped in parallel by `runAllStores()` | `3` |
 | `CC_CONCURRENCY` | CrystalCommerce categories in flight (do not exceed 3) | `3` |
+| `SCRAPE_CRON_GAME_LOCKER` | Game Locker incremental lane; empty string disables it | `0 */4 * * *` |
 | `GL_CONCURRENCY` | Game Locker card pages in flight | `5` |
-| `GL_RATE` | Game Locker target pages/s; lower this first if it logs a challenge | `8` |
+| `GL_RATE` | Game Locker target pages/s; lower this first if it logs a challenge | `4` |
 | `GL_MAX_CARDS` | Deliberately truncate the Game Locker crawl (test runs only; marks the crawl incomplete) | unset (full) |
+| `GL_CHANGED_REFRESH_HOURS` / `GL_STABLE_REFRESH_HOURS` / `GL_EMPTY_REFRESH_HOURS` | Game Locker page refresh classes | `24` / `48` / `168` |
+| `GL_MAX_VERIFICATION_AGE_HOURS` | Hard ceiling on any offer-bearing Game Locker page; bounded by the site's 3-day freshness gate | `72` |
+| `GL_MAX_PAGES_PER_RUN` | Cap on pages fetched by one incremental run; the remainder stays due and is reported overdue | `40000` |
+| `GL_MAX_RUN_MINUTES` | Wall-clock budget for one run; stops new page requests, publishes what was fetched | `120` |
+| `GL_RESTOCK_REFRESH_HOURS` | Verified-empty page that has restocked before | `48` |
+| `GL_DEMAND_REFRESH_HOURS` / `GL_DEMAND_WINDOW_DAYS` / `GL_DEMAND_MAX_CARDS` | Recent searches shorten a page's interval (never lengthen) | `24` / `30` / `5000` |
+| `GL_FAILURE_RETRY_MINUTES` | First retry delay after a failed page; doubles per consecutive failure, capped at 24h | `30` |
+| `STAGE_BATCH_SIZE` | Offers per durable staging statement | `1000` |
+| `STAGE_MAX_AGE_HOURS` | Age after which an unpublished stage is discarded instead of published | `48` |
+| `CARD_LISTINGS_INCREMENTAL_MAX_CARDS` | Affected-card count above which `card_listings` is rebuilt wholesale | `20000` |
+| `SCHEDULE_ENABLED` | Only run sources whose persisted `next_due_at` has arrived | `true` |
+| `SCHEDULE_DEFAULT_INTERVAL_MINUTES` | Cadence for a source without an override | `1440` |
+| `SCHEDULE_DUE_TOLERANCE_MINUTES` | How early a source may count as due (cron/start jitter) | `10` |
+| `MATCH_CACHE_ENABLED` | Reuse verified source-product mappings | `true` |
+| `MATCH_CACHE_RETENTION_DAYS` | Prune mappings not verified for this long | `60` |
+| `MATCH_CACHE_NEGATIVE_TTL_HOURS` | Reconsider an unchanged unmatched listing after this long | `24` |
 | `CC_FULL_SCAN_DAYS` | Days between full CrystalCommerce category rescans | `7` |
 | `USER_AGENT` | HTTP User-Agent for scraping | `Scrymarket/1.0` |
 | `SCRYFALL_OUTPUT_DIR` | Where the Scryfall bulk file downloads to | `/tmp/mtg-scraper` |

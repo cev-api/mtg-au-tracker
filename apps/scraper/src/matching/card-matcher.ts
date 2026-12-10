@@ -47,6 +47,27 @@ export interface MatchResult {
   confidence: number;
 }
 
+/**
+ * Actionable cause for an unmatched listing. These group by what would have to
+ * change to fix it: a parser bug (unknown_name/collector_format), missing source
+ * evidence (missing_collector/unknown_set), or a genuinely unresolvable product
+ * (ambiguous_printing/alternate_treatment). `unmatched_cards.reason` stores this
+ * so the nightly report can rank causes instead of listing 80k rows.
+ */
+export type UnmatchedReason =
+  | "source_incomplete"
+  | "art_card"
+  | "parser_failure"
+  | "unknown_set"
+  | "missing_collector"
+  | "collector_format"
+  | "unknown_name"
+  | "unsupported_language"
+  | "finish_mismatch"
+  | "alternate_treatment"
+  | "ambiguous_printing"
+  | "no_exact_printing";
+
 /** Catalogue set labels that do not spell the Scryfall set name. */
 const SET_NAME_ALIASES: Record<string, string> = {
   "Commander: Teenage Mutant Ninja Turtles": "tmc",
@@ -542,6 +563,45 @@ export class CardMatcher {
     const key = expected.find((candidate) => names.some((name) => compact(clean(name)) === compact(candidate)));
     return key ? this.match({ ...card, sourceTitle: card.sourceTitle ?? card.rawName, rawName: target.nameKey, setCode: set, setName: null,
       collectorNumber: target.entry.collectorNumber }, true) : unmatched;
+  }
+
+  /**
+   * Explain an unmatched listing without changing what matched.
+   *
+   * Reads the same indexes the matcher used, so the cause is derived from the
+   * evidence the source actually supplied. It deliberately does not re-run the
+   * fallback pipeline: a listing that reached this point is unmatched, and the
+   * question is which input was missing or contradictory.
+   */
+  diagnose(card: ScrapedCard): UnmatchedReason {
+    if (card.unmatchedReason) return "source_incomplete";
+    if (isArtCard(card)) return "art_card";
+    const normalizedName = normalizeName(stripVariant(card.rawName));
+    if (!normalizedName) return "parser_failure";
+
+    const language = card.language ?? "en";
+    const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
+    const named = this.nameIndex.get(normalizedName) ?? this.frontFaceIndex.get(normalizedName) ?? [];
+
+    const label = card.setName;
+    const resolved = card.setCode ?? this.resolveSetLabel(label) ?? null;
+    if (!card.setCode && label && this.resolveSetLabel(label) === undefined) return "unknown_set";
+
+    if (!card.collectorNumber) return named.length ? "missing_collector" : "unknown_name";
+    if (!/^[a-z0-9-]+$/i.test(card.collectorNumber)) return "collector_format";
+    if (!named.length) return "unknown_name";
+
+    const inLanguage = named.filter((entry) => entry.language === language);
+    if (!inLanguage.length) return "unsupported_language";
+    const inSet = resolved ? inLanguage.filter((entry) => entry.setCode === resolved) : inLanguage;
+    // A known card name that has no printing in the set the source named is the
+    // "promo abbreviation" case: the set is the unreliable part, not the name.
+    if (resolved && inSet.length === 0) return "unknown_set";
+    if (inSet.length > 0 && !inSet.some((entry) => entry.finish === finish)) return "finish_mismatch";
+    const inFinish = inSet.filter((entry) => entry.finish === finish);
+    if (card.treatment && inFinish.length > 0 && !inFinish.some(byTreatment(card.treatment!))) return "alternate_treatment";
+    if (inFinish.length > 1) return "ambiguous_printing";
+    return "no_exact_printing";
   }
 
   private matchLegacy(card: ScrapedCard): MatchResult {

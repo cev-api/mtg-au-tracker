@@ -44,6 +44,28 @@ export function stringEnv(name: string, fallback: string): string {
   return raw === undefined || raw.trim() === "" ? fallback : raw;
 }
 
+/** Like positiveIntEnv, but 0 is a meaningful value (e.g. GL_MAX_CARDS = no cap). */
+export function nonNegativeIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    process.stderr.write(
+      `[config] ${name}="${raw}" is not a non-negative integer — using default ${fallback}\n`,
+    );
+    return fallback;
+  }
+  return parsed;
+}
+
+/** Boolean env: exactly "true"/"false" (case-insensitive); anything else is the fallback. */
+export function boolEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return fallback;
+}
+
 // ── Database ─────────────────────────────────────────────────────────────────
 
 export const DATABASE_URL = process.env.DATABASE_URL;
@@ -256,6 +278,135 @@ export const CC_FULL_SCAN_DAYS = positiveIntEnv("CC_FULL_SCAN_DAYS", 7);
  */
 export const CC_CONCURRENCY = positiveIntEnv("CC_CONCURRENCY", 3);
 
+// ── Game Locker incremental crawl ────────────────────────────────────────────
+//
+// Game Locker is ~100k individual card pages and the only complete source of its
+// offers, so it dominates a run. The crawl is now incremental: every page has a
+// persisted due time, and only due pages are fetched. These intervals are the
+// scheduling classes; `GL_MAX_VERIFICATION_AGE_HOURS` is the hard bound that no
+// class may exceed, and it exists because the site treats an offer older than
+// three days as no longer current (search-v2, similar cards, market refresh).
+
+export const GL_CONCURRENCY = positiveIntEnv("GL_CONCURRENCY", 5);
+export const GL_RATE = positiveIntEnv("GL_RATE", 4);
+/** Diagnostic runs only: truncates the page count and marks inventory incomplete. 0 = no cap. */
+export const GL_MAX_CARDS = nonNegativeIntEnv("GL_MAX_CARDS", 0);
+
+/** Pages that changed on the last verification, and pages never verified. */
+export const GL_CHANGED_REFRESH_HOURS = positiveIntEnv("GL_CHANGED_REFRESH_HOURS", 24);
+/** Pages verified unchanged, but whose offers still need to look current. */
+export const GL_STABLE_REFRESH_HOURS = positiveIntEnv("GL_STABLE_REFRESH_HOURS", 48);
+/** Verified pages with no in-stock offers. Nothing can go stale, so this is the longest class. */
+export const GL_EMPTY_REFRESH_HOURS = positiveIntEnv("GL_EMPTY_REFRESH_HOURS", 168);
+/**
+ * Hard ceiling on how long any offer-bearing page may go unverified. 72h is the
+ * freshness window the web app's "current price" queries already apply, so a
+ * longer interval would silently drop stock from those views rather than merely
+ * showing it older. Raising it requires moving those readers to page-level
+ * verification first (see docs/scraper-performance.md).
+ */
+export const GL_MAX_VERIFICATION_AGE_HOURS = positiveIntEnv("GL_MAX_VERIFICATION_AGE_HOURS", 72);
+/** A single run will not fetch more than this; the remainder stays due and is reported overdue. */
+export const GL_MAX_PAGES_PER_RUN = positiveIntEnv("GL_MAX_PAGES_PER_RUN", 40_000);
+/** Failed-page retry backoff, doubled per consecutive failure up to one day. */
+export const GL_FAILURE_RETRY_MINUTES = positiveIntEnv("GL_FAILURE_RETRY_MINUTES", 30);
+
+/**
+ * Wall-clock budget for one Game Locker run.
+ *
+ * `GL_MAX_PAGES_PER_RUN` bounds work by count, but at the observed ~2.8 pages/s
+ * the default 40,000-page cap is close to four hours — the whole schedule interval.
+ * A run that overruns its interval means the next invocation starts late (or the
+ * per-source lock makes it a no-op), so the page-count cap alone cannot guarantee
+ * the cadence. This budget stops *scheduling new targets* when it expires; requests
+ * already in flight are awaited, their pages are staged and published, and anything
+ * unprocessed stays due for the next run.
+ *
+ * Default 120 min against a 240 min source interval leaves half the interval as
+ * headroom for retries, publication and scheduler jitter.
+ */
+export const GL_MAX_RUN_MINUTES = positiveIntEnv("GL_MAX_RUN_MINUTES", 120);
+/**
+ * A page with recorded demand (recent card searches) is re-verified at least this
+ * often. It can only *shorten* an interval — demand never extends one, and a run
+ * with no demand data behaves exactly as before.
+ */
+export const GL_DEMAND_REFRESH_HOURS = positiveIntEnv("GL_DEMAND_REFRESH_HOURS", 24);
+/** How far back to look for demand. Older searches say nothing about current interest. */
+export const GL_DEMAND_WINDOW_DAYS = positiveIntEnv("GL_DEMAND_WINDOW_DAYS", 30);
+/** Cap on demanded card names folded into one run's priority pass. */
+export const GL_DEMAND_MAX_CARDS = positiveIntEnv("GL_DEMAND_MAX_CARDS", 5000);
+/**
+ * A verified page with no offers that has restocked before is visited sooner than
+ * one that has never held stock — the first is a plausible restock, the second is
+ * usually genuinely empty. An empty page carries no offer that can go stale, so
+ * the verification-age ceiling does not apply to it; this interval is the bound.
+ */
+export const GL_RESTOCK_REFRESH_HOURS = positiveIntEnv("GL_RESTOCK_REFRESH_HOURS", 48);
+
+// ── Durable staging ──────────────────────────────────────────────────────────
+
+/**
+ * Offers written per staging statement. Each batch is its own short transaction,
+ * so a crash loses at most one batch of *retrieval* work — the pages themselves
+ * are only marked verified once their offers are durably staged.
+ */
+export const STAGE_BATCH_SIZE = positiveIntEnv("STAGE_BATCH_SIZE", 1000);
+/**
+ * Staged runs for a source block nothing, but a run left 'staging' by a killed
+ * process is recovered on the next invocation. Beyond this age a staged run is
+ * discarded rather than published: its offers would be older than the freshness
+ * window and re-crawling is cheaper and more correct.
+ */
+export const STAGE_MAX_AGE_HOURS = positiveIntEnv("STAGE_MAX_AGE_HOURS", 48);
+/**
+ * Incremental `card_listings` maintenance is used up to this many affected cards;
+ * above it a full ordered rebuild is cheaper and keeps the table clustered.
+ */
+export const CARD_LISTINGS_INCREMENTAL_MAX_CARDS = positiveIntEnv("CARD_LISTINGS_INCREMENTAL_MAX_CARDS", 20_000);
+
+/**
+ * Optional Game Locker-only cron. Running the lane on its own schedule is what
+ * keeps a 100k-page crawl from holding up the fast retailers: the daily 5 AM run
+ * no longer has to finish Game Locker before it can complete, and a long crawl no
+ * longer makes tomorrow's whole run a no-op. Empty string disables it.
+ */
+export const CRON_GAME_LOCKER = stringEnv("SCRAPE_CRON_GAME_LOCKER", "0 */4 * * *");
+
+// ── Persistent matching reuse ────────────────────────────────────────────────
+
+export const MATCH_CACHE_ENABLED = boolEnv("MATCH_CACHE_ENABLED", true);
+/** Entries not verified for this long are pruned; a source product that returns is re-matched. */
+export const MATCH_CACHE_RETENTION_DAYS = positiveIntEnv("MATCH_CACHE_RETENTION_DAYS", 60);
+/**
+ * How long an unchanged *unmatched* listing is trusted to stay unmatched. Kept
+ * short on purpose: the nightly Scryfall import can create a printing that makes
+ * yesterday's miss resolvable, and the match should be reconsidered the next day.
+ */
+export const MATCH_CACHE_NEGATIVE_TTL_HOURS = positiveIntEnv("MATCH_CACHE_NEGATIVE_TTL_HOURS", 24);
+/** Above this many rows for one source, reuse is disabled rather than risking the heap. */
+export const MATCH_CACHE_MAX_ENTRIES = positiveIntEnv("MATCH_CACHE_MAX_ENTRIES", 800_000);
+
+/**
+ * Parser/config revision per source.
+ *
+ * A title parser or adapter option change can alter the printing a listing
+ * resolves to without touching the listing's own fields, so the identity
+ * fingerprint alone cannot see it. Bumping a source's number here invalidates
+ * every cached mapping for that source on the next run. Keep the default at 1;
+ * raise it in the same commit that changes an adapter's parsing.
+ *
+ * The number is stored per cache row, not folded into the matching-logic
+ * revision, so a single source can be invalidated without discarding the rest.
+ */
+export const SOURCE_PARSER_REVISIONS: Readonly<Record<string, number>> = {
+  // Add entries here when a source's parser changes, e.g. game_locker: 2.
+};
+
+export function parserRevisionFor(storeId: string): number {
+  return SOURCE_PARSER_REVISIONS[storeId] ?? 1;
+}
+
 // ── Store orchestration ──────────────────────────────────────────────────────
 
 /**
@@ -266,3 +417,43 @@ export const CC_CONCURRENCY = positiveIntEnv("CC_CONCURRENCY", 3);
  * via BaseScraper — this bounds the worst-case number of live browsers.
  */
 export const STORE_CONCURRENCY = positiveIntEnv("STORE_CONCURRENCY", 3);
+
+// ── Independent source scheduling ────────────────────────────────────────────
+
+/**
+ * When false, every registered source runs on every invocation, exactly as
+ * before. The persisted schedule is still updated, so turning this on later
+ * starts from real completion times rather than an empty table.
+ */
+export const SCHEDULE_ENABLED = boolEnv("SCHEDULE_ENABLED", true);
+
+/** Cadence for a source with no explicit override. 24h preserves the old nightly behaviour. */
+export const SCHEDULE_DEFAULT_INTERVAL_MINUTES = positiveIntEnv("SCHEDULE_DEFAULT_INTERVAL_MINUTES", 1440);
+
+/**
+ * How early a source may be considered due.
+ *
+ * A run records `next_due_at = started_at + interval`, and the cron fires at a
+ * fixed minute. Without tolerance a daily source that started at 05:00:03 would
+ * not be due at 05:00:00 the next day, and the nightly run would skip everything
+ * by a few seconds. Ten minutes of slack cannot make a source materially staler:
+ * a source is still rerun at most once per invocation.
+ */
+export const SCHEDULE_DUE_TOLERANCE_MINUTES = positiveIntEnv("SCHEDULE_DUE_TOLERANCE_MINUTES", 10);
+
+/**
+ * Per-source cadences. Startup/health gauges are what these numbers are for: a
+ * fast API retailer can be refreshed several times a day for a tiny fraction of
+ * the IO a full catalogue walk costs, while a bespoke HTML crawl should not be.
+ * Keys absent here fall back to SCHEDULE_DEFAULT_INTERVAL_MINUTES.
+ */
+export const SOURCE_INTERVAL_MINUTES: Readonly<Record<string, number>> = {
+  // Runs in its own cron lane; the page-level scheduler inside the crawl decides
+  // which of its 100k pages are actually due.
+  game_locker: positiveIntEnv("GL_SOURCE_INTERVAL_MINUTES", 240),
+  // ~1.5-4h per sweep; a daily cadence keeps its prices current without stacking
+  // two sweeps on the same disks.
+  games_cube: positiveIntEnv("CC_SOURCE_INTERVAL_MINUTES", 1440),
+  // Cloudflare paces MTG Mate to ~45 minutes of probes per run.
+  mtg_mate: positiveIntEnv("MTGMATE_SOURCE_INTERVAL_MINUTES", 1440),
+};

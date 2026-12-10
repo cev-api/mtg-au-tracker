@@ -926,3 +926,37 @@ describe("catalogue set labels that are not Scryfall names", () => {
   });
 });
 
+
+// ─── Unmatched causes ─────────────────────────────────────────────────────────
+describe("diagnose", () => {
+  function card(overrides: Partial<ScrapedCard> = {}): ScrapedCard {
+    return {
+      rawName: "Lightning Bolt", setCode: "m10", setName: "Magic 2010", collectorNumber: "149",
+      price: "1.00", priceType: "sell", condition: "NM", isFoil: false, inStock: true,
+      sourceUrl: "https://example.com", ...overrides,
+    };
+  }
+
+  it("separates a missing set label from a missing collector number", () => {
+    expect(matcher.diagnose(card({ setCode: null, setName: "Definitely Not A Set" }))).toBe("unknown_set");
+    expect(matcher.diagnose(card({ collectorNumber: null }))).toBe("missing_collector");
+    expect(matcher.diagnose(card({ collectorNumber: "14/149" }))).toBe("collector_format");
+  });
+
+  it("separates an unknown name from a finish or treatment contradiction", () => {
+    expect(matcher.diagnose(card({ rawName: "Not A Real Card" }))).toBe("unknown_name");
+    expect(matcher.diagnose(card({ rawName: "Tarmogoyf", setCode: "fst", setName: "Future Sight",
+      collectorNumber: "153", finish: "foil" }))).toBe("finish_mismatch");
+    expect(matcher.diagnose(card({ rawName: "Tarmogoyf", setCode: "fst", setName: "Future Sight",
+      collectorNumber: "153", treatment: "showcase" }))).toBe("alternate_treatment");
+  });
+
+  it("does not call an art card or a source-declared non-single a matching failure", () => {
+    expect(matcher.diagnose(card({ rawName: "Lightning Bolt Art Card", setCode: null, setName: null }))).toBe("art_card");
+    expect(matcher.diagnose(card({ unmatchedReason: "sealed product" }))).toBe("source_incomplete");
+  });
+
+  it("reports an unsupported language rather than a missing card", () => {
+    expect(matcher.diagnose(card({ language: "ja" }))).toBe("unsupported_language");
+  });
+});

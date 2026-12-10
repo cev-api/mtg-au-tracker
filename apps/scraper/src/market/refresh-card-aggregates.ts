@@ -51,8 +51,51 @@ const log = logger.child({ component: "refresh-card-aggregates" });
  * which is why cards nobody stocks still show a price and a working add-to-want-list
  * button today. That cleanup lives here now.
  */
-export async function refreshCardPrices(): Promise<void> {
+export interface CardPriceScope {
+  /** Restrict to cards with a listing from these sources. */
+  storeIds?: readonly string[];
+  /** Restrict to exactly these cards — the precise set a publication reported. */
+  cardIds?: readonly string[];
+}
+
+export async function refreshCardPrices(scope?: CardPriceScope | readonly string[]): Promise<void> {
   const started = Date.now();
+  // `readonly string[]` is the legacy call shape: a list of store ids.
+  const normalised: CardPriceScope = Array.isArray(scope)
+    ? { storeIds: scope as readonly string[] }
+    : ((scope as CardPriceScope | undefined) ?? {});
+  const storeIds = normalised.storeIds;
+  const cardIds = normalised.cardIds;
+  // Scoped publication: only cards that can have changed are touched. The aggregate
+  // still reads every store's price for those cards, so "cheapest across all
+  // retailers" stays correct — it is the card set that is narrowed, not the
+  // comparison. A precise card list (from publication) beats a store list because a
+  // store's unaffected cards need no write at all.
+  // A very large card list would approach the protocol's parameter limit for no
+  // benefit — the unscoped pass touches the same rows and one statement is cheaper.
+  // Cards total ~33k, so this only triggers on a change set spanning the catalogue.
+  const byCard = cardIds !== undefined && cardIds.length > 0 && cardIds.length <= 30_000;
+  const byStore = !byCard && storeIds !== undefined && storeIds.length > 0;
+  const scoped = byCard || byStore;
+  const cardPredicate = byCard
+    ? sql`p.card_id = ANY(ARRAY[${sql.join(cardIds!.map((id) => sql`${id}`), sql`, `)}]::text[])`
+    : byStore
+      ? sql`p.card_id IN (
+          SELECT DISTINCT p2.card_id FROM store_prices sp2
+          JOIN printings p2 ON p2.id = sp2.printing_id
+          WHERE sp2.store_id IN (${sql.join(storeIds!.map((id) => sql`${id}`), sql`, `)})
+        )`
+      : sql`true`;
+  const filter = scoped ? sql`AND ${cardPredicate}` : sql``;
+  const targetPredicate = byCard
+    ? sql`WHERE c.id = ANY(ARRAY[${sql.join(cardIds!.map((id) => sql`${id}`), sql`, `)}]::text[])`
+    : byStore
+      ? sql`WHERE c.id IN (
+          SELECT DISTINCT p2.card_id FROM store_prices sp2
+          JOIN printings p2 ON p2.id = sp2.printing_id
+          WHERE sp2.store_id IN (${sql.join(storeIds!.map((id) => sql`${id}`), sql`, `)})
+        )`
+      : sql``;
 
   const result = await db.execute(sql`
     WITH agg AS (
@@ -77,6 +120,7 @@ export async function refreshCardPrices(): Promise<void> {
       JOIN printings p ON p.id = sp.printing_id
       WHERE sp.price_type = 'sell'
         AND sp.in_stock = true
+        ${filter}
       GROUP BY p.card_id
     ),
     -- LEFT JOIN rather than filtering to agg: a card that lost its last in-stock
@@ -90,6 +134,7 @@ export async function refreshCardPrices(): Promise<void> {
         COALESCE(a.stores, 0) AS stores
       FROM cards c
       LEFT JOIN agg a ON a.card_id = c.id
+      ${targetPredicate}
     )
     UPDATE cards c
     SET cheapest_price_aud = t.cheapest,
@@ -107,7 +152,11 @@ export async function refreshCardPrices(): Promise<void> {
   `);
 
   log.info(
-    { rows_changed: result.count ?? 0, duration_ms: Date.now() - started },
+    {
+      rows_changed: result.count ?? 0,
+      duration_ms: Date.now() - started,
+      scoped: byCard ? { cards: cardIds!.length } : byStore ? { stores: storeIds } : "all",
+    },
     "Refreshed card price aggregates",
   );
 }

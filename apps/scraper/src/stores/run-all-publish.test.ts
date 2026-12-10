@@ -6,7 +6,7 @@ const state = vi.hoisted(() => ({
   // Stores the config helpers report as WooCommerce, so grouping puts them in medium.
   medium: [] as { id: string }[],
   refresh: vi.fn<() => Promise<void>>(),
-  rebuild: vi.fn<(reason: string) => Promise<void>>(),
+  rebuild: vi.fn<(cards: readonly string[], reason: string) => Promise<void>>(),
 }));
 
 vi.mock("../lib/db.js", async (importOriginal) => {
@@ -19,6 +19,7 @@ vi.mock("../lib/db.js", async (importOriginal) => {
   return {
     ...actual,
     withStoreScrapeLock: async (work: () => Promise<void>) => { await work(); return true; },
+    withSourceScrapeLock: async (_store: string, work: () => Promise<void>) => { await work(); return true; },
     db: {
       execute: async () => [],
       select: () => ({ from: () => ({ where: async () => state.stores }) }),
@@ -28,6 +29,15 @@ vi.mock("../lib/db.js", async (importOriginal) => {
 });
 vi.mock("../market/refresh-market.js", () => ({ refreshMarket: async () => undefined }));
 vi.mock("../seed.js", () => ({ seedStores: async () => undefined }));
+// The schedule is a database concern; these tests are about lane publication.
+vi.mock("../lib/scheduling.js", () => ({
+  ensureSchedules: async () => undefined,
+  dueSources: async (ids: string[]) => new Set(ids),
+  isSourceDue: async () => true,
+  recordSourceStart: async () => undefined,
+  recordSourceRun: async () => undefined,
+  intervalMinutesFor: () => 1440,
+}));
 vi.mock("../matching/card-matcher.js", () => ({
   CardMatcher: class {
     async build() {}
@@ -44,7 +54,7 @@ vi.mock("./stores.config.js", () => ({
   storeBaseUrl: (id: string) => `https://${id}.test`,
 }));
 vi.mock("../market/refresh-card-aggregates.js", () => ({ refreshCardPrices: state.refresh }));
-vi.mock("../market/card-listings.js", () => ({ rebuildCardListings: state.rebuild }));
+vi.mock("../market/card-listings.js", () => ({ publishCardListings: state.rebuild }));
 
 const { runAllStores, SCRAPERS } = await import("./run-all.js");
 
@@ -83,13 +93,13 @@ describe("publishing completed groups", () => {
     register("slow", () => slow.promise);
     const run = runAllStores();
     try {
-      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("group:fast"));
-      expect(state.rebuild).not.toHaveBeenCalledWith("group:heavy");
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:fast"));
+      expect(state.rebuild).not.toHaveBeenCalledWith(expect.any(Array), "group:heavy");
     } finally {
       slow.resolve();
       await run;
     }
-    expect(state.rebuild).toHaveBeenCalledWith("group:heavy");
+    expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:heavy");
   });
 
   it("serializes publication when groups finish together", async () => {
@@ -109,7 +119,7 @@ describe("publishing completed groups", () => {
       await run;
     }
     expect(state.refresh).toHaveBeenCalledTimes(2);
-    expect(state.rebuild.mock.calls).toEqual([["group:fast"], ["group:heavy"]]);
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast", "group:heavy"]);
   });
 
   it("does not publish a failed store transaction", async () => {
@@ -117,13 +127,13 @@ describe("publishing completed groups", () => {
     register("fast");
     register("failed", async () => { throw new Error("upstream unavailable"); });
     await runAllStores();
-    expect(state.rebuild.mock.calls).toEqual([["group:fast"]]);
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast"]);
   });
   it("rebuilds only once for several stores in the same group", async () => {
     state.stores = [{ id: "one" }, { id: "two" }, { id: "three" }];
     for (const store of state.stores) register(store.id);
     await runAllStores();
-    expect(state.rebuild.mock.calls).toEqual([["group:fast"]]);
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast"]);
   });
 
   it("does not rebuild an entirely failed group", async () => {
@@ -145,13 +155,13 @@ describe("publishing completed groups", () => {
     register("woo", () => medium.promise);
     const run = runAllStores();
     try {
-      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith("group:fast"));
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:fast"));
       // Both fast stores are done and published while the medium store is still going.
-      expect(state.rebuild).not.toHaveBeenCalledWith("group:medium");
+      expect(state.rebuild).not.toHaveBeenCalledWith(expect.any(Array), "group:medium");
     } finally {
       medium.resolve();
       await run;
     }
-    expect(state.rebuild).toHaveBeenCalledWith("group:medium");
+    expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:medium");
   });
 });

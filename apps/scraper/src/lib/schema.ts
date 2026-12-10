@@ -358,10 +358,14 @@ export const unmatchedCards = pgTable(
     rawSetName: text("raw_set_name"),
     rawPrice: text("raw_price"),
     sourceUrl: text("source_url"),
+    // Actionable cause, not a synonym for "unmatched". Grouping by this is what
+    // separates a parser bug from a genuinely ambiguous promo.
+    reason: text("reason"),
     scrapedAt: timestamp("scraped_at").notNull().defaultNow(),
   },
   (table) => [
     index("unmatched_cards_store_id_idx").on(table.storeId),
+    index("unmatched_cards_store_reason_idx").on(table.storeId, table.reason),
   ]
 );
 
@@ -488,6 +492,183 @@ export const scraperCache = pgTable("scraper_cache", {
   validKeys: jsonb("valid_keys").$type<string[]>().notNull(),
 });
 
+// ─── Incremental refresh state ────────────────────────────────────────────────
+// Per-target crawl state for sources that can be refreshed incrementally.
+//
+// Game Locker is the reason this exists: its ~100k card pages are the only
+// complete source of marketplace offers, and refetching all of them nightly takes
+// 4-10 hours. A page that has not changed is not evidence that nothing changed,
+// so `next_due_at` is bounded: every page is re-verified within the source's
+// maximum verification age regardless of how stable it looks.
+//
+// Rows are written inside the same transaction that commits the scrape's offers,
+// so a crash can never advance the cursor past observations that were rolled
+// back. `page_key` is the canonical URL (query string stripped) so tracking
+// parameters cannot create duplicate targets.
+
+export const sourcePageState = pgTable(
+  "source_page_state",
+  {
+    storeId: text("store_id").notNull().references(() => stores.id),
+    pageKey: text("page_key").notNull(),
+    pageUrl: text("page_url").notNull(),
+    // new | active | volatile | stable | empty | failed — scheduling class, not correctness.
+    classification: text("classification").notNull().default("new"),
+    firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+    lastAttemptedAt: timestamp("last_attempted_at"),
+    lastVerifiedAt: timestamp("last_verified_at"),
+    lastChangedAt: timestamp("last_changed_at"),
+    offerCount: integer("offer_count").notNull().default(0),
+    consecutiveUnchanged: integer("consecutive_unchanged").notNull().default(0),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    nextDueAt: timestamp("next_due_at").notNull().defaultNow(),
+    contentFingerprint: text("content_fingerprint"),
+    // Separate price and stock digests, so a page that only reprices is measured
+    // as volatile without being confused with a page whose stock keeps moving.
+    priceFingerprint: text("price_fingerprint"),
+    stockFingerprint: text("stock_fingerprint"),
+    // Measured history. Rates come from these counters over `verifications`, not
+    // from a guess about how the shop usually behaves.
+    verifications: integer("verifications").notNull().default(0),
+    priceChanges: integer("price_changes").notNull().default(0),
+    stockChanges: integer("stock_changes").notNull().default(0),
+    restocks: integer("restocks").notNull().default(0),
+    lastStockChangeAt: timestamp("last_stock_change_at"),
+    // 1+ when recent demand (card searches) names this page's card. Shortens the
+    // interval only; a page is never considered stable because it has no demand.
+    priority: integer("priority").notNull().default(0),
+    sitemapLastmod: timestamp("sitemap_lastmod"),
+    lastError: text("last_error"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.storeId, t.pageKey] }),
+    index("source_page_state_due_idx").on(t.storeId, t.nextDueAt),
+  ],
+);
+
+// Persistent reuse of a verified source-product → Scryfall printing mapping.
+//
+// Re-running the matcher for 2.2M unchanged offers every night is pure CPU:
+// the identification fields (name, set, number, finish, language) did not move.
+// Only mappings the matcher resolved unambiguously are reusable; a name-only or
+// fuzzy result is deliberately never cached as verified.
+//
+// `identity_fingerprint` covers every field that affects matching, so a title or
+// finish change invalidates the entry even when the product id is unchanged.
+// `matcher_revision` is bumped whenever matching logic changes; entries from an
+// older revision are ignored. There is no FK to printings on purpose — a Scryfall
+// re-import must not block publication, and stale printing ids are filtered out
+// when the cache is loaded.
+
+export const sourceMatchCache = pgTable(
+  "source_match_cache",
+  {
+    storeId: text("store_id").notNull().references(() => stores.id),
+    sourceKey: text("source_key").notNull(),
+    identityFingerprint: text("identity_fingerprint").notNull(),
+    printingId: text("printing_id"),
+    matchType: text("match_type").notNull(),
+    confidence: numeric("confidence").notNull(),
+    unmatchedReason: text("unmatched_reason"),
+    matcherRevision: integer("matcher_revision").notNull(),
+    // Adapter/parser revision for this source. A title-parser change can alter the
+    // result without changing any field the fingerprint covers, so it is stored
+    // and compared explicitly (see SOURCE_PARSER_REVISIONS).
+    parserRevision: integer("parser_revision").notNull().default(1),
+    firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+    lastVerifiedAt: timestamp("last_verified_at").notNull().defaultNow(),
+    expiresAt: timestamp("expires_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.storeId, t.sourceKey] }),
+    index("source_match_cache_expiry_idx").on(t.expiresAt),
+    index("source_match_cache_verified_idx").on(t.storeId, t.lastVerifiedAt),
+  ],
+);
+
+// Durable per-source refresh schedule. The daily store cron used to run every
+// source every night, so a Game Locker crawl still running at 5 AM made the whole
+// next run a no-op — fast retailers went two days without a refresh because one
+// slow one had not finished. `next_due_at` lets each source be considered on its
+// own cadence, and the per-source advisory lock (lib/db.ts) means two invocations
+// can run different sources concurrently without racing the same rows.
+
+// ─── Durable scrape staging ──────────────────────────────────────────────────
+// Network retrieval and publication are deliberately separate.
+//
+// The crawl used to run inside one publication transaction, so a four-hour Game
+// Locker crawl held a transaction (and its locks and WAL) open for four hours and
+// any failure discarded every page it had fetched. Offers are now staged in
+// bounded, committed batches as they are matched; `store_prices` is only touched
+// by a short reconciliation transaction that reads a whole run's stage.
+//
+// Consequences that are load-bearing:
+//   * Staged rows are invisible to the web app. A partial crawl cannot look like
+//     published inventory.
+//   * A page is only marked verified (source_page_state) in the same short
+//     transaction that stages its offers, so a retrieval checkpoint never runs
+//     ahead of the data it describes.
+//   * Publication is idempotent: the stage is cleared in the same transaction that
+//     publishes it, and `offer_events` has a (run_id, offer_key, event_type) key.
+//   * A run left unpublished by a crash is recovered on the next invocation, in
+//     start order, before new work begins.
+
+export const scrapeStageOffers = pgTable(
+  "scrape_stage_offers",
+  {
+    runId: text("run_id").notNull(),
+    storeId: text("store_id").notNull().references(() => stores.id),
+    printingId: text("printing_id").notNull(),
+    sellerId: text("seller_id"),
+    sellerName: text("seller_name"),
+    priceAud: text("price_aud").notNull(),
+    shippingAud: text("shipping_aud"),
+    priceType: text("price_type").notNull(),
+    condition: text("condition"),
+    inStock: boolean("in_stock").notNull(),
+    url: text("url"),
+    inventoryQuantity: integer("inventory_quantity"),
+    originalPrice: numeric("original_price"),
+    sourceMetadata: jsonb("source_metadata"),
+    // The source's own offer identity (variant id / product id / URL). Part of the
+    // stage key so two variants of one product stay two offers.
+    offerIdentity: text("offer_identity").notNull(),
+    stagedAt: timestamp("staged_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // The unique key is also the run prefix for publication, so no separate
+    // (run_id) index is needed — a second one would double the index maintenance
+    // on every staged row for no query benefit.
+    uniqueIndex("scrape_stage_offers_key").on(
+      t.runId, t.printingId, t.priceType,
+      sql`COALESCE(${t.condition}, '')`, sql`COALESCE(${t.sellerId}, '')`, t.offerIdentity,
+    ),
+  ],
+);
+
+export const scrapeStagePages = pgTable(
+  "scrape_stage_pages",
+  {
+    runId: text("run_id").notNull(),
+    storeId: text("store_id").notNull().references(() => stores.id),
+    pageKey: text("page_key").notNull(),
+    pageUrl: text("page_url").notNull(),
+    verified: boolean("verified").notNull(),
+    retired: boolean("retired").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.pageKey] })],
+);
+
+export const sourceSchedule = pgTable("source_schedule", {
+  storeId: text("store_id").primaryKey().references(() => stores.id),
+  intervalMinutes: integer("interval_minutes").notNull().default(1440),
+  nextDueAt: timestamp("next_due_at").notNull().defaultNow(),
+  lastStartedAt: timestamp("last_started_at"),
+  lastCompletedAt: timestamp("last_completed_at"),
+  lastStatus: text("last_status"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 // Prospective market infrastructure. No legacy history is inferred into these tables.
 export const scrapeRuns = pgTable("scrape_runs", {
   id: text("id").primaryKey(), storeId: text("store_id").notNull().references(() => stores.id),
@@ -496,6 +677,38 @@ export const scrapeRuns = pgTable("scrape_runs", {
   total: integer("total").notNull().default(0), matched: integer("matched").notNull().default(0), unmatched: integer("unmatched").notNull().default(0),
   matchingRate: numeric("matching_rate"), durationMs: bigint("duration_ms", { mode: "number" }),
   published: boolean("published").notNull().default(false), reliable: boolean("reliable").notNull().default(false),
+  // "full" reconciles the whole catalogue; "incremental" re-verifies the targets
+  // whose refresh is due. Reported separately so an incremental run is never
+  // presented as having checked the entire catalogue.
+  mode: text("mode").notNull().default("full"),
+  httpRequests: integer("http_requests"), httpRequestsSkipped: integer("http_requests_skipped"),
+  targetsDiscovered: integer("targets_discovered"), targetsVerified: integer("targets_verified"),
+  targetsSkipped: integer("targets_skipped"), targetsOverdue: integer("targets_overdue"),
+  matchCacheHits: integer("match_cache_hits"), matchCacheMisses: integer("match_cache_misses"),
+  offersInserted: integer("offers_inserted"), offersUpdated: integer("offers_updated"),
+  offersUnchanged: integer("offers_unchanged"), offersRemoved: integer("offers_removed"),
+  unmatchedReasons: jsonb("unmatched_reasons").$type<Record<string, number>>(),
+  // Latest verification time covered by this run's reconciled scope. NULL when the
+  // run verified nothing (failed or empty), never a fabricated "now".
+  verifiedUntil: timestamp("verified_until"),
+  // Retrieval and publication are separate checkpoints. `status` is 'staging' while
+  // the crawl is running, 'staged' once retrieval finished and its offers are
+  // durable, then 'success'/'partial' once they are published. A run left in the
+  // first two states by a crash is published (and only then cleared) on the next
+  // invocation, so fetched work is not thrown away.
+  stageComplete: boolean("stage_complete").notNull().default(true),
+  stageCompletedAt: timestamp("stage_completed_at"),
+  stagedOffers: integer("staged_offers"),
+  /**
+   * The source positively verified that its catalogue is empty (no products at all),
+   * as opposed to retrieving nothing. Only the former may delist the store's stock;
+   * treating "fetched nothing" as "stocked nothing" would wipe a catalogue on any
+   * outage, so the two are separate states.
+   */
+  verifiedEmpty: boolean("verified_empty").notNull().default(false),
+  budgetExhausted: boolean("budget_exhausted").notNull().default(false),
+  cacheLoadMs: integer("cache_load_ms"),
+  cachePersistMs: integer("cache_persist_ms"),
 }, (t) => [index("scrape_runs_source_date_idx").on(t.storeId, t.startedAt.desc())]);
 export const offerState = pgTable("offer_state", {
   offerKey: text("offer_key").primaryKey(), storeId: text("store_id").notNull(), printingId: text("printing_id").notNull(),

@@ -33,6 +33,7 @@ import { mkdir } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
 import type { ScrapedCard, StoreScraper } from "@mtg-au/shared";
+import type { PageObservation, PageScheduleConfig } from "../lib/page-state.js";
 import { logger } from "../lib/logger.js";
 import {
   USER_AGENT,
@@ -166,6 +167,55 @@ export abstract class BaseScraper implements StoreScraper {
    * a stock wipe.
    */
   crawlComplete = true;
+  /**
+   * Per-target verification results for adapters that reconcile incrementally.
+   *
+   * Buffered in memory and consumed by runStore, which writes them inside the same
+   * transaction as the offers they describe. Writing them from the scraper would
+   * advance the refresh cursor past a publication that might still roll back.
+   */
+  pageObservations: PageObservation[] = [];
+  /**
+   * Set by adapters that reconcile page by page (Game Locker). Its presence is
+   * what tells runStore that untouched rows are untouched, not out of stock.
+   */
+  pageSchedule: PageScheduleConfig | null = null;
+  /**
+   * Wall-clock deadline for this run, if the adapter honours one.
+   *
+   * Set by an adapter that can be bounded by time rather than only by request
+   * count (Game Locker). When it passes, no new targets are started; in-flight
+   * requests are awaited, their pages staged and the run published. Anything not
+   * reached keeps its previous state and stays due.
+   */
+  deadline: number | null = null;
+  /** True when the adapter stopped early at its time budget. Never "complete". */
+  budgetExhausted = false;
+  /** True while there is time left, or when no budget is configured. */
+  protected hasTimeRemaining(): boolean {
+    return this.deadline === null || Date.now() < this.deadline;
+  }
+  /**
+   * Diagnostic counters, copied into scrape_runs. `requestsSkipped` is what an
+   * incremental run avoided — reported separately so a faster run cannot be
+   * mistaken for a run that checked the same work.
+   */
+  readonly crawlStats = {
+    httpRequests: 0,
+    requestsSkipped: 0,
+    targetsDiscovered: 0,
+    targetsVerified: 0,
+    targetsSkipped: 0,
+    targetsOverdue: 0,
+    /** Pages brought forward by recorded demand (Game Locker). */
+    demandPages: 0,
+  };
+  /** Called by runStore after its transaction commits; clears the buffer either way. */
+  takePageObservations(): PageObservation[] {
+    const observations = this.pageObservations;
+    this.pageObservations = [];
+    return observations;
+  }
   // Once a plain fetch() hits a bot challenge, remember it for the rest of this
   // run so we don't keep re-discovering the same block on every subsequent call.
   private useBrowserForJson = false;
@@ -282,6 +332,7 @@ export abstract class BaseScraper implements StoreScraper {
 
   // Fetch a page and return its HTML after the load event + CF challenge clear
   protected async fetchPage(url: string): Promise<string> {
+    this.crawlStats.httpRequests++;
     await this.rateLimit();
     const context = await this.getContext();
     const page = await context.newPage();
@@ -318,6 +369,7 @@ export abstract class BaseScraper implements StoreScraper {
 
   // Like fetchPage, but also waits for a CSS selector to appear after React hydrates
   protected async fetchPageWaitFor(url: string, selector: string): Promise<string> {
+    this.crawlStats.httpRequests++;
     await this.rateLimit();
     const context = await this.getContext();
     const page = await context.newPage();
@@ -448,6 +500,7 @@ export abstract class BaseScraper implements StoreScraper {
   }
 
   protected async fetchTextPlain(url: string, accept: string, postBody?: string, userAgent = USER_AGENT): Promise<string> {
+    this.crawlStats.httpRequests++;
     // Node's fetch() has no default timeout: a server that accepts the
     // connection and then never responds hangs the whole scrape forever.
     // Matches the 30s used on the Playwright paths.
@@ -493,6 +546,7 @@ export abstract class BaseScraper implements StoreScraper {
   // clears itself once its script has run. Reading the body immediately treated that
   // as a refusal, so the browser fallback could never do the one thing it exists for.
   private async fetchJsonViaBrowser<T>(url: string): Promise<T> {
+    this.crawlStats.httpRequests++;
     const context = await this.getContext();
     const page = await context.newPage();
     let delivered = false;
