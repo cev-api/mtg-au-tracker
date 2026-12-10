@@ -894,3 +894,35 @@ it("resolves a plain set's singles category", () => {
   ]);
   expect(m.match(base({ rawName: "Engineered Explosives", setName: "Star Trek Singles" })).printingId).toBe("trk");
 });
+
+describe("catalogue set labels that are not Scryfall names", () => {
+  const catalogue = [
+    { id: "lea", cardName: "Northern Paladin", setCode: "lea", setName: "Limited Edition Alpha", collectorNumber: "29", isFoil: false, finish: "nonfoil" as const },
+    { id: "leb", cardName: "Northern Paladin", setCode: "leb", setName: "Limited Edition Beta", collectorNumber: "30", isFoil: false, finish: "nonfoil" as const },
+    { id: "3ed", cardName: "Northern Paladin", setCode: "3ed", setName: "Revised Edition", collectorNumber: "29", isFoil: false, finish: "nonfoil" as const },
+    { id: "7ed", cardName: "Northern Paladin", setCode: "7ed", setName: "Seventh Edition", collectorNumber: "28", isFoil: false, finish: "nonfoil" as const },
+  ];
+
+  it.each([
+    ["Alpha", "lea"], ["Beta", "leb"], ["Revised", "3ed"], ["Revised/3rd Edition", "3ed"],
+  ])("resolves %s to %s", (label, code) => {
+    const m = new CardMatcher();
+    m.buildForTesting(catalogue);
+    expect(m.resolveSetLabel(label)).toBe(code);
+  });
+
+  it("prices the Alpha listing to Alpha instead of the cheapest printing of that name", () => {
+    const m = new CardMatcher();
+    m.buildForTesting(catalogue);
+    const card = base({ rawName: "Northern Paladin", setName: "Alpha", price: "1267.18" });
+    expect(m.match(card).printingId).toBe("lea");
+  });
+
+  it("withholds an aggregate category label rather than choosing a set", () => {
+    const m = new CardMatcher();
+    m.buildForTesting(catalogue);
+    const card = base({ rawName: "Northern Paladin", setName: "Magic Singles" });
+    expect(m.match(card).printingId).toBeNull();
+  });
+});
+
