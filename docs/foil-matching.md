@@ -80,6 +80,49 @@ Verified against the live catalogue with the matcher built from the production d
 
 A full store refresh republishes every source against the corrected rules; the deals list is only as good as the last complete scrape of each store, which is why stale rows from before the finish fixes appeared beside these.
 
+### Catalogue set labels and the decorative slug — 2026-12-10
+
+The Games Cube's product pages carry **two** categories, and a product can sit in the
+wrong one for its title. The reported case: the Alpha printing of Northern Paladin
+(moderate play, $1,267.18) was listed on the *Seventh Edition* printing, giving that
+printing a $1,267 outlier beside $1.50.
+
+Three facts, each verified live rather than assumed:
+
+- **The slug is not the category.** `/catalog/magic_singles-legacy_core_sets-beta/…`
+  serves a page titled `Alpha`. CrystalCommerce routes on the numeric id and the slug
+  is decorative nav text, so `setNameFromSlug()` was deriving a set the page was not
+  about. The `data-category` attribute is the authoritative label, and it matched the
+  page's `<h1>` on **436 of 436** categories in a full sweep.
+- **Catalogue labels are not Scryfall set names.** `Alpha`, `Beta`, `Unlimited`,
+  `Revised`, `Revised/3rd Edition`, `Ftv 20`, `Portal 1`, `Star Trek: Stardates`,
+  `Edge of Eternity: Stella Sights`, `Spider-Man Eternal` and the Middle-earth /
+  Warhammer Commander spellings all failed to resolve. An unresolved label used to
+  fall through to a name-only match, which is how the Alpha card became Seventh
+  Edition.
+- **Unresolved labels are now withheld, not guessed.** `resolveSetLabel()` peels
+  packaging qualifiers, expands the `Commander:`/`FTV` shorthand and maps the
+  remaining abbreviations; where a label still does not resolve and the card name
+  exists in more than one set, the offer is left unmatched.
+
+`resolveSetLabel()` is public so the read-only diagnostics can report which of a
+store's own labels do not resolve, instead of finding out one wrong price at a time.
+
+**Coverage cost, measured.** The Games Cube re-crawled 406 categories: 95,958
+listings, 84,040 matched (87.6%, down from 90.1%), 11,918 unmatched. The increase is
+not new breakage — it is offers that previously received a *wrong* price:
+
+| Bucket | Unmatched | Why |
+|---|---|---|
+| Non-English variants (Japanese, Italian) | 1,619 | Scryfall's `default_cards` index holds English printings only, so these can never match |
+| Aggregate / bundle labels (`Magic Promos`, `Promo Packs`, `Mystery Booster Playtest`, block labels) | ~2,000 | No single Scryfall set; withheld by design |
+| `- Retro Frame` titles | ~1,500 | The suffix is not stripped from the card name, so the name lookup misses |
+| Everything else | remainder | Categories whose product is filed under a set the card is not in |
+
+The retro-frame naming is the obvious next improvement; it was left out of this change
+because stripping the suffix alone makes the printing ambiguous within one set (retro
+and normal frames share it), and guessing there would repeat the same class of bug.
+
 ### One default seller view per printing
 
 Card URLs no longer select a stock filter. Legacy `stock=all`, `stock=out` and `stock=in` parameters redirect to the same printing URL with that parameter removed. Search context and the exact printing ID are preserved. Stock filtering remains an on-page control. The page itself ignores legacy URL stock state, and search/printing tiles no longer generate stock overrides. Redirects use the public request host and forwarded protocol, including when Next's internal URL is localhost behind the reverse proxy.

@@ -75,6 +75,28 @@ const SET_NAME_ALIASES: Record<string, string> = {
   "Mystical Archives Japanese": "sta",
   "Beta": "leb",
   "Expeditions": "exp",
+  // Early core sets: the catalogue drops "Limited Edition" and "Edition".
+  "Alpha": "lea",
+  "Unlimited": "2ed",
+  "Revised": "3ed",
+  "Revised/3rd Edition": "3ed",
+  "Fbb": "fbb",
+  "Portal 1": "por",
+  "Portal 3 Kingdoms": "ptk",
+  // Universes Beyond and recent sets, where the catalogue's wording differs only in
+  // punctuation or a typo. Every one of these was a label that silently fell through
+  // to a name-only match.
+  "Star Trek: Stardates": "sds",
+  "Edge of Eternity: Stella Sights": "eos",
+  "Spider-Man Eternal": "spe",
+  "Tales Of Middleearth Commander": "ltc",
+  "Tales Of Middleearth Commander Variants": "ltc",
+  "The Lord Of The Rings Tales Of Middleearth": "ltr",
+  "The Lord Of The Rings Tales Of Middleearth Variants": "ltr",
+  "Warhammer 40000 Commander": "40k",
+  "Secret Lair": "sld",
+  "Jurassic Park": "rex",
+  "Ftv 20": "v13",
 };
 
 const SET_NAME_ALIASES_LOWER: Record<string, string> = Object.fromEntries(
@@ -317,8 +339,12 @@ export class CardMatcher {
    * ambiguous across printings, and the code otherwise. Grouping qualifiers are
    * peeled one at a time so "The Hobbit Variants" resolves to The Hobbit, while a
    * name that already matches is never reinterpreted.
+   *
+   * Public so the read-only diagnostics (`check-shopify`, catalogue audits) can
+   * report which of a store's own labels do not resolve, instead of discovering it
+   * one wrong price at a time.
    */
-  private resolveSetName(setName: string | null | undefined): string | null | undefined {
+  resolveSetLabel(setName: string | null | undefined): string | null | undefined {
     if (!setName) return undefined;
     let candidate = setName;
     for (let depth = 0; depth < 3; depth++) {
@@ -356,7 +382,7 @@ export class CardMatcher {
     if (!exactPrinting && (card.language ?? "en") === "en" && !card.scryfallId) return this.matchLegacy(card);
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
-    const namedSetCode = this.resolveSetName(card.setName);
+    const namedSetCode = this.resolveSetLabel(card.setName);
     const resolvedSetCode = card.setCode ?? namedSetCode ?? null;
 
     const normalizedName = normalizeName(stripVariant(card.rawName));
@@ -488,7 +514,7 @@ export class CardMatcher {
   matchCatalogueName(card: ScrapedCard): MatchResult {
     const unmatched: MatchResult = { printingId: null, matchType: "unmatched", confidence: 0 };
     if (!card.sourceNameCleanup || !card.collectorNumber || isArtCard(card)) return unmatched;
-    const set = card.setCode ?? this.resolveSetName(card.setName) ?? null;
+    const set = card.setCode ?? this.resolveSetLabel(card.setName) ?? null;
     if (!set) return unmatched;
     const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
     let target = this.setCollectorIndex.get(`${set}:${card.collectorNumber}:${finish}:${card.language ?? "en"}`);
@@ -521,7 +547,7 @@ export class CardMatcher {
   private matchLegacy(card: ScrapedCard): MatchResult {
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
-    const resolvedSetCode = card.setCode ?? this.resolveSetName(card.setName) ?? null;
+    const resolvedSetCode = card.setCode ?? this.resolveSetLabel(card.setName) ?? null;
 
     const normalizedName = normalizeName(stripVariant(card.rawName));
 
