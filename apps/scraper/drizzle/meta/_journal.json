@@ -204,6 +204,20 @@
       "when": 1796899964594,
       "tag": "0028_verified_empty",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0029_sealed_catalogue",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797000000001,
+      "tag": "0030_store_sealed_shipping",
+      "breakpoints": true
     }
   ]
 }

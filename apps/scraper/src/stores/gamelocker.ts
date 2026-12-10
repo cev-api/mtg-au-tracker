@@ -103,6 +103,7 @@ const SITEMAP_HOST = "https://media.gamelocker.co";
 export interface GameLockerItem {
   catalogueId: string;
   itemName: string;
+  image?: string;
   setName: string;
   cardNumber: string;
   variant: string;

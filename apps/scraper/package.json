@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
+    "scrape:sealed": "tsx src/sealed/scrape.ts",
+    "import:sealed": "tsx src/sealed/import.ts",
+    "rematch:sealed": "tsx src/sealed/rematch.ts",
     "import:scryfall": "NODE_OPTIONS=--max-old-space-size=4096 tsx src/scryfall/bulk-import.ts",
     "import:flavor-names": "tsx src/scryfall/import-flavor-names.ts",
     "revalidate:finishes": "tsx src/stores/run-store-batch.ts",

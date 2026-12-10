@@ -169,6 +169,9 @@ export const stores = pgTable("stores", {
   scraperEnabled: boolean("scraper_enabled").notNull().default(false),
   logoUrl: text("logo_url"),                               // custom logo URL; null falls back to favicon service
   flatShippingAud: text("flat_shipping_aud"),              // null = unknown order rate; eBay may supply per-item postage
+  // Sealed postage is separate from singles: a booster box ships differently from a card.
+  sealedShippingAud: text("sealed_shipping_aud"),          // flat rate from the store's published policy
+  sealedFreeShippingThresholdAud: text("sealed_free_shipping_threshold_aud"),
   // A multi-vendor marketplace: one scraping source whose listings belong to
   // many independent sellers, each named on the row by seller_id. The store row
   // is the scrape source (and the fallback postage/affiliate identity); the
@@ -762,3 +765,22 @@ export const discoveryPrices = pgTable("discovery_prices", {
   cardId: text("card_id").primaryKey(), minPrice: numeric("min_price"), retailers: integer("retailers").notNull(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+// Sealed catalogue and observations are independent of singles prices.
+export const sealedProducts = pgTable("sealed_products", {
+  id: text("id").primaryKey(), game: text("game").notNull(), source: text("source").notNull(),
+  name: text("name").notNull(), setCode: text("set_code"), setName: text("set_name"),
+  category: text("category"), subtype: text("subtype"), releaseDate: date("release_date"),
+  cardCount: integer("card_count"), productSize: integer("product_size"), boosterCount: integer("booster_count"),
+  identifiers: jsonb("identifiers").notNull(), contents: jsonb("contents"), sourceData: jsonb("source_data").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [index("sealed_products_set_idx").on(t.setCode), index("sealed_products_category_idx").on(t.category, t.subtype)]);
+
+export const sealedListings = pgTable("sealed_listings", {
+  storeId: text("store_id").notNull().references(() => stores.id), sourceKey: text("source_key").notNull(),
+  productId: text("product_id").references(() => sealedProducts.id), sellerId: text("seller_id"), sellerName: text("seller_name"),
+  title: text("title").notNull(), variantTitle: text("variant_title"), url: text("url"), imageUrl: text("image_url"),
+  priceAud: numeric("price_aud"), originalPriceAud: numeric("original_price_aud"), inStock: boolean("in_stock"),
+  inventoryQuantity: integer("inventory_quantity"), preorder: boolean("preorder"), shippingAud: numeric("shipping_aud"),
+  sourceData: jsonb("source_data").notNull(), observedAt: timestamp("observed_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.storeId, t.sourceKey] }), index("sealed_listing_product_idx").on(t.productId, t.inStock, t.priceAud), index("sealed_listing_store_idx").on(t.storeId)]);

@@ -27,6 +27,8 @@ export async function seedStores(): Promise<void> {
     scraperEnabled: s.scraperEnabled,
     logoUrl: s.logoUrl,
     flatShippingAud: s.flatShippingAud === null ? null : s.flatShippingAud.toFixed(2),
+    sealedShippingAud: s.sealedShippingAud == null ? null : s.sealedShippingAud.toFixed(2),
+    sealedFreeShippingThresholdAud: s.sealedFreeShippingThresholdAud == null ? null : s.sealedFreeShippingThresholdAud.toFixed(2),
     isMarketplace: s.marketplace === true,
   }));
 
@@ -41,6 +43,8 @@ export async function seedStores(): Promise<void> {
         scraperEnabled: sql`excluded.scraper_enabled`,
         logoUrl: sql`excluded.logo_url`,
         flatShippingAud: sql`excluded.flat_shipping_aud`,
+        sealedShippingAud: sql`excluded.sealed_shipping_aud`,
+        sealedFreeShippingThresholdAud: sql`excluded.sealed_free_shipping_threshold_aud`,
         isMarketplace: sql`excluded.is_marketplace`,
       },
     });
