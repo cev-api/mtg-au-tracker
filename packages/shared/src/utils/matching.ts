@@ -107,3 +107,16 @@ export function extractTreatment(title: string): string | undefined {
   if (/\bborderless\b/.test(t))         return "borderless";
   return undefined;
 }
+
+/** Surge foil is distinct from traditional foil, independently of artwork treatment. */
+export function isSurgeFoil(text: string): boolean {
+  return /\bsurge[\s-]*foil\b/i.test(text);
+}
+
+/** Parse finish metadata, never a card name. Negative labels take precedence. */
+export function parseFinishLabel(text: string): "nonfoil" | "foil" | "etched" | null {
+  if (/\bnon[\s-]*foil\b|^(?:normal|regular)$/i.test(text.trim())) return "nonfoil";
+  if (/\betched\b/i.test(text)) return "etched";
+  if (/\bfoil\b|\bsurgefoil\b/i.test(text)) return "foil";
+  return null;
+}

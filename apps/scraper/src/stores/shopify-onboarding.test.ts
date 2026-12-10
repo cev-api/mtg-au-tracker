@@ -125,9 +125,10 @@ describe("source-specific identity conversions", () => {
     expect(matchSourceCard(m, { ...c, rawName: "Unrelated Card" }, true).printingId).toBeNull();
   });
   it("cross-checks a combined printed/oracle title against the exact printing's flavor name", () => {
-    const m = new CardMatcher(); m.buildForTesting([{ ...printing, cardName: "Kor Haven", flavorName: "Osgiliath, Fallen Capital" }]);
+    const m = new CardMatcher(); m.buildForTesting([{ ...printing, cardName: "Kor Haven", flavorName: "Osgiliath, Fallen Capital", promoTypes: ["surgefoil"] }]);
     const c = { ...card, rawName: "Osgiliath Fallen Capital Kor Haven Borderless Surge Foil", alternateName: undefined, sourceNameCleanup: true as const, setCode: "aaa" };
     expect(matchSourceCard(m, c, true).printingId).toBe("one");
     expect(matchSourceCard(m, { ...c, rawName: "Unverified Reskin Kor Haven Borderless Surge Foil" }, true).printingId).toBeNull();
+    expect(matchSourceCard(m, { ...c, rawName: "Osgiliath Fallen Capital Kor Haven Borderless Foil" }, true).printingId).toBeNull();
   });
 });

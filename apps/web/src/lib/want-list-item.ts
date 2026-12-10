@@ -14,6 +14,7 @@ export interface WantListItem {
   isFoil: boolean;
   finish?: "nonfoil" | "foil" | "etched";   // optional: older localStorage items won't have this
   borderColor?: string | null;               // for variant badge display
+  promoTypes?: string[];
   frameEffects?: string[];                   // for variant badge display
   storeId: string;
   storeName: string;
@@ -40,6 +41,7 @@ export type WantListListing = {
   isFoil: boolean;
   finish?: "nonfoil" | "foil" | "etched";
   borderColor?: string | null;
+  promoTypes?: string[];
   frameEffects?: string[];
   storeId: string;
   storeName: string;

@@ -17,17 +17,24 @@ export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
 }
 
-/** `q`: the search the card was reached from (breadcrumb). `printing`: scope the page to one printing. */
+/**
+ * `q`: the search the card was reached from (breadcrumb). `printing`: scope the page to one printing.
+ *
+ * A scoped link names the printing in the path as well as the query. The path is what lets
+ * `/cards/[slug]/printing/[printing]` be a separately ISR-cached page whose server output is
+ * already scoped; the query keeps client-side selection (and shared links) in sync.
+ */
 export function cardHref(
   cardSlug: string | null | undefined,
   cardId: string,
   { q, printing }: { q?: string; printing?: string } = {},
 ): string {
   const base = `/cards/${cardSlug ?? cardId}`;
+  const path = printing ? `${base}/printing/${encodeURIComponent(printing)}` : base;
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (printing) params.set("printing", printing);
-  return params.size ? `${base}?${params}` : base;
+  return params.size ? `${path}?${params}` : path;
 }
 
 /** Postage as listings show it: "free", an AUD amount, or "—" when the store doesn't say. */

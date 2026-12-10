@@ -63,7 +63,7 @@ export function parseMagentoTitle(title: string): MagentoTitle | null {
   if (/^(foil|etched|etched foil)$/.test(last)) {
     finish = last.startsWith("etched") ? "etched" : "foil";
     tail = tail.slice(0, -1);
-  } else if (/^(non-?foil)$/.test(last)) {
+  } else if (/^(non[ -]?foil)$/.test(last)) {
     tail = tail.slice(0, -1);
   }
 
@@ -104,6 +104,7 @@ export function parseMagentoTile($: cheerio.CheerioAPI, el: Parameters<cheerio.C
   return {
     ...(tile.find("[data-product-id]").first().attr("data-product-id") ? { sourceProductId: tile.find("[data-product-id]").first().attr("data-product-id") } : {}),
     rawName: parsed.cardName,
+    sourceTitle: title,
     setCode: null, // resolved from the set name by the matcher's set index
     setName: parsed.setName,
     collectorNumber: parsed.collectorNumber,

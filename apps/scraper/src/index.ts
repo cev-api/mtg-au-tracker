@@ -23,6 +23,7 @@ import { runEbayImport } from "./ebay/ebay-import.js";
 import { computeMarketStats, refreshSetCardDaily } from "./market/compute-market-stats.js";
 import { refreshPrintingDaily } from "./market/refresh-printing-daily.js";
 import { pruneDelistedListings } from "./market/prune-delisted-listings.js";
+import { prunePriceHistory } from "./market/prune-price-history.js";
 import { logger } from "./lib/logger.js";
 
 const log = logger.child({ component: "scheduler" });
@@ -92,6 +93,14 @@ async function main(): Promise<void> {
       await refreshSetCardDaily();
     } catch (err) {
       log.error({ err }, "set_card_daily refresh failed");
+    }
+
+    // After both summaries have taken what they need from today's rows. Runs every
+    // night because price_history is the one table that grows without bound.
+    try {
+      await prunePriceHistory();
+    } catch (err) {
+      log.error({ err }, "Price history retention failed");
     }
 
     await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));

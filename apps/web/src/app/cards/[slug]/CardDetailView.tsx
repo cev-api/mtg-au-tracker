@@ -2,35 +2,34 @@
 
 import { useState, useMemo, useRef, useLayoutEffect, useCallback, Suspense } from "react";
 import type { ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { CardRow, PrintingWithPrices } from "@/lib/db";
 import { PricesTable } from "./PricesTable";
 import { CardRules } from "./CardRules";
 import { TrendBadge } from "@/app/TrendBadge";
-import { fmtAUD } from "@/lib/utils";
+import { cardHref, fmtAUD } from "@/lib/utils";
 import { MTG_CARD_ASPECT_RATIO } from "@/lib/config";
 import { CardImage } from "@/app/CardImage";
 import { useWantList, toWantListItem } from "@/app/WantListContext";
 import { findWantedItem } from "@/lib/want-list-item";
 import { track } from "@/lib/analytics";
-import { resolvePrinting } from "@/lib/printing-selection";
+import { requestedPrinting, resolvePrinting } from "@/lib/printing-selection";
+import { initialListingStock } from "@/lib/listing-stock";
 import { cardNames } from "@/lib/card-names";
 import { defaultPrinting as pickDefaultPrinting } from "@/lib/card-image";
 import { pillClass } from "@/app/Dropdown";
 import { PrintingPriceHistory } from "./PrintingPriceHistory";
 import { variantBadgeWithFoil, VARIANT_LABELS } from "@/lib/variant-utils";
 
-type CardParams = { printing: string | null; stock: "in" | "out" | "all" | null };
+type CardParams = { printing: string | null };
 
 /** Only this tiny subtree reads the URL, leaving the server-rendered card cached. */
 function PrintingParam({ onChange }: { onChange: (params: CardParams) => void }) {
   const params = useSearchParams();
   const printing = params.get("printing") || null;
-  const rawStock = params.get("stock");
-  const stock = rawStock === "in" || rawStock === "out" || rawStock === "all" ? rawStock : null;
   useLayoutEffect(() => {
-    onChange({ printing, stock });
-  }, [printing, stock, onChange]);
+    onChange({ printing });
+  }, [printing, onChange]);
   return null;
 }
 
@@ -41,6 +40,7 @@ export function CardDetailView({
   trend,
   chart,
   audPerUsd,
+  initialPrintingId = null,
 }: {
   card: CardRow;
   cardSlug: string;
@@ -49,17 +49,23 @@ export function CardDetailView({
   /** Streamed in separately — see PriceChartSection. */
   chart: ReactNode;
   audPerUsd: number;
+  /** Set by the per-printing route so the server-rendered page is already scoped. */
+  initialPrintingId?: string | null;
 }) {
-  const [params, setParams] = useState<CardParams>({ printing: null, stock: null });
+  const router = useRouter();
+  const [params, setParams] = useState<CardParams>({ printing: initialPrintingId });
   const defaultPrinting = pickDefaultPrinting(printings);
   const selectedPrinting = resolvePrinting(printings, params.printing);
   const selectedPrintingId = selectedPrinting?.id ?? null;
   const scope = useMemo(() => selectedPrinting ? [selectedPrinting] : printings, [selectedPrinting, printings]);
-  const [displayPrinting, setDisplayPrinting] = useState(defaultPrinting);
+  const [displayPrinting, setDisplayPrinting] = useState(selectedPrinting ?? defaultPrinting);
   const [flipped, setFlipped] = useState(false);
   const handleParams = useCallback((next: CardParams) => {
-    setParams((current) => current.printing === next.printing && current.stock === next.stock ? current : next);
-  }, []);
+    setParams((current) => {
+      const printing = requestedPrinting(next.printing, initialPrintingId);
+      return current.printing === printing ? current : { printing };
+    });
+  }, [initialPrintingId]);
   useLayoutEffect(() => {
     setDisplayPrinting(selectedPrinting ?? defaultPrinting);
     setFlipped(false);
@@ -73,9 +79,9 @@ export function CardDetailView({
   }
 
   function clearPrintingSelection() {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("printing");
-    window.history.replaceState(null, "", url);
+    // Drop the printing path as well as the query, so a reload is no longer scoped.
+    const q = new URL(window.location.href).searchParams.get("q") ?? undefined;
+    router.push(cardHref(cardSlug, card.id, { q }));
   }
 
   const { items, addItem, removeItem } = useWantList();
@@ -90,7 +96,7 @@ export function CardDetailView({
     const price = offers[0]?.price;
     addItem(toWantListItem({ printingId: printing.id, setName: printing.setName, setCode: printing.setCode,
       rarity: printing.rarity, isFoil: printing.isFoil, finish: printing.finish,
-      borderColor: printing.borderColor, frameEffects: printing.frameEffects, imageUri: printing.imageUri,
+      borderColor: printing.borderColor, frameEffects: printing.frameEffects, promoTypes: printing.promoTypes, imageUri: printing.imageUri,
       storeId: price?.storeId ?? "", storeName: price?.storeName ?? "No current listing",
       priceAud: price ? Number(price.priceAud) : 0, shippingAud: price?.shippingAud ? Number(price.shippingAud) : null,
       condition: price?.condition ?? null, url: price?.url ?? null },
@@ -246,8 +252,8 @@ export function CardDetailView({
           <p className="text-cream-dim/50">No printings found for this card.</p>
         ) : (
           <PricesTable
-            key={`${selectedPrintingId ?? "all"}:${params.stock ?? "saved"}`}
-            initialStock={params.stock}
+            key={`${selectedPrintingId ?? "all"}:${initialListingStock(Boolean(selectedPrinting)) ?? "saved"}`}
+            initialStock={initialListingStock(Boolean(selectedPrinting))}
             rememberFilters={!selectedPrinting}
             printings={scope}
             onHoverPrinting={handleHoverPrinting}
@@ -272,7 +278,7 @@ export function CardDetailView({
             {printings.map((printing) => {
               const variantNames = cardNames(card.name, printing.displayName);
               return (
-                <a key={printing.id} href={`/cards/${cardSlug}?printing=${encodeURIComponent(printing.id)}&stock=all`}
+                <a key={printing.id} href={cardHref(cardSlug, card.id, { printing: printing.id })}
                   className="rounded-lg border border-subtle bg-surface p-2 hover:border-accent" aria-current={printing.id === selectedPrintingId ? "true" : undefined}>
                   <CardImage uri={printing.imageUri} alt={variantNames.primary} foil={printing.isFoil} sizes="(min-width: 1024px) 180px, 40vw" className="w-full rounded-lg" />
                   <span className="mt-1 block text-sm capitalize text-cream">{variantNames.primary}</span>

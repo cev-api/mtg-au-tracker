@@ -193,7 +193,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
         c.id AS card_id, c.slug, c.name,
         p.id AS printing_id, p.set_code, p.set_name, p.collector_number, p.flavor_name, p.rarity,
         p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
-        p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.image_uri, p.released_at,
+        p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
         sp.in_stock, sp.scraped_at, sp.price_aud::numeric AS price, sp.shipping_aud, sp.condition, sp.url,
         sp.store_id, sp.seller_id, sp.seller_name, sp.retailer_key,
         -- A marketplace seller is the shop a buyer deals with, so it is the label;
@@ -255,7 +255,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
           'printing_id', printing_id, 'set_code', set_code, 'set_name', set_name,
           'collector_number', collector_number, 'rarity', rarity, 'is_foil', is_foil,
           'in_stock', in_stock, 'scraped_at', scraped_at, 'language', language, 'finish', finish, 'treatment', treatment, 'border_color', border_color,
-          'frame_effects', frame_effects, 'image_uri', image_uri, 'price', price,
+          'frame_effects', frame_effects, 'promo_types', promo_types, 'image_uri', image_uri, 'price', price,
           'shipping_aud', shipping_aud, 'condition', condition,
           'url', url, 'store_id', store_id, 'store_name', store_name,
           'other_stores', other_stores, 'other_min', other_min

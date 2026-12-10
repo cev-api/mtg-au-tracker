@@ -54,7 +54,7 @@ export function parseAllInTitleFormat(product: ShopifyProduct): AllInTitleResult
   const pipeParts = product.title.split(" | ");
   if (pipeParts.length >= 3) {
     const lastPart = pipeParts[pipeParts.length - 1].trim();
-    const titleFoil = /\bFoil\b/i.test(lastPart);
+    const titleFoil = /\bFoil\b/i.test(lastPart) && !/\bnon[ -]?foil\b/i.test(lastPart);
     const cardName = lastPart.replace(/\s+Foil\s+Edition\s*$/i, "").trim();
     return { cardName, collectorNumber: null, setName: null, titleFoil };
   }
@@ -76,7 +76,7 @@ export function parseAllInTitleFormat(product: ShopifyProduct): AllInTitleResult
       collectorNumber = null;
     }
 
-    const titleFoil = /\bFoil\b/i.test(working);
+    const titleFoil = /\bFoil\b/i.test(working) && !/\bnon[ -]?foil\b/i.test(working);
 
     // The rarity letter (or "Land") separates the card name+treatments from
     // the set name. Use the LAST occurrence to handle edge cases where a
@@ -122,7 +122,7 @@ export function parseAllInTitleFormat(product: ShopifyProduct): AllInTitleResult
   // ── Format 1 ────────────────────────────────────────────────────────────
   let working = product.title.replace(/\s+NM\s*\/\s*M\s*$/i, "").trim();
 
-  const titleFoil = /\bFoil\b/i.test(working);
+  const titleFoil = /\bFoil\b/i.test(working) && !/\bnon[ -]?foil\b/i.test(working);
 
   // Strip words that aren't part of the name, set, or collector#
   working = working

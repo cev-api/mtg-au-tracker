@@ -14,7 +14,7 @@
 
 import { stripVariant } from "@mtg-au/shared";
 import type { ShopifyProduct } from "../shopify-types.js";
-import { parseSkuData } from "../sku-parser.js";
+import { parseSkuData, type SkuFormat } from "../sku-parser.js";
 import { finishFromText, unpadCollector } from "../../lib/utils.js";
 
 // ── Product title parsing ─────────────────────────────────────────────────────
@@ -127,7 +127,7 @@ export interface StandardTitleResult {
    * Chromatic needs this because Condition is its only variant option, so a
    * foil listing carries no other signal that it is one.
    */
-  titleFinish: "foil" | "etched" | null;
+  titleFinish: "nonfoil" | "foil" | "etched" | null;
 }
 
 /**
@@ -147,7 +147,28 @@ const PAREN_SET_COLLECTOR = /\(([A-Z0-9]{2,6})\s*-\s*(\d{1,4}[a-z]?)(?:\/\d+)?\)
  * bracket — card names of their own can end in digits. Read before the dash rule,
  * which would otherwise take a trailing "- Foil" as the set name.
  */
-const COLLECTOR_BEFORE_SET_PAREN = /^(.+)\s+(\d{1,4}[a-z]?)(?:\/\d+)?\s+\(([^()]+)\)\s*(?:-\s*(.+?))?\s*$/;
+const COLLECTOR_BEFORE_SET_PAREN = /^(.+)\s+(\d{1,4}[a-z]?)(?:\/\d+)?\s+\(([^()]+)\)(?:\s*\((Commander)\))?\s*(?:-\s*(.+?))?\s*$/i;
+
+/**
+ * The Card Hub style: "Loyal Retainers (136) (Commander: Marvel Super Heroes)".
+ * The collector number is parenthesised rather than bare, and the set follows in
+ * its own parenthetical. Without this rule the number was never read and the
+ * listing matched the cheapest same-named printing in an older set (Portal Three
+ * Kingdoms #12 instead of Marvel Super Heroes Commander #136).
+ *
+ * A trailing "(Commander)" belongs to the set label: the store writes
+ * "Wave of Reckoning (112) (Secrets of Strixhaven)(Commander)" for the Commander
+ * set printing (soc), not the main-set one.
+ */
+const PAREN_COLLECTOR_BEFORE_SET = /^(.+?)\s+\((\d{1,4}[a-z]?)(?:\/\d+)?\)\s*\(([^()]+)\)(?:\s*\((Commander)\))?\s*(?:-\s*(.+?))?\s*$/i;
+
+/**
+ * Shuffled style: "Exalted Angel (30A-P-010) - 30th Anniversary Play Promos Foil".
+ * The parenthetical carries the set, a promo marker and the number; the trailing
+ * text names the set. The store's "30A" is ambiguous between Anniversary Edition and
+ * its Play Promos, so the printed set name is the evidence used — the code is not.
+ */
+const PAREN_PROMO_CODE = /^(.+?)\s+\(([A-Z0-9]{2,6})-P-(\d{1,4}[a-z]?)\)\s*(?:-\s*(.+?))?\s*$/i;
 
 /** Trailing "- {Rarity} - {Finish}" segments Spellroo appends after the set name. */
 const TRAILING_RARITY_FINISH = new Set([
@@ -162,12 +183,12 @@ const TRAILING_RARITY_FINISH = new Set([
 const FINISH_PREFIX = /^(ETCHED )?FOIL\s+/;
 
 /** Returns null when the product should be skipped entirely (unhandled variant type). */
-export function parseStandardTitle(product: ShopifyProduct): StandardTitleResult | null {
+export function parseStandardTitle(product: ShopifyProduct, skuFormat?: SkuFormat): StandardTitleResult | null {
   // Plenty of Games appends the finish after the set bracket. Read it before
   // extracting the set so both the name and the printing metadata survive.
   const bracketFinish = /^(.+\[[^\]]+\])\s+(Foil|Etched Foil)$/i.exec(product.title);
   if (bracketFinish) {
-    const parsed = parseStandardTitle({ ...product, title: bracketFinish[1] });
+    const parsed = parseStandardTitle({ ...product, title: bracketFinish[1] }, skuFormat);
     return parsed && { ...parsed, titleFinish: /^etched/i.test(bracketFinish[2]) ? "etched" : "foil" };
   }
   // Keep language in mapProduct's original title, and remove these annotations
@@ -185,13 +206,13 @@ export function parseStandardTitle(product: ShopifyProduct): StandardTitleResult
   const finishPrefix = FINISH_PREFIX.exec(product.title);
   if (finishPrefix) {
     const rest = product.title.slice(finishPrefix[0].length);
-    const parsed = parseStandardTitle({ ...product, title: rest });
+    const parsed = parseStandardTitle({ ...product, title: rest }, skuFormat);
     // "FOIL Azorius Signet (Foil Etched) (SLD-286)" is etched — the prefix alone undersells it.
     const etched = finishPrefix[1] !== undefined || /\bfoil etched\b|\betched foil\b/i.test(rest);
     return parsed && { ...parsed, titleFinish: parsed.titleFinish ?? (etched ? "etched" : "foil") };
   }
 
-  const skuData = parseSkuData(product.variants[0]?.sku);
+  const skuData = parseSkuData(product.variants[0]?.sku, skuFormat);
   let setCode: string | null = null;
   let collectorNumber: string | null = null;
 
@@ -225,12 +246,43 @@ export function parseStandardTitle(product: ShopifyProduct): StandardTitleResult
   if (collectorBeforeSet && !skuData.setCode) {
     // Only a suffix that names a finish overrides the variant axes; "- Near Mint"
     // must leave them alone, so this stays null unless the title actually says so.
-    const suffix = collectorBeforeSet[4] ?? "";
+    const suffix = collectorBeforeSet[5] ?? "";
     return {
       cardName: collectorBeforeSet[1].trim(),
       setCode: null,
-      setName: collectorBeforeSet[3].trim(),
+      setName: `${collectorBeforeSet[3].trim()}${collectorBeforeSet[4] ? " Commander" : ""}`,
       collectorNumber: unpadCollector(collectorBeforeSet[2]),
+      skuFoil: skuData.isFoil,
+      titleFinish: finishFromText(suffix),
+    };
+  }
+
+  // Promo-coded parenthetical, e.g. "Exalted Angel (30A-P-010) - 30th Anniversary
+  // Play Promos Foil". The trailing text names the set; the code cannot distinguish
+  // the Anniversary Edition from its Play Promos.
+  const parenPromoCode = PAREN_PROMO_CODE.exec(product.title.trim());
+  if (parenPromoCode && !skuData.setCode) {
+    const trailing = parenPromoCode[4] ?? "";
+    return {
+      cardName: parenPromoCode[1].trim(),
+      setCode: null,
+      setName: trailing.replace(/\s*\b(?:non[ -]?)?foil\b\s*$/i, "").trim() || null,
+      collectorNumber: unpadCollector(parenPromoCode[3]),
+      skuFoil: skuData.isFoil,
+      titleFinish: finishFromText(trailing),
+    };
+  }
+
+  // Parenthesised collector number before a set parenthetical, e.g.
+  // "Loyal Retainers (136) (Commander: Marvel Super Heroes)".
+  const parenCollectorBeforeSet = PAREN_COLLECTOR_BEFORE_SET.exec(product.title.trim());
+  if (parenCollectorBeforeSet && !skuData.setCode) {
+    const suffix = parenCollectorBeforeSet[5] ?? "";
+    return {
+      cardName: parenCollectorBeforeSet[1].trim(),
+      setCode: null,
+      setName: `${parenCollectorBeforeSet[3].trim()}${parenCollectorBeforeSet[4] ? " Commander" : ""}`,
+      collectorNumber: unpadCollector(parenCollectorBeforeSet[2]),
       skuFoil: skuData.isFoil,
       titleFinish: finishFromText(suffix),
     };

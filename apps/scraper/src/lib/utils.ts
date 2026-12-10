@@ -33,8 +33,9 @@ export function unpadCollector(raw: string): string {
   return raw.replace(/^([A-Za-z]?)0*(\d)/, "$1$2").toLowerCase();
 }
 
-/** Finish named in a title's variant text, or null. "Etched Foil" is etched, so etched wins. */
-export function finishFromText(text: string): "etched" | "foil" | null {
+/** Finish named in a title's variant text, or null. Explicit nonfoil is checked before foil substrings. */
+export function finishFromText(text: string): "nonfoil" | "etched" | "foil" | null {
+  if (/\bnon[\s-]*foil\b/i.test(text)) return "nonfoil";
   return /\betched\b/i.test(text) ? "etched" : /\bfoil\b/i.test(text) ? "foil" : null;
 }
 

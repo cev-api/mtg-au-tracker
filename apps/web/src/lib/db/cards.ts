@@ -66,6 +66,7 @@ export type PrintingRow = {
   finish: string;
   border_color: string | null;
   frame_effects: string[];
+  promo_types?: string[];
   image_uri: string | null;
   image_uri_back: string | null;
   scryfall_uri: string;
@@ -115,6 +116,7 @@ export type PrintingWithPrices = {
   finish: "nonfoil" | "foil" | "etched";
   borderColor: string | null;
   frameEffects: string[];
+  promoTypes?: string[];
   imageUri: string | null;
   imageUriBack: string | null;
   scryfallUri: string;
@@ -389,6 +391,7 @@ export async function getPrintingsWithPrices(
       p.finish,
       p.border_color,
       p.frame_effects,
+      p.promo_types,
       p.image_uri,
       p.image_uri_back,
       p.scryfall_uri,
@@ -428,6 +431,7 @@ export async function getPrintingsWithPrices(
         finish: (row.finish as "nonfoil" | "foil" | "etched") ?? (row.is_foil ? "foil" : "nonfoil"),
         borderColor: row.border_color ?? null,
         frameEffects: row.frame_effects ?? [],
+        promoTypes: row.promo_types ?? [],
         imageUri: row.image_uri,
         imageUriBack: row.image_uri_back,
         scryfallUri: row.scryfall_uri,

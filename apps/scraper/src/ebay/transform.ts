@@ -475,6 +475,7 @@ export function transformEbayItem(item: EbayItemSummary, recognizer: SetRecogniz
 
   return {
     rawName,
+    sourceTitle: item.title,
     setCode: null,        // eBay doesn't provide Scryfall set codes
     setName,
     collectorNumber: collector?.[1].toLowerCase() ?? null,

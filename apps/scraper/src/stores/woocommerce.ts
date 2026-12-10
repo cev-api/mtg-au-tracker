@@ -176,12 +176,13 @@ export function toOffers(
   if (!collectorNumber) return [];
 
   const out: ScrapedCard[] = [];
-  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched", variantId?: number, originalPrice?: string | null) => {
+  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched", variantId?: number, originalPrice?: string | null, finishLabel?: string | null) => {
     if (!price) return;
     out.push({
       sourceProductId: String(product.id), sourceVariantId: variantId == null ? null : String(variantId),
       sourceSku: product.sku ?? null, originalPrice: originalPrice ?? null,
       rawName: parsed.cardName,
+      sourceTitle: `${product.name} ${finishLabel ?? ""}`,
       setCode,
       setName: parsed.setName,
       collectorNumber,
@@ -208,6 +209,7 @@ export function toOffers(
         finishOf(axisOf(variation.attributes, "finish")),
         variation.variation_id,
         variation.display_regular_price == null ? null : variation.display_regular_price.toFixed(2),
+        axisOf(variation.attributes, "finish"),
       );
     }
     return out;
@@ -224,6 +226,7 @@ export function toOffers(
     finishOf(axisOf(axes, "finish")),
     only?.id,
     product.prices.regular_price ? priceFromMinorUnits(product.prices.regular_price, product.prices.currency_minor_unit ?? 2) : null,
+    axisOf(axes, "finish"),
   );
   return out;
 }

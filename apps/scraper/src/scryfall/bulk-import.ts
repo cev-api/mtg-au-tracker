@@ -6,7 +6,7 @@
  */
 
 import { refreshMechanics } from "./refresh-mechanics.js";
-import { mkdir } from "fs/promises";
+import { mkdir, rm } from "fs/promises";
 import { createWriteStream, createReadStream } from "fs";
 import { createInterface } from "readline";
 import { pipeline } from "stream/promises";
@@ -225,6 +225,13 @@ export async function runScryfallImport(): Promise<void> {
   } catch (err) {
     log.error({ err }, "Card facet aggregate refresh failed — printing counts and facets are stale until the next import");
   }
+
+  // The bulk file is 600MB+ and is only read while importing. Left in place it sits
+  // on the 20GB VPS disk for a month between runs — most of the free space on the one
+  // volume that cannot grow. It is re-downloaded on the next import.
+  await rm(OUTPUT_FILE, { force: true }).catch((err) => {
+    log.warn({ err, path: OUTPUT_FILE }, "Could not remove the Scryfall bulk file");
+  });
 
   log.info("Scryfall import complete");
 }

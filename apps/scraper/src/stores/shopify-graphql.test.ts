@@ -372,7 +372,7 @@ describe("GraphQL products feed mapProduct unchanged", () => {
       condition: "NM",
       inStock: true,
       priceType: "sell",
-      sourceUrl: "https://thegamesdistrict.com/products/arcane-signet-bloomburrow-commander",
+      sourceUrl: "https://thegamesdistrict.com/products/arcane-signet-bloomburrow-commander?variant=555",
     });
   });
 

@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
           p.is_foil,
           p.finish,
           p.border_color,
-          p.frame_effects,
+          p.frame_effects, p.promo_types,
           p.image_uri,
           NULL::int AS stock_qty,
           NULL::text AS variant_id

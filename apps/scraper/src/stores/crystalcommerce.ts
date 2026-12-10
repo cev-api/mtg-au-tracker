@@ -232,6 +232,7 @@ export function parseCategoryPage(html: string, baseUrl: string, fallbackSetName
       cards.push({
         ...(language !== "en" ? { language } : {}),
         rawName: cardName,
+        sourceTitle: `${title} ${desc}`,
         setCode: null,
         setName: $form.attr("data-category")?.trim() || fallbackSetName,
         collectorNumber,

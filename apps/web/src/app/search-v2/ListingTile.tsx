@@ -40,6 +40,7 @@ function AddToWantListButton({ tile, view }: { tile: SearchTile; view: SearchVie
         finish: tile.finish,
         borderColor: tile.border_color,
         frameEffects: tile.frame_effects,
+        promoTypes: tile.promo_types,
         imageUri: tile.image_uri,
         priceAud: tile.price,
         shippingAud: tile.shipping_aud ? parseFloat(tile.shipping_aud) : null,
@@ -77,14 +78,14 @@ const TILE_SIZES = "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 20vw";
 
 /** `priority`: an above-the-fold tile, loaded at once rather than lazily. */
 export function ListingTile({ tile, view, query, priority = false }: { tile: SearchTile; view: SearchView; query: string; priority?: boolean }) {
-  const href = (tile.in_stock === false ? ((url: string) => url + (url.includes("?") ? "&" : "?") + "stock=out") : ((url: string) => url))(cardHref(tile.slug, tile.card_id, { q: query, printing: view === "card" ? undefined : tile.printing_id }));
+  const href = cardHref(tile.slug, tile.card_id, { q: query, printing: view === "card" ? undefined : tile.printing_id });
   const onCardClick = () => track("card-click", { card: tile.name, source: "search-v2" });
   // A reskin tile leads with the name printed on it, like the card page and catalogues.
   const names = cardNames(tile.name, tile.flavor_name);
   const badges = [
     tile.in_stock === false && "Out of stock",
     tile.language && tile.language !== "en" && tile.language.toUpperCase(),
-    tile.finish !== "nonfoil" && facetValueLabel("finish", tile.finish),
+    tile.finish !== "nonfoil" && (tile.promo_types?.includes("surgefoil") ? "Surge Foil" : facetValueLabel("finish", tile.finish)),
     tile.treatment !== DEFAULT_TREATMENT && facetValueLabel("treatment", tile.treatment),
     view === "listings" && tile.condition,
   ].filter(Boolean) as string[];

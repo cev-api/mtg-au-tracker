@@ -12,6 +12,7 @@ export type StoreListing = {
   isFoil: boolean;
   finish: "nonfoil" | "foil" | "etched";
   borderColor: string | null;
+  promoTypes?: string[];
   frameEffects: string[];
   imageUri: string | null;
   priceAud: number;
@@ -32,6 +33,7 @@ export type StoreListingRow = {
   finish: string | null;
   border_color: string | null;
   frame_effects: string[];
+  promo_types?: string[];
   image_uri: string | null;
   price_aud: string;
   shipping_aud: string | null;
@@ -51,6 +53,7 @@ export function mapListingRow(row: StoreListingRow): StoreListing {
     isFoil: row.is_foil,
     finish: (row.finish ?? (row.is_foil ? "foil" : "nonfoil")) as StoreListing["finish"],
     borderColor: row.border_color ?? null,
+    promoTypes: row.promo_types ?? [],
     frameEffects: row.frame_effects ?? [],
     imageUri: row.image_uri,
     priceAud: parseFloat(row.price_aud),

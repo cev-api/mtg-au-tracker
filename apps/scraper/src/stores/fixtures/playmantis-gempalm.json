@@ -1,0 +1,123 @@
+{
+  "id": 7901794402348,
+  "title": "Gempalm Incinerator",
+  "body_html": "Cycling {1}{R} ({1}{R}, Discard this card: Draw a card.)\nWhen you cycle this card, you may have it deal X damage to target creature, where X is the number of Goblins on the battlefield.",
+  "vendor": "Wizards of the Coast",
+  "product_type": "Single Card",
+  "created_at": "2025-06-01T10:33:04+10:00",
+  "handle": "gempalm-incinerator-122",
+  "updated_at": "2026-12-10T01:41:18+10:00",
+  "published_at": "2025-06-01T10:33:03+10:00",
+  "template_suffix": "mtg-singles",
+  "published_scope": "global",
+  "tags": [
+    "17c231e3-10ec-458b-bba1-891812e000f6",
+    "Buylist"
+  ],
+  "variants": [
+    {
+      "id": 44411726397484,
+      "product_id": 7901794402348,
+      "title": "Nonfoil",
+      "price": "1.00",
+      "sku": "DMR-122",
+      "position": 1,
+      "compare_at_price": "",
+      "fulfillment_service": "manual",
+      "inventory_management": "shopify",
+      "option1": "Nonfoil",
+      "option2": null,
+      "option3": null,
+      "created_at": "2025-06-01T10:33:04+10:00",
+      "updated_at": "2026-12-10T01:41:18+10:00",
+      "taxable": true,
+      "barcode": null,
+      "grams": 0,
+      "image_id": null,
+      "weight": 0.0,
+      "weight_unit": "kg",
+      "requires_shipping": true,
+      "quantity_rule": {
+        "min": 1,
+        "max": null,
+        "increment": 1
+      },
+      "price_currency": "AUD",
+      "compare_at_price_currency": "",
+      "quantity_price_breaks": [],
+      "available": true,
+      "inventory_quantity": 0
+    },
+    {
+      "id": 44411726430252,
+      "product_id": 7901794402348,
+      "title": "Foil",
+      "price": "2.00",
+      "sku": "FDMR-122",
+      "position": 2,
+      "compare_at_price": "",
+      "fulfillment_service": "manual",
+      "inventory_management": "shopify",
+      "option1": "Foil",
+      "option2": null,
+      "option3": null,
+      "created_at": "2025-06-01T10:33:04+10:00",
+      "updated_at": "2026-12-10T01:41:18+10:00",
+      "taxable": true,
+      "barcode": null,
+      "grams": 0,
+      "image_id": null,
+      "weight": 0.0,
+      "weight_unit": "kg",
+      "requires_shipping": true,
+      "quantity_rule": {
+        "min": 1,
+        "max": null,
+        "increment": 1
+      },
+      "price_currency": "AUD",
+      "compare_at_price_currency": "",
+      "quantity_price_breaks": [],
+      "available": true,
+      "inventory_quantity": 0
+    }
+  ],
+  "options": [
+    {
+      "id": 10060394102828,
+      "product_id": 7901794402348,
+      "name": "Finish",
+      "position": 1,
+      "values": [
+        "Nonfoil",
+        "Foil"
+      ]
+    }
+  ],
+  "images": [
+    {
+      "id": 42065196548140,
+      "product_id": 7901794402348,
+      "position": 1,
+      "created_at": "2025-06-01T10:33:04+10:00",
+      "updated_at": "2025-06-01T10:33:04+10:00",
+      "alt": null,
+      "width": 672,
+      "height": 936,
+      "src": "https://cdn.shopify.com/s/files/1/0672/1981/6492/files/17c231e3-10ec-458b-bba1-891812e000f6.jpg?v=1748737984",
+      "variant_ids": []
+    }
+  ],
+  "image": {
+    "id": 42065196548140,
+    "product_id": 7901794402348,
+    "position": 1,
+    "created_at": "2025-06-01T10:33:04+10:00",
+    "updated_at": "2025-06-01T10:33:04+10:00",
+    "alt": null,
+    "width": 672,
+    "height": 936,
+    "src": "https://cdn.shopify.com/s/files/1/0672/1981/6492/files/17c231e3-10ec-458b-bba1-891812e000f6.jpg?v=1748737984",
+    "variant_ids": []
+  }
+}

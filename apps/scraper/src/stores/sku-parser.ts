@@ -33,8 +33,21 @@ export interface SkuData {
 
 const NON_FOIL_FINISHES = new Set(["NF", "NONFOIL", "NON-FOIL"]);
 
-export function parseSkuData(sku: string | null | undefined): SkuData {
+export type SkuFormat = "finish-prefixed-set-collector";
+
+export function parseSkuData(sku: string | null | undefined, format?: SkuFormat): SkuData {
   if (!sku) return { setCode: null, collectorNumber: null, isFoil: null };
+
+  const inventoryFinish = /^(?:MTG-\d+|undefined)-(NF|F|FOIL|ETCHED)-\d+$/i.exec(sku);
+  if (inventoryFinish) return { setCode: null, collectorNumber: null, isFoil: inventoryFinish[1].toUpperCase() !== "NF" };
+
+  // Play Mantis: DMR-122 / FDMR-122. Opt in: FIN is a real set, while FFIN means foil FIN.
+  // Never infer this convention for another store's inventory identifiers.
+  if (format === "finish-prefixed-set-collector") {
+    const match = /^(F)?([A-Z0-9]{3})-(\d{1,4}[a-z]?)$/i.exec(sku);
+    return match ? { setCode: match[2].toLowerCase(), collectorNumber: match[3].replace(/^0+(?=\d)/, "").toLowerCase(), isFoil: !!match[1] }
+      : { setCode: null, collectorNumber: null, isFoil: null };
+  }
 
   // Format A: SET-COLLECTOR-LANG-FINISH-CONDITION  e.g. "MOC-381-EN-NF-1"
   // Handles DFC collector numbers:  "MH3-244//244-EN-NF-1" (the //NNN part is ignored)
@@ -47,6 +60,32 @@ export function parseSkuData(sku: string | null | undefined): SkuData {
       collectorNumber: formatA[2].toLowerCase(),
       isFoil: !NON_FOIL_FINISHES.has(finish),
     };
+  }
+
+  // Promo Pack printings carry a trailing "p" on Scryfall: "PELD-239-PROMO-PACK-EN-NF-1"
+  // is Throne of Eldraine Promos #239p, not the prerelease-stamped #239s the store
+  // sells separately. Without this the number resolved to whatever printing held 239.
+  const promoPack = /^([A-Z0-9]{2,6})-(\d{1,4}[a-z]?)-(?:PROMO-PACK|PPACK|PROMO)-[A-Z]{2}-(NF|FO|F|FOIL|ETCHED|NONFOIL)-\d+$/i.exec(sku);
+  if (promoPack) {
+    return { setCode: promoPack[1].toLowerCase(), collectorNumber: `${promoPack[2].toLowerCase()}p`,
+      isFoil: !NON_FOIL_FINISHES.has(promoPack[3].toUpperCase()) };
+  }
+
+  // A marker word between the collector and the language is evidence for neither:
+  // "PSSH-5-GUAY-EN-FO-1" is set PSSH, collector 5, foil.
+  const marker = /^([A-Z0-9]{2,6})-(\d{1,4}[a-z]?)-[A-Z]{2,12}-[A-Z]{2}-(NF|FO|F|FOIL|ETCHED|NONFOIL)-\d+$/i.exec(sku);
+  if (marker) {
+    return { setCode: marker[1].toLowerCase(), collectorNumber: marker[2].toLowerCase(),
+      isFoil: !NON_FOIL_FINISHES.has(marker[3].toUpperCase()) };
+  }
+
+  // ScryPOS with the card name where the collector number goes:
+  // "MTG-EN-TRC-VINDICATE-001-NO-1". The set is exact evidence; the trailing number
+  // is the store's own sequence and must not be read as a Scryfall collector number.
+  const scryposNamed = /^MTG-[A-Z]{2}-([A-Z0-9]{2,6})-[A-Z][A-Z0-9-]*?-\d+-(NO|NF|FO|F|ETCHED)-\d+$/i.exec(sku);
+  if (scryposNamed) {
+    return { setCode: scryposNamed[1].toLowerCase(), collectorNumber: null,
+      isFoil: !/^(NO|NF)$/i.test(scryposNamed[2]) };
   }
 
   // ScryPOS: MTG-LANG-SET-COLLECTOR-FINISH-CONDITION, e.g. MTG-EN-SOA-34-NO-1.

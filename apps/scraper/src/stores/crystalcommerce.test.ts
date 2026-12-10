@@ -202,6 +202,7 @@ describe("parseCategoryPage", () => {
     expect(cards).toHaveLength(2);
     expect(cards[0]).toEqual({
       rawName: "Baylen, the Haymaker",
+      sourceTitle: "Baylen, the Haymaker - Raised Foil - Borderless NM-Mint, English",
       setCode: null,
       setName: "Bloomburrow Variants",
       collectorNumber: null,

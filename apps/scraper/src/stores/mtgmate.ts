@@ -31,7 +31,8 @@
 import { type ScrapedCard, normaliseCondition } from "@mtg-au/shared";
 import { BaseScraper } from "./base-scraper.js";
 import { logger } from "../lib/logger.js";
-import { MTGMATE_CONCURRENCY, MTGMATE_FULL_SCAN_DAYS } from "../lib/config.js";
+import { MTGMATE_CONCURRENCY, MTGMATE_FULL_SCAN_DAYS, MTGMATE_REQUEST_DELAY_MS,
+  MTGMATE_CHALLENGE_COOLDOWN_MS, MTGMATE_COOLDOWN_AFTER_FAILURES } from "../lib/config.js";
 import { storeBaseUrl } from "./stores.config.js";
 import { ProbeCache } from "../lib/probe-cache.js";
 
@@ -90,6 +91,7 @@ export function mapEntry(entry: MtgMateCardEntry): ScrapedCard {
     : flags.includes("foil") || entry.finish === "Foil" ? "foil" : "nonfoil";
   return {
     rawName: entry.name,
+    sourceTitle: `${entry.name} ${entry.finish}`,
     setCode: entry.set_code || null,
     setName: entry.set_name || null,
     collectorNumber: parseCollectorNumber(entry.link_path),
@@ -107,6 +109,20 @@ export function mapEntry(entry: MtgMateCardEntry): ScrapedCard {
 }
 
 export class MtgMateScraper extends BaseScraper {
+  // MTG Mate's edge rejects non-browser TLS fingerprints. A plain fetch() — or curl
+  // with the same User-Agent — is answered with a Cloudflare challenge every time,
+  // while a Chromium navigation to the same URL returns the JSON. Going straight to
+  // the browser is therefore both faster and the only thing that works: the plain
+  // attempt could never recover, and every set it tried burned a request.
+  protected readonly browserOnlyJson = true;
+  // No persistent profile: a profile that has been challenged once carries that
+  // state into the next run and is challenged more, not less. Sessions are recycled
+  // instead, which starts clean without keeping the flagged one.
+  protected readonly browserProfile = null;
+  // Cloudflare's budget for this host is tight: 4s spacing was measured clean over
+  // 22 consecutive probes, while 0.5s spacing was challenged within minutes.
+  protected readonly rateLimitMs = MTGMATE_REQUEST_DELAY_MS;
+
   // Fetch card data for one set code.
   //
   // Returns entries (possibly empty) when the set was successfully probed, and
@@ -155,6 +171,7 @@ export class MtgMateScraper extends BaseScraper {
     let scraped = 0;
     let withData = 0;
     let failed = 0;
+    let consecutiveFailures = 0;
     const validCodes: string[] = [];
 
     // Process set codes in parallel batches
@@ -170,10 +187,23 @@ export class MtgMateScraper extends BaseScraper {
         // doesn't drop a whole set from prices until the next full scan.
         if (entries === null) {
           failed++;
+          consecutiveFailures++;
           this.crawlComplete = false;
           validCodes.push(batch[j]);
+          // A challenge is not per-request: once it starts, every probe is refused
+          // until the penalty lapses. Stop asking for a while instead of spending
+          // the recovery window on guaranteed failures.
+          if (consecutiveFailures >= MTGMATE_COOLDOWN_AFTER_FAILURES) {
+            log.warn(
+              { consecutive_failures: consecutiveFailures, cooldown_ms: MTGMATE_CHALLENGE_COOLDOWN_MS, scraped, total: codes.length },
+              "MTG Mate is refusing requests — cooling down before continuing",
+            );
+            await new Promise((r) => setTimeout(r, MTGMATE_CHALLENGE_COOLDOWN_MS));
+            consecutiveFailures = 0;
+          }
           continue;
         }
+        consecutiveFailures = 0;
         if (entries.length > 0) {
           withData++;
           validCodes.push(batch[j]);

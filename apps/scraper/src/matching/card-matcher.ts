@@ -22,7 +22,7 @@
 
 import { eq } from "drizzle-orm";
 import { db, schema } from "../lib/db.js";
-import { normalizeName, normalizeSetName, stripVariant, levenshteinDistance } from "@mtg-au/shared";
+import { isSurgeFoil, normalizeName, stripVariant, levenshteinDistance } from "@mtg-au/shared";
 import type { ScrapedCard } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
 
@@ -45,6 +45,86 @@ export interface MatchResult {
   printingId: string | null;
   matchType: "set_collector" | "exact" | "name_foil" | "name_only" | "front_face" | "fuzzy" | "unmatched";
   confidence: number;
+}
+
+/** Catalogue set labels that do not spell the Scryfall set name. */
+const SET_NAME_ALIASES: Record<string, string> = {
+  "Commander: Teenage Mutant Ninja Turtles": "tmc",
+  "Universes Beyond: Warhammer 40,000": "40k",
+  "Universes Beyond: Assassin's Creed": "acr",
+  "Commander: FINAL FANTASY": "fic",
+  "Commander: Marvel Super Heroes": "msc",
+  "Commander: Modern Horizons 3": "m3c",
+  "Commander: Reality Fracture": "frc",
+  "Strixhaven: Mystical Archives": "sta",
+  "The List Reprints": "plst",
+  "Marvel Universe Eternal-Legal": "mar",
+  "Secrets of Strixhaven": "soa",
+  // CrystalCommerce category labels: the storefront abbreviates the set name.
+  "Marvel Commander": "msc",
+  "Turtles Commander": "tmc",
+  "Crimson Vow": "vow",
+  "Core 2021": "m21",
+  "Murders": "mkm",
+  "Outlaws": "otj",
+  "Mh3 Commander": "m3c",
+  "Assasins Creed": "acr",
+  "Assassins Creed": "acr",
+  "Avatar": "tla",
+  "Marvels Spiderman": "spm",
+  "Mystical Archives Japanese": "sta",
+  "Beta": "leb",
+  "Expeditions": "exp",
+};
+
+const SET_NAME_ALIASES_LOWER: Record<string, string> = Object.fromEntries(
+  Object.entries(SET_NAME_ALIASES).map(([label, code]) => [label.toLowerCase(), code]),
+);
+
+/**
+ * A category can append a packaging qualifier to a set name. The Games Cube files
+ * The Hobbit's extended-art printings under "The Hobbit Variants" and its surge
+ * foils under "Marvel Commander Surge Foils"; neither is a Scryfall set name, and
+ * left unresolved the same card name in another set won the match. Only trailing
+ * qualifiers are removed, so a set whose own name merely contains the word keeps
+ * resolving directly.
+ */
+const SET_NAME_GROUPING_SUFFIX = /\s+(?:variants|surge foils|foils|singles)$/i;
+
+/**
+ * Set-name key. Apostrophes are dropped rather than turned into a space, so the
+ * catalogue's "Dragons Maze" and Scryfall's "Dragon's Maze" become one key. Applied
+ * to both sides of the index, never to card names.
+ */
+function setNameKey(name: string): string {
+  return normalizeName(name.replace(/['\u2019]/g, ""));
+}
+
+/** True when the store's own name agrees with the printing it claims to be. */
+function agreesWithName(normalizedName: string, entry: IndexEntry, nameKey: string, frontKey: string | null): boolean {
+  if (normalizedName === nameKey || (frontKey !== null && normalizedName === frontKey)) return true;
+  const scraped = withoutFoil(normalizedName);
+  const candidates = [nameKey, frontKey, entry.flavorName ? normalizeName(entry.flavorName) : null]
+    .filter((key): key is string => key !== null)
+    .map(withoutFoil);
+  return candidates.some((candidate) =>
+    levenshteinDistance(scraped, candidate) <= 2 || ` ${scraped} `.includes(` ${candidate} `));
+}
+
+/**
+ * Strict variant: the stored name must equal the printing's name, front face, printed
+ * flavor name, or the "printed name + oracle name" form some catalogues use. A store
+ * whose title merely *contains* the card name is not proof that the title and the
+ * collector number describe the same printing.
+ */
+function agreesExactly(normalizedName: string, entry: IndexEntry, nameKey: string, frontKey: string | null): boolean {
+  const compact = (value: string) => withoutFoil(normalizeName(value)).replace(/\s/g, "");
+  const scraped = compact(normalizedName);
+  const candidates = [nameKey, frontKey, entry.flavorName ? normalizeName(entry.flavorName) : null,
+    entry.flavorName ? `${normalizeName(entry.flavorName)} ${nameKey}` : null]
+    .filter((key): key is string => key !== null)
+    .map(compact);
+  return candidates.includes(scraped);
 }
 
 interface IndexEntry {
@@ -187,9 +267,9 @@ export class CardMatcher {
     const frontKey = cardName.includes(" // ") ? normalizeName(cardName.split(" // ")[0]) : null;
 
     // Set name → code (e.g. "FINAL FANTASY" → "fin")
-    const setNameKey = normalizeSetName(setName);
-    const indexedSet = this.setNameIndex.get(setNameKey);
-    this.setNameIndex.set(setNameKey, indexedSet === undefined || indexedSet === setCode ? setCode : null);
+    const setNameIndexKey = setNameKey(setName);
+    const indexedSet = this.setNameIndex.get(setNameIndexKey);
+    this.setNameIndex.set(setNameIndexKey, indexedSet === undefined || indexedSet === setCode ? setCode : null);
 
     const entry: IndexEntry = {
       printingId: id,
@@ -231,30 +311,53 @@ export class CardMatcher {
   }
 
   /**
+   * Resolve a store's set label to a Scryfall code.
+   *
+   * Returns `undefined` when the name is not known at all, `null` when it is
+   * ambiguous across printings, and the code otherwise. Grouping qualifiers are
+   * peeled one at a time so "The Hobbit Variants" resolves to The Hobbit, while a
+   * name that already matches is never reinterpreted.
+   */
+  private resolveSetName(setName: string | null | undefined): string | null | undefined {
+    if (!setName) return undefined;
+    let candidate = setName;
+    for (let depth = 0; depth < 3; depth++) {
+      const indexed = this.setNameIndex.get(setNameKey(candidate));
+      if (indexed !== undefined) return indexed;
+      // "Commander: Star Trek" is the catalogue's prefix form of "Star Trek Commander".
+      const commander = /^Commander:\s*(.+)$/i.exec(candidate);
+      if (commander) {
+        for (const variant of [`${commander[1].trim()} Commander`, commander[1].trim()]) {
+          const resolved = this.setNameIndex.get(setNameKey(variant));
+          if (resolved !== undefined) return resolved;
+        }
+      }
+      const alias = SET_NAME_ALIASES[candidate] ?? SET_NAME_ALIASES_LOWER[candidate.toLowerCase()];
+      if (alias !== undefined) return alias;
+      // "FTV Annihilation" is the storefront's shorthand for From the Vault: Annihilation.
+      const vault = /^FTV\s+(.+)$/i.exec(candidate);
+      if (vault) {
+        const fromTheVault = this.setNameIndex.get(setNameKey(`From the Vault: ${vault[1]}`));
+        if (fromTheVault !== undefined) return fromTheVault;
+      }
+      const stripped = candidate.replace(SET_NAME_GROUPING_SUFFIX, "").trim();
+      if (stripped === candidate || stripped === "") break;
+      candidate = stripped;
+    }
+    return undefined;
+  }
+
+  /**
    * Match a scraped card to a printing in the index.
    * Returns the best match found, or { printingId: null, matchType: "unmatched" }.
    */
   match(card: ScrapedCard, exactPrinting = false): MatchResult {
+    if (card.unmatchedReason) return { printingId: null, matchType: "unmatched", confidence: 0 };
     if (!exactPrinting && (card.language ?? "en") === "en" && !card.scryfallId) return this.matchLegacy(card);
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
-    const setAliases: Record<string, string> = {
-      "Commander: Teenage Mutant Ninja Turtles": "tmc",
-      "Universes Beyond: Warhammer 40,000": "40k",
-      "Universes Beyond: Assassin's Creed": "acr",
-      "Commander: FINAL FANTASY": "fic",
-      "Commander: Marvel Super Heroes": "msc",
-      "Commander: Modern Horizons 3": "m3c",
-      "Commander: Reality Fracture": "frc",
-      "Strixhaven: Mystical Archives": "sta",
-      "The List Reprints": "plst",
-      "Marvel Universe Eternal-Legal": "mar",
-      "Secrets of Strixhaven": "soa",
-    };
-    const namedSetCode = card.setName ? this.setNameIndex.get(normalizeSetName(card.setName)) : undefined;
-    const resolvedSetCode = card.setCode ?? (namedSetCode === undefined && card.setName
-      ? setAliases[card.setName] ?? null
-      : namedSetCode ?? null);
+    const namedSetCode = this.resolveSetName(card.setName);
+    const resolvedSetCode = card.setCode ?? namedSetCode ?? null;
 
     const normalizedName = normalizeName(stripVariant(card.rawName));
     const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
@@ -266,7 +369,7 @@ export class CardMatcher {
     // not part of this predicate; `byTreatment` is only used to break a remaining tie.
     const treatmentMatches = card.treatment ? byTreatment(card.treatment) : () => true;
     const compatible = (entry: IndexEntry) =>
-      entry.language === language && entry.finish === finish &&
+      entry.language === language && entry.finish === finish && matchesFoilTreatment(entry, card) &&
       (!resolvedSetCode || entry.setCode === resolvedSetCode) &&
       (!card.scryfallId || entry.printingId.split("_")[0] === card.scryfallId) &&
       treatmentMatches(entry);
@@ -305,7 +408,7 @@ export class CardMatcher {
         const alt = byLanguageFree();
         // Everything compatible() checks except the language label and the treatment
         // guessed from the title.
-        if (alt && alt.entry.finish === finish
+        if (alt && matchesFoilTreatment(alt.entry, card) && alt.entry.finish === finish
           && (!resolvedSetCode || alt.entry.setCode === resolvedSetCode)
           && (!card.scryfallId || alt.entry.printingId.split("_")[0] === card.scryfallId)) {
           hit = alt;
@@ -317,19 +420,16 @@ export class CardMatcher {
 
       const exactName = normalizedName === hit.nameKey || normalizedName === hit.frontKey;
       if (exactName) return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1 };
-      if (requireExactName) return unmatched;
 
-      // A store may prefix a flavor name or insert “foil” into the name.
-      const scraped = withoutFoil(normalizedName);
-      const indexed = withoutFoil(hit.nameKey);
-      const indexedFront = hit.frontKey && withoutFoil(hit.frontKey);
-      if (!named && !front && indexed && (levenshteinDistance(scraped, indexed) <= 2 || ` ${scraped} `.includes(` ${indexed} `) ||
-        (indexedFront && ` ${scraped} `.includes(` ${indexedFront} `)))) {
+      // A reskin prints its own name: the card page shows that name, the store lists
+      // it, and the printing records it as flavor_name. Requiring the oracle name here
+      // would reject the one offer that is provably the same printing.
+      if (!named && !front && (requireExactName
+        ? agreesExactly(normalizedName, hit.entry, hit.nameKey, hit.frontKey ?? null)
+        : agreesWithName(normalizedName, hit.entry, hit.nameKey, hit.frontKey ?? null))) {
         return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1 };
       }
-      // A known card name can expose a faulty collector number. Allow a
-      // correction only when the other printing details leave one candidate.
-      if (!named && !front) return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 0.9 };
+      if (requireExactName) return unmatched;
     }
 
     const byName = named ?? front;
@@ -388,7 +488,7 @@ export class CardMatcher {
   matchCatalogueName(card: ScrapedCard): MatchResult {
     const unmatched: MatchResult = { printingId: null, matchType: "unmatched", confidence: 0 };
     if (!card.sourceNameCleanup || !card.collectorNumber || isArtCard(card)) return unmatched;
-    const set = card.setCode ?? (card.setName ? this.setNameIndex.get(normalizeSetName(card.setName)) : null);
+    const set = card.setCode ?? this.resolveSetName(card.setName) ?? null;
     if (!set) return unmatched;
     const finish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
     let target = this.setCollectorIndex.get(`${set}:${card.collectorNumber}:${finish}:${card.language ?? "en"}`);
@@ -414,25 +514,24 @@ export class CardMatcher {
       .replace(/\s+Stained Glass$/i, "")
       .replace(/\s+(?:\d+\s+)?Bob Ross$/i, "");
     const key = expected.find((candidate) => names.some((name) => compact(clean(name)) === compact(candidate)));
-    return key ? this.match({ ...card, rawName: target.nameKey, setCode: set, setName: null,
+    return key ? this.match({ ...card, sourceTitle: card.sourceTitle ?? card.rawName, rawName: target.nameKey, setCode: set, setName: null,
       collectorNumber: target.entry.collectorNumber }, true) : unmatched;
   }
 
   private matchLegacy(card: ScrapedCard): MatchResult {
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
-    const resolvedSetCode = card.setCode
-      ?? (card.setName ? (this.setNameIndex.get(normalizeSetName(card.setName)) ?? null) : null);
+    const resolvedSetCode = card.setCode ?? this.resolveSetName(card.setName) ?? null;
 
     const normalizedName = normalizeName(stripVariant(card.rawName));
 
     // ── L0: set + collector + finish ─────────────────────────────────────────
-    // A hit whose name disagrees is held back rather than discarded: it only loses
-    // if the name identifies some other card below. Listings titled by flavour name
-    // alone ("Godzilla, King of the Monsters" for Zilortha) name nothing in the
-    // index — printings carry no flavor_name — so the collector number is then the
-    // best evidence we have.
-    let disputedHit: string | null = null;
+    // A collector number that points at a different card is contradictory evidence,
+    // not a correction. Token products carry numbers that collide with real cards
+    // ("Beast Token // Thopter Token (008)" in Double Masters is Avacyn, Angel of
+    // Hope 2XM #8), and a store can file the wrong SKU beside a correct title. Only
+    // a name that agrees with the printing — including its printed flavor name for
+    // reskins — may take the collector number's word for it.
     if (resolvedSetCode && card.collectorNumber) {
       const cardFinish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
       const unpadded = card.collectorNumber.replace(/^0+(?=\d)/, "");
@@ -452,51 +551,34 @@ export class CardMatcher {
           }
         }
       }
-      if (hit) {
-        // Distance ≤ 2 tolerates store typos/punctuation, same as the fuzzy fallback.
-        // Whole-word containment covers listings that prefix a flavour name to the
-        // real one ("Tidus, Zanarkand Fayth Thrasios, Triton Hero") and DFCs listed
-        // by front face. "foil" is dropped from both sides: stores inject it mid-name
-        // ("Herald of Eternal Foil Dawn"), and it can't be stripped at parse time
-        // because some real names contain it ("Lavinia, Foil to Conspiracy").
-        const scraped = withoutFoil(normalizedName);
-        const indexed = withoutFoil(hit.nameKey);
-        const front = hit.frontKey && withoutFoil(hit.frontKey);
-        const nameAgrees = levenshteinDistance(scraped, indexed) <= 2
-          || ` ${scraped} `.includes(` ${indexed} `)
-          || (front !== null && ` ${scraped} `.includes(` ${front} `));
-        if (nameAgrees) {
-          return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1.0 };
-        }
-        disputedHit = hit.entry.printingId;
+      if (hit && !matchesFoilTreatment(hit.entry, card)) {
+        return { printingId: null, matchType: "unmatched", confidence: 0 };
       }
-    }
-
-    const result = this.matchByName(card, normalizedName, resolvedSetCode);
-    if (disputedHit) {
-      if (result.printingId) {
+      if (hit && agreesWithName(normalizedName, hit.entry, hit.nameKey, hit.frontKey)) {
+        return { printingId: hit.entry.printingId, matchType: "set_collector", confidence: 1.0 };
+      }
+      if (hit) {
         log.debug(
           { set: resolvedSetCode, collector_number: card.collectorNumber, scraped_name: normalizedName },
           "Collector number points at a different card — using name match",
         );
-        return result;
       }
-      return { printingId: disputedHit, matchType: "set_collector", confidence: 0.9 };
     }
-    return result;
+
+    return this.matchByName(card, normalizedName, resolvedSetCode);
   }
 
   /** Name-driven levels: exact name, DFC front face, then fuzzy. */
   private matchByName(card: ScrapedCard, normalizedName: string, resolvedSetCode: string | null): MatchResult {
     // ── Name lookup ───────────────────────────────────────────────────────────
-    const byName = this.nameIndex.get(normalizedName)?.filter((e) => e.language === "en");
+    const byName = this.nameIndex.get(normalizedName)?.filter((e) => e.language === "en" && matchesFoilTreatment(e, card));
 
     if (byName?.length) {
       return this.eliminationMatch(byName, card, resolvedSetCode, "exact", "name_foil");
     }
 
     // ── Front-face fallback (DFC) ─────────────────────────────────────────────
-    const byFrontFace = this.frontFaceIndex.get(normalizedName)?.filter((e) => e.language === "en");
+    const byFrontFace = this.frontFaceIndex.get(normalizedName)?.filter((e) => e.language === "en" && matchesFoilTreatment(e, card));
     if (byFrontFace?.length) {
       return this.eliminationMatch(byFrontFace, card, resolvedSetCode, "front_face", "front_face");
     }
@@ -508,7 +590,7 @@ export class CardMatcher {
       if (Math.abs(key.length - normalizedName.length) >= bestDist) continue;
       const dist = levenshteinDistance(normalizedName, key);
       if (dist < bestDist) {
-        const english = entries.filter((e) => e.language === "en");
+        const english = entries.filter((e) => e.language === "en" && matchesFoilTreatment(e, card));
         if (!english.length) continue;
         bestDist = dist;
         bestCandidates = english;
@@ -540,7 +622,7 @@ export class CardMatcher {
     matchTypeWithoutSet: MatchResult["matchType"],
   ): MatchResult {
     const initial = candidates.length;
-    let pool = [...candidates].sort(byCollectorNumber);
+    let pool = candidates.filter((entry) => matchesFoilTreatment(entry, card)).sort(byCollectorNumber);
 
     // 1. Narrow by set. A code the index does not know is a store's own abbreviation
     // (a Buy-a-Box promo filed under its own SKU prefix, say), not evidence — so the
@@ -586,7 +668,16 @@ export class CardMatcher {
       pool = narrow(pool, byTreatment(treatment));
     }
 
-    // 5. A store that named a set we cannot resolve and gave a collector number that
+    // 5. A store that named a set we cannot resolve has not said which printing it
+    // means once the same name exists in more than one set. Picking the first
+    // candidate put a Spotlight Series promo on a The Hobbit extended-art offer and
+    // a Star Trek surge foil on an Apocalypse foil. Where the name leaves one set,
+    // there is nothing to guess.
+    if (resolvedSetCode === null && card.setName && new Set(pool.map((e) => e.setCode)).size > 1) {
+      return { printingId: null, matchType: "unmatched", confidence: 0 };
+    }
+
+    // 6. A store that named a set we cannot resolve and gave a collector number that
     // matches no printing has told us nothing verifiable. Refusing is the whole point:
     // taking the first candidate put a Throne of Eldraine promo on a Star Trek
     // reprint, because that reprint happened to have the lowest collector number.
@@ -594,7 +685,7 @@ export class CardMatcher {
       return { printingId: null, matchType: "unmatched", confidence: 0 };
     }
 
-    // 6. Everything else keeps the stores' existing fallback: an unambiguous set, or a
+    // 7. Everything else keeps the stores' existing fallback: an unambiguous set, or a
     // name/list that carries no set at all, resolves to the best candidate as before.
     const pick = pool[0];
     if (!pick) return { printingId: null, matchType: "unmatched", confidence: 0 };
@@ -611,6 +702,14 @@ export class CardMatcher {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// Hard constraint across exact, legacy, fuzzy and catalogue fallback paths.
+// A source that only says "Foil" cannot silently price a Surge Foil printing.
+function matchesFoilTreatment(entry: IndexEntry, card: ScrapedCard): boolean {
+  const surge = isSurgeFoil(card.sourceTitle ?? card.rawName);
+  return entry.finish === (card.finish ?? (card.isFoil ? "foil" : "nonfoil"))
+    && entry.promoTypes.includes("surgefoil") === surge && (!surge || entry.finish === "foil");
+}
 
 /** "040" and "40" are the same collector number; "12a" keeps its suffix. */
 function unpaddedCollector(collector: string): string {

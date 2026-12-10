@@ -319,6 +319,14 @@ export async function runStore(
           AND fresh.url = old.url AND fresh.price_type = old.price_type
           AND fresh.condition IS NOT DISTINCT FROM old.condition
           AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id)
+        -- A product re-observed this run says where its offers belong. If no fresh row
+        -- keeps this printing, retaining the old placement would keep publishing a
+        -- corrected wrong-set match as an out-of-stock offer for the whole window.
+        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
+          AND fresh.price_type = old.price_type
+          AND fresh.condition IS NOT DISTINCT FROM old.condition
+          AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id
+          AND split_part(fresh.url, '?', 1) = split_part(old.url, '?', 1))
         AND NOT EXISTS (SELECT 1 FROM unmatched_cards rejected WHERE rejected.store_id = old.store_id
           AND rejected.source_url = old.url)
       ORDER BY old.printing_id, old.price_type, old.condition, old.seller_id, old.scraped_at DESC
@@ -373,7 +381,7 @@ export function buildPriceRow(
     inventoryQuantity: card.inventoryQuantity ?? null,
     originalPrice: card.originalPrice ?? null,
     sourceMetadata: { productId: card.sourceProductId ?? null, variantId: card.sourceVariantId ?? null,
-      sku: card.sourceSku ?? null, createdAt: card.sourceCreatedAt ?? null, modifiedAt: card.sourceModifiedAt ?? null },
+      ...(card.sourceTitle ? { title: card.sourceTitle } : {}), sku: card.sourceSku ?? null, createdAt: card.sourceCreatedAt ?? null, modifiedAt: card.sourceModifiedAt ?? null },
     priceType: card.priceType,
     condition: card.condition,
     inStock: card.inStock,
@@ -387,7 +395,7 @@ function buildUnmatchedRow(
 ): typeof schema.unmatchedCards.$inferInsert {
   return {
     storeId,
-    rawName: card.rawName,
+    rawName: card.sourceTitle ?? card.rawName,
     rawSetName: card.setName,
     rawPrice: card.price,
     sourceUrl: card.sourceUrl,
@@ -432,19 +440,29 @@ async function scrapeAllStores(): Promise<void> {
   // 100,073 requests (one per card); a Shopify store holding 50k products needs a few
   // hundred cursored queries. A store with no rows yet is unknown, not small — Mana
   // Reserve is exactly that case and takes far longer than its first-run size suggested.
-  const heavyIds = new Set([...crystalCommerceStores().map((c) => c.id), "game_locker"]);
+  //
+  // Game Locker is its own lane and is dispatched LAST. It holds the same share of the
+  // catalogue as every other store combined but needs an order of magnitude more
+  // requests, so while it runs it owns the box's slow disks. Sharing a lane with
+  // CrystalCommerce meant The Games Cube waited behind eight hours of Game Locker and
+  // published two-day-old prices; in its own lane it starts immediately and the rest
+  // of the catalogue is fresh within minutes.
+  const gameLockerIds = new Set(["game_locker"]);
+  const heavyIds = new Set(crystalCommerceStores().map((c) => c.id));
   // One page per set (Playwright), one page per product (WooCommerce), or one page per
   // 36 listings (Magento): slow, but not hours.
   const mediumIds = new Set([...wooCommerceStores().map((c) => c.id), ...magentoStores().map((c) => c.id), "mtg_mate"]);
-  const heavyStores = enabledStores.filter((s) => heavyIds.has(s.id));
-  const mediumStores = enabledStores.filter((s) => !heavyIds.has(s.id) && mediumIds.has(s.id));
-  const fastStores = enabledStores.filter((s) => !heavyIds.has(s.id) && !mediumIds.has(s.id));
+  const gameLockerStores = enabledStores.filter((s) => gameLockerIds.has(s.id));
+  const heavyStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && heavyIds.has(s.id));
+  const mediumStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !heavyIds.has(s.id) && mediumIds.has(s.id));
+  const fastStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !heavyIds.has(s.id) && !mediumIds.has(s.id));
 
   log.info(
     {
       fast: fastStores.map((s) => s.id),
       medium: mediumStores.map((s) => s.id),
       heavy: heavyStores.map((s) => s.id),
+      gameLocker: gameLockerStores.map((s) => s.id),
       concurrency: STORE_CONCURRENCY,
     },
     "Starting store scrapes",
@@ -462,19 +480,29 @@ async function scrapeAllStores(): Promise<void> {
     }
     return health;
   };
-  // All three groups start together and each publishes when it finishes, so the heavy
-  // group never holds back a group that is already done. Concurrency stays limited:
-  // three fast stores, one medium, one heavy.
-  const [fastHealth, mediumHealth, heavyHealth] = await Promise.all([
-    mapWithConcurrency(fastStores, STORE_CONCURRENCY, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishGroup("fast", health)),
-    mapWithConcurrency(mediumStores, 1, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishGroup("medium", health)),
-    mapWithConcurrency(heavyStores, 1, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishGroup("heavy", health)),
+  // All lanes start together and each publishes when it finishes, so a heavy lane
+  // never holds back one that is already done. Concurrency stays limited: three fast
+  // stores, one medium, one CrystalCommerce. Game Locker is held back until the fast
+  // group has published — it is the last thing to be scanned, and by then the rest of
+  // the catalogue is already live.
+  let openGameLocker!: () => void;
+  const fastGroupPublished = new Promise<void>((resolve) => {
+    openGameLocker = resolve;
+  });
+  const runLane = (group: string, stores: typeof fastStores, concurrency: number) =>
+    mapWithConcurrency(stores, concurrency, (store) => scrapeStore(store.id, matcher))
+      .then((health) => publishGroup(group, health));
+
+  const fastLane = runLane("fast", fastStores, STORE_CONCURRENCY).finally(openGameLocker);
+  const mediumLane = runLane("medium", mediumStores, 1);
+  const heavyLane = runLane("heavy", heavyStores, 1);
+  const gameLockerLane = fastGroupPublished.then(() => runLane("game-locker", gameLockerStores, 1));
+
+  const [fastHealth, mediumHealth, heavyHealth, gameLockerHealth] = await Promise.all([
+    fastLane, mediumLane, heavyLane, gameLockerLane,
   ]);
 
-  logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth]);
+  logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth, ...gameLockerHealth]);
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 

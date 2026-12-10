@@ -14,3 +14,12 @@ describe("precise printing treatments", () => {
       .toEqual(["alternate-name-foil"]);
   });
 });
+
+
+it("labels and filters Surge Foil separately from traditional Borderless Foil", () => {
+  const p = { borderColor: "borderless", frameEffects: [], finish: "foil", promoTypes: ["surgefoil"] };
+  expect([...getVariantTags(p)]).toEqual(["surgefoil"]);
+  expect(variantBadge(p)).toBe("Borderless Surge Foil");
+  expect(variantBadge({ ...p, promoTypes: [] })).toBe("Borderless Foil");
+  expect(getVariantTags(p).has("borderless-foil")).toBe(false);
+});

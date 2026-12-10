@@ -1,4 +1,5 @@
 export type VariantTag =
+  | "surgefoil"
   | "standard"
   | "foil"
   | "etched"
@@ -12,6 +13,7 @@ export type VariantTag =
   | "alternate-name" | "alternate-name-foil" | "alternate-name-etched";
 
 export const VARIANT_LABELS: Record<VariantTag, string> = {
+  surgefoil: "Surge Foil",
   standard:        "Standard",
   foil:            "Foil",
   etched:          "Etched",
@@ -28,7 +30,7 @@ export const VARIANT_LABELS: Record<VariantTag, string> = {
 };
 
 export const VARIANT_ORDER: VariantTag[] = [
-  "standard", "foil", "etched", "borderless", "borderless-foil",
+  "surgefoil", "standard", "foil", "etched", "borderless", "borderless-foil",
   "showcase", "showcase-foil", "showcase-etched", "extendedart", "extendedart-foil", "extendedart-etched",
   "fullart", "fullart-foil", "fullart-etched", "borderless-etched",
   "alternate-name", "alternate-name-foil", "alternate-name-etched",
@@ -36,12 +38,14 @@ export const VARIANT_ORDER: VariantTag[] = [
 
 type VariantSource = {
   displayName?: string;
+  promoTypes?: string[];
   finish: string;
   borderColor: string | null | undefined;
   frameEffects: string[];
 };
 
 export function getVariantTags(p: VariantSource): Set<VariantTag> {
+  if (p.finish === "foil" && p.promoTypes?.includes("surgefoil")) return new Set(["surgefoil"]);
   const treatments: VariantTag[] = [];
   if (p.displayName) treatments.push("alternate-name");
   if (p.borderColor === "borderless") treatments.push("borderless");
@@ -55,10 +59,17 @@ export function getVariantTags(p: VariantSource): Set<VariantTag> {
 
 export function variantBadge(p: VariantSource): string | null {
   const tag = [...getVariantTags(p)][0];
+  if (tag === "surgefoil") {
+    const art = p.borderColor === "borderless" ? "Borderless "
+      : p.frameEffects.includes("showcase") ? "Showcase "
+      : p.frameEffects.includes("extendedart") ? "Extended Art " : "";
+    return `${art}Surge Foil`;
+  }
   return tag === "standard" ? null : VARIANT_LABELS[tag];
 }
 
 type LenientVariantSource = {
+  promoTypes?: string[];
   finish?: string | null;
   borderColor?: string | null;
   frameEffects?: string[] | null;
@@ -72,6 +83,7 @@ type LenientVariantSource = {
 export function variantBadgeWithFoil(p: LenientVariantSource): string | null {
   const source: VariantSource = {
     finish: p.finish ?? "nonfoil",
+    promoTypes: p.promoTypes,
     borderColor: p.borderColor ?? null,
     frameEffects: p.frameEffects ?? [],
   };

@@ -5,6 +5,7 @@
 // Raw data extracted from a store page before it's matched to a Scryfall printing.
 export interface ScrapedCard {
   rawName: string;
+  sourceTitle?: string;          // Unstripped product and variant text; preserves special foil evidence
   language?: string;
   scryfallId?: string;             // Verified source Scryfall ID, without a finish suffix
   unmatchedReason?: string;        // Source evidence is incomplete; retain for review, never guess a printing
