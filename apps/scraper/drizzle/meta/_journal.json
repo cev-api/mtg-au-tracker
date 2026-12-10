@@ -183,6 +183,27 @@
       "when": 1796594400000,
       "tag": "0025_market_observations",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796885783779,
+      "tag": "0026_incremental_scraper",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796887436521,
+      "tag": "0027_durable_staging",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796899964594,
+      "tag": "0028_verified_empty",
+      "breakpoints": true
     }
   ]
 }

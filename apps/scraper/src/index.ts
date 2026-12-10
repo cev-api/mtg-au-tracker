@@ -16,9 +16,12 @@ import { refreshMarket } from "./market/refresh-market.js";
 import cron from "node-cron";
 import { count } from "drizzle-orm";
 import { db, schema } from "./lib/db.js";
-import { CRON_TIMEZONE, CRON_SCRYFALL, CRON_STORES, CRON_EBAY, CRON_MARKET } from "./lib/config.js";
+import { CRON_TIMEZONE, CRON_SCRYFALL, CRON_STORES, CRON_EBAY, CRON_MARKET, CRON_GAME_LOCKER } from "./lib/config.js";
 import { runScryfallImport } from "./scryfall/bulk-import.js";
-import { runAllStores } from "./stores/run-all.js";
+import { runAllStores, runSource } from "./stores/run-all.js";
+import { pruneMatchCache } from "./lib/match-cache.js";
+import { prunePageState } from "./lib/page-state.js";
+import { MATCH_CACHE_RETENTION_DAYS } from "./lib/config.js";
 import { runEbayImport } from "./ebay/ebay-import.js";
 import { computeMarketStats, refreshSetCardDaily } from "./market/compute-market-stats.js";
 import { refreshPrintingDaily } from "./market/refresh-printing-daily.js";
@@ -63,6 +66,22 @@ async function main(): Promise<void> {
     }
   }, cronOptions);
 
+  // Game Locker on its own cadence. Its ~100k pages are scheduled individually, so
+  // this run usually fetches only the pages whose refresh is due; four runs a day
+  // enforce a 72h verification ceiling that one nightly run cannot (it would be
+  // 72h plus up to 24h of cron slack). It is also what stops a long crawl from
+  // making tomorrow's whole store run a no-op.
+  if (CRON_GAME_LOCKER.trim() !== "") {
+    cron.schedule(CRON_GAME_LOCKER, async () => {
+      log.info("Game Locker cron — refreshing due pages");
+      try {
+        await runSource("game_locker");
+      } catch (err) {
+        log.error({ err }, "Game Locker incremental run failed");
+      }
+    }, cronOptions);
+  }
+
   cron.schedule(CRON_EBAY, async () => {
     log.info("eBay cron — running eBay AU import");
     try {
@@ -101,6 +120,20 @@ async function main(): Promise<void> {
       await prunePriceHistory();
     } catch (err) {
       log.error({ err }, "Price history retention failed");
+    }
+
+    try {
+      const pruned = await pruneMatchCache(MATCH_CACHE_RETENTION_DAYS);
+      if (pruned > 0) log.info({ pruned }, "Pruned stale source match mappings");
+    } catch (err) {
+      log.error({ err }, "Match cache retention failed");
+    }
+    // Page state for a card URL that has not been seen for 90 days is no longer a
+    // target: the product is gone, and its offers have already expired.
+    try {
+      await prunePageState("game_locker", 90);
+    } catch (err) {
+      log.error({ err }, "Game Locker page state retention failed");
     }
 
     await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));

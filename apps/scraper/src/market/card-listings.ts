@@ -6,18 +6,27 @@
  * across ~36 pages, and on the ~40 IOPS disks, cold after every rewrite, a broad search paid one
  * seek per page ("dragon": 6.8k pages). In card order the same read is ~600 contiguous pages.
  *
- * The table is rebuilt wholesale and swapped in, never updated in place. An in-place DELETE +
- * INSERT would leave the new rows in whatever free space the old ones left, which is exactly the
- * scatter this exists to undo.
+ * Two maintenance paths:
+ *
+ *  - `rebuildCardListings()` replaces the whole table and swaps it in. This is the recovery
+ *    mechanism and the right answer for a very large change set.
+ *  - `refreshCardListingsForCards()` deletes and re-inserts only the affected cards, in card
+ *    order. An incremental Game Locker run touches a few thousand cards, and rebuilding a
+ *    400MB table for that is the work this change exists to avoid.
+ *
+ * The incremental path re-inserts a card's rows in the same order as a full rebuild, and a
+ * card's rows are contiguous, so Postgres reuses the space the delete just freed rather than
+ * scattering them. A full rebuild remains the way to undo scatter from any other cause.
  *
  * `suppressed` is computed here rather than by each reader: a marketplace seller that is the same
  * retailer we already scrape directly would otherwise appear twice on every card page and in every
- * "N stores from $X". Computing it once in the rebuild means the precedence rule lives in one
- * place and every consumer only needs `WHERE NOT suppressed`.
+ * "N stores from $X". Computing it once means the precedence rule lives in one place and every
+ * consumer only needs `WHERE NOT suppressed`.
  */
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "../lib/db.js";
+import { CARD_LISTINGS_INCREMENTAL_MAX_CARDS } from "../lib/config.js";
 import { logger } from "../lib/logger.js";
 
 const log = logger.child({ component: "card-listings" });
@@ -34,6 +43,49 @@ function isLockTimeout(err: unknown): boolean {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * The listing projection, shared by the full rebuild and the incremental refresh so the
+ * two can never disagree about `suppressed` or `retailer_key`.
+ */
+const listingSelect = (predicate: SQL) => sql`
+  SELECT p.card_id, sp.id, sp.printing_id, sp.store_id,
+         sp.seller_id, sp.seller_name,
+         -- A marketplace seller that is the same retailer we already scrape
+         -- directly must not be counted twice. The direct row wins; the
+         -- marketplace copy is suppressed only for printings the direct
+         -- scrape actually has in stock, so it still supplements a gap.
+         EXISTS (
+           SELECT 1
+           FROM store_prices direct
+           JOIN marketplace_sellers ms
+             ON ms.marketplace_store_id = sp.store_id
+            AND ms.seller_id = sp.seller_id
+           WHERE sp.seller_id IS NOT NULL
+             AND direct.store_id = ms.linked_store_id
+             AND direct.printing_id = sp.printing_id
+             AND direct.price_type = sp.price_type
+             AND direct.condition IS NOT DISTINCT FROM sp.condition
+             AND direct.in_stock
+         ) AS suppressed,
+         -- One identity per retailer, whichever route the offer came from,
+         -- so "N stores from $X" counts a retailer once.
+         CASE
+           WHEN sp.seller_id IS NULL THEN 'store:' || sp.store_id
+           WHEN ms.linked_store_id IS NOT NULL THEN 'store:' || ms.linked_store_id
+           ELSE 'seller:' || sp.store_id || ':' || sp.seller_id
+         END AS retailer_key,
+         sp.price_aud, sp.shipping_aud,
+         sp.price_type, sp.condition, sp.in_stock, sp.url, sp.scraped_at
+  FROM store_prices sp
+  JOIN printings p ON p.id = sp.printing_id
+  LEFT JOIN marketplace_sellers ms
+    ON ms.marketplace_store_id = sp.store_id AND ms.seller_id = sp.seller_id
+  WHERE ${predicate}
+`;
+
+const LISTING_COLUMN_ORDER = `card_id, id, printing_id, store_id, seller_id, seller_name,
+  suppressed, retailer_key, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at`;
+
+/**
  * Rebuilds card_listings from store_prices and swaps it in.
  *
  * One transaction. It builds `card_listings_next` (an ordered INSERT, then the index and
@@ -42,8 +94,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * a long-running search must not leave every new reader queued behind the swap.
  *
  * Never throws. If the rebuild fails, the transaction rolls back (`_next` goes with it) and the
- * previous copy keeps serving, just stale. Same rule as refreshCardPrices(): the prices themselves
- * are already committed in store_prices.
+ * previous copy keeps serving, just stale.
  */
 export async function rebuildCardListings(reason: string): Promise<void> {
   const started = Date.now();
@@ -58,38 +109,7 @@ export async function rebuildCardListings(reason: string): Promise<void> {
       // pages), and runs about twice as slow (3.1s vs 6–7s on the dev DB).
       const inserted = await tx.execute(sql`
         CREATE TABLE card_listings_next AS
-        SELECT p.card_id, sp.id, sp.printing_id, sp.store_id,
-               sp.seller_id, sp.seller_name,
-               -- A marketplace seller that is the same retailer we already scrape
-               -- directly must not be counted twice. The direct row wins; the
-               -- marketplace copy is suppressed only for printings the direct
-               -- scrape actually has in stock, so it still supplements a gap.
-               EXISTS (
-                 SELECT 1
-                 FROM store_prices direct
-                 JOIN marketplace_sellers ms
-                   ON ms.marketplace_store_id = sp.store_id
-                  AND ms.seller_id = sp.seller_id
-                 WHERE sp.seller_id IS NOT NULL
-                   AND direct.store_id = ms.linked_store_id
-                   AND direct.printing_id = sp.printing_id
-                   AND direct.price_type = sp.price_type
-                   AND direct.condition IS NOT DISTINCT FROM sp.condition
-                   AND direct.in_stock
-               ) AS suppressed,
-               -- One identity per retailer, whichever route the offer came from,
-               -- so "N stores from $X" counts a retailer once.
-               CASE
-                 WHEN sp.seller_id IS NULL THEN 'store:' || sp.store_id
-                 WHEN ms.linked_store_id IS NOT NULL THEN 'store:' || ms.linked_store_id
-                 ELSE 'seller:' || sp.store_id || ':' || sp.seller_id
-               END AS retailer_key,
-               sp.price_aud, sp.shipping_aud,
-               sp.price_type, sp.condition, sp.in_stock, sp.url, sp.scraped_at
-        FROM store_prices sp
-        JOIN printings p ON p.id = sp.printing_id
-        LEFT JOIN marketplace_sellers ms
-          ON ms.marketplace_store_id = sp.store_id AND ms.seller_id = sp.seller_id
+        ${listingSelect(sql`true`)}
         ORDER BY p.card_id, sp.printing_id, sp.id
       `);
       // CREATE TABLE AS drops NOT NULL; restore it (one scan) so the table matches schema.ts.
@@ -131,4 +151,76 @@ export async function rebuildCardListings(reason: string): Promise<void> {
       "card_listings rebuild failed — the site keeps reading the previous copy until the next rebuild",
     );
   }
+}
+
+/**
+ * Refresh the listings for a bounded set of cards, in card order.
+ *
+ * Deletion and re-insertion happen in one transaction, so a reader never sees a
+ * card with half its listings. Never throws: on failure the previous rows remain,
+ * which is stale rather than wrong.
+ *
+ * The caller is responsible for including every affected card — the new printing
+ * *and* any printing/card the offer moved away from, plus cards whose offer was
+ * removed. Publishing only the new identity would leave a stale row behind and
+ * keep a removed cheapest offer visible.
+ */
+export async function refreshCardListingsForCards(
+  cardIds: readonly string[],
+  reason: string,
+): Promise<void> {
+  if (cardIds.length === 0) return;
+  if (cardIds.length > CARD_LISTINGS_INCREMENTAL_MAX_CARDS) {
+    await rebuildCardListings(reason);
+    return;
+  }
+  const started = Date.now();
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${REBUILD_LOCK})`);
+      await tx.execute(sql`SET LOCAL work_mem = '128MB'`);
+      const ids = sql`ARRAY[${sql.join(cardIds.map((id) => sql`${id}`), sql`, `)}]::text[]`;
+      const removed = await tx.execute(sql`
+        DELETE FROM card_listings WHERE card_id = ANY(${ids})
+      `);
+      const inserted = await tx.execute(sql`
+        INSERT INTO card_listings (${sql.raw(LISTING_COLUMN_ORDER)})
+        ${listingSelect(sql`p.card_id = ANY(${ids})`)}
+        ORDER BY p.card_id, sp.printing_id, sp.id
+      `);
+      log.info(
+        {
+          cards: cardIds.length, removed: removed.count ?? 0, inserted: inserted.count ?? 0,
+          duration_ms: Date.now() - started, reason,
+        },
+        "Refreshed card_listings for affected cards",
+      );
+    });
+  } catch (err) {
+    log.error(
+      { err, cards: cardIds.length, duration_ms: Date.now() - started, reason },
+      "Incremental card_listings refresh failed — the site keeps reading the previous rows",
+    );
+  }
+}
+
+/**
+ * Publish derived listings for a change set: incremental when bounded, full rebuild
+ * when not.
+ *
+ * The threshold is about cost and clustering, not correctness: deleting and
+ * re-inserting a large share of the table scatters it and costs more than one
+ * ordered rebuild, which is the whole reason the ordered table exists.
+ */
+export async function publishCardListings(cardIds: readonly string[], reason: string): Promise<void> {
+  if (cardIds.length === 0) {
+    log.debug({ reason }, "No cards changed — card_listings left untouched");
+    return;
+  }
+  if (cardIds.length > CARD_LISTINGS_INCREMENTAL_MAX_CARDS) {
+    log.info({ cards: cardIds.length, reason }, "Change set too large for incremental listings — rebuilding");
+    await rebuildCardListings(reason);
+    return;
+  }
+  await refreshCardListingsForCards(cardIds, reason);
 }

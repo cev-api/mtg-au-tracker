@@ -11,7 +11,9 @@ import { SCRAPERS, runStore } from "./run-all.js";
 import { STORE_REGISTRY } from "./stores.config.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
-import { rebuildCardListings } from "../market/card-listings.js";
+import { publishCardListings } from "../market/card-listings.js";
+import { withSourceScrapeLock } from "../lib/db.js";
+import { recordSourceRun, recordSourceStart } from "../lib/scheduling.js";
 import { logger } from "../lib/logger.js";
 
 const log = logger.child({ component: "run-store" });
@@ -45,17 +47,33 @@ async function main() {
   await matcher.build();
 
   const scraper = factory();
+  // A holder rather than a `let`: the assignment happens inside the lock callback,
+  // which control-flow analysis cannot see, so a `let` narrows to `never` after it.
+  const result: { health?: Awaited<ReturnType<typeof runStore>> } = {};
   try {
-    await runStore(storeId, scraper, matcher);
+    // Same per-source lock the scheduler takes, so a manual run cannot race the cron
+    // on the same source. A manual run ignores the schedule itself — the operator
+    // asked for it explicitly.
+    const ran = await withSourceScrapeLock(storeId, async () => {
+      await recordSourceStart(storeId);
+      try {
+        result.health = await runStore(storeId, scraper, matcher);
+        await recordSourceRun(storeId, "manual");
+      } catch (err) {
+        await recordSourceRun(storeId, "error").catch(() => undefined);
+        throw err;
+      }
+    });
+    if (!ran) throw new Error(`${storeId} is already being scraped by another invocation`);
   } finally {
     await scraper.close();
   }
 
-  // Full recompute over store_prices, not a per-store one, so scraping a single store
-  // leaves the same aggregates a full run would. Cheap enough (seconds) that skipping
-  // it only buys a confusing dev environment where search shows yesterday's prices.
-  await refreshCardPrices();
-  await rebuildCardListings(`run-store:${storeId}`);
+  // Scoped to the cards that actually changed: every store's price for those cards is
+  // still compared, but unrelated card rows are not rewritten.
+  const affected = result.health?.affectedCardIds ?? [];
+  await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: [storeId] });
+  await publishCardListings(affected, `run-store:${storeId}`);
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 

@@ -6,7 +6,7 @@ import { CardMatcher } from "../matching/card-matcher.js";
 import { SCRAPERS, runStore } from "./run-all.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
-import { rebuildCardListings } from "../market/card-listings.js";
+import { publishCardListings } from "../market/card-listings.js";
 import { refreshMarket } from "../market/refresh-market.js";
 
 async function main() {
@@ -22,8 +22,9 @@ async function main() {
       catch (error) { failed = true; console.error(JSON.stringify({store:id,error:String(error)})); return {storeId:id,error:String(error)}; }
       finally { await scraper.close(); }
     });
-    await refreshCardPrices();
-    await rebuildCardListings("finish-revalidation-batch");
+    const affected = [...new Set(results.flatMap((result) => ("affectedCardIds" in result ? result.affectedCardIds ?? [] : [])))];
+    await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: ids });
+    await publishCardListings(affected, "finish-revalidation-batch");
     await refreshMarket();
     console.log(JSON.stringify({kind:"finish-revalidation-complete",results}));
   });

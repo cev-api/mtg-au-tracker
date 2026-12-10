@@ -16,7 +16,15 @@ describe.skipIf(!url)("onboarding with a disposable printing database", () => {
     const { STORE_REGISTRY } = await import("./stores.config.js");
     const { CardCritterScraper } = await import("./cardcritter.js");
     const f = JSON.parse(readFileSync(new URL("./fixtures/shopify-onboarding.json", import.meta.url), "utf8"));
-    const ids = ["natos_tcg", "out_of_action", "mtg_singles_aus", ...STORE_REGISTRY.filter((s) => s.id.startsWith("good_games")).map((s) => s.id), "card_critter"];
+    // Only stores the fixture actually records a sample for. STORE_REGISTRY keeps
+    // gaining Good Games venues, and an un-sampled one used to crash the whole file
+    // on `sample.pages` instead of skipping that store.
+    const sampled = (id: string) => Boolean(f.samples[id + "-all-and-secret-lair"] ?? f.samples[id]);
+    const ids = ["natos_tcg", "out_of_action", "mtg_singles_aus",
+      ...STORE_REGISTRY.filter((s) => s.id.startsWith("good_games") && sampled(s.id)).map((s) => s.id),
+      "card_critter"];
+    // Guard against silently testing nothing if the fixture is ever emptied.
+    expect(ids.length).toBeGreaterThanOrEqual(5);
     const cardIds = [...new Set<string>(f.printings.map((p: any) => p.cardId))];
     try {
       await db.insert(schema.stores).values(STORE_REGISTRY.filter((s) => ids.includes(s.id)).map((s) => ({
@@ -39,8 +47,15 @@ describe.skipIf(!url)("onboarding with a disposable printing database", () => {
         }
         const result = await runStore(id, new Replay({ id, baseUrl: store.baseUrl, ...store.shopify! }), matcher);
         const rows = await db.select().from(schema.storePrices).where(eq(schema.storePrices.storeId, id));
-        expect(rows).toHaveLength(result.matched);
+        // store_prices holds one row per PUBLIC offer slot (printing, condition,
+        // seller, price type), not one per source variant: a product that lists the
+        // same printing in several variants collapses to its cheapest. Migration 0024
+        // enforces that with a unique index, so this count can be lower than
+        // `matched` — it must never be higher, and no slot may appear twice.
         expect(rows.length).toBeGreaterThan(0);
+        expect(rows.length).toBeLessThanOrEqual(result.matched);
+        const slots = rows.map((r) => [r.printingId, r.condition, r.sellerId, r.priceType].join("|"));
+        expect(new Set(slots).size).toBe(rows.length);
         expect(rows.every((r) => r.url?.includes("?variant="))).toBe(true);
         const unmatched = await db.select().from(schema.unmatchedCards).where(eq(schema.unmatchedCards.storeId, id));
         expect(unmatched).toHaveLength(result.total - result.matched);
@@ -77,6 +92,15 @@ describe.skipIf(!url)("onboarding with a disposable printing database", () => {
       expect(await history()).toEqual(snapshots);
     } finally {
       for (const table of [schema.storePrices, schema.priceHistory, schema.unmatchedCards]) await db.delete(table).where(inArray(table.storeId, ids));
+      // Run and scheduling state references the store, so it has to go before it.
+      // These rows only exist because runStore records every run (migration 0025
+      // added the FK); without this the teardown fails on the constraint.
+      await db.delete(schema.scrapeStageOffers).where(inArray(schema.scrapeStageOffers.storeId, ids));
+      await db.delete(schema.scrapeStagePages).where(inArray(schema.scrapeStagePages.storeId, ids));
+      await db.delete(schema.sourcePageState).where(inArray(schema.sourcePageState.storeId, ids));
+      await db.delete(schema.sourceMatchCache).where(inArray(schema.sourceMatchCache.storeId, ids));
+      await db.delete(schema.sourceSchedule).where(inArray(schema.sourceSchedule.storeId, ids));
+      await db.delete(schema.scrapeRuns).where(inArray(schema.scrapeRuns.storeId, ids));
       await db.delete(schema.printings).where(inArray(schema.printings.id, f.printings.map((p: any) => p.id)));
       await db.delete(schema.cards).where(inArray(schema.cards.id, cardIds));
       await db.delete(schema.stores).where(inArray(schema.stores.id, ids));
@@ -84,3 +108,5 @@ describe.skipIf(!url)("onboarding with a disposable printing database", () => {
     }
   }, 30_000);
 });
+
+

@@ -1,0 +1,1 @@
+ALTER TABLE "scrape_runs" ADD COLUMN "verified_empty" boolean DEFAULT false NOT NULL;

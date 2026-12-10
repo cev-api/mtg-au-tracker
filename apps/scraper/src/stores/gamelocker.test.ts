@@ -1,5 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChallengeDetectedError, RetryableHttpError } from "./base-scraper.js";
+
+const pageState = vi.hoisted(() => ({
+  tracked: new Map<string, string>(),
+  due: [] as { pageKey: string; pageUrl: string; lastVerifiedAt: Date | null; offerCount: number }[],
+  registered: [] as { pageKey: string; pageUrl: string }[],
+}));
+vi.mock("../lib/page-state.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/page-state.js")>()),
+  loadTrackedPages: async () => pageState.tracked,
+  registerDiscoveredPages: async (_store: string, pages: { pageKey: string; pageUrl: string }[]) => {
+    pageState.registered.push(...pages);
+  },
+  selectDuePages: async () => ({ pages: pageState.due, due: pageState.due.length }),
+  persistPageObservations: async () => undefined,
+  // These read the database; the crawl only uses them for reporting, so a stable
+  // empty answer keeps the unit test offline.
+  verificationAges: async () => ({ overdue: 0, oldestHours: null }),
+  classificationDistribution: async () => ({ counts: {}, overdue: 0, known: 2 }),
+  applyDemandPriority: async () => 0,
+}));
+
+vi.mock("../lib/db.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/db.js")>()),
+  db: { execute: async () => [] },
+}));
 import {
   collectorOf,
   isEligibleItem,
@@ -235,13 +260,19 @@ describe("Game Locker incomplete crawls", () => {
     const scraper = new GameLockerScraper();
     const internal = scraper as unknown as {
       loadSellers(): Promise<never[]>;
-      loadSitemapCards(): Promise<{ setSlug: string; url: string }[]>;
+      loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]>;
       fetchCardPage(url: string): Promise<string>;
     };
+    pageState.tracked = new Map();
+    pageState.registered = [];
+    pageState.due = [
+      { pageKey: "https://gamelocker.co/good", pageUrl: "https://gamelocker.co/good", lastVerifiedAt: null, offerCount: 0 },
+      { pageKey: "https://gamelocker.co/transient", pageUrl: "https://gamelocker.co/transient", lastVerifiedAt: null, offerCount: 0 },
+    ];
     vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
     vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
-      { setSlug: "lci", url: "https://gamelocker.co/good" },
-      { setSlug: "lci", url: "https://gamelocker.co/transient" },
+      { setSlug: "lci", url: "https://gamelocker.co/good", lastmod: null },
+      { setSlug: "lci", url: "https://gamelocker.co/transient", lastmod: null },
     ]);
     const html = page(chunk({ state: { data: { ...item(), listings: [listing()] } } }));
     return { scraper, internal, html };
@@ -277,7 +308,7 @@ describe("Game Locker incomplete crawls", () => {
     const { scraper, internal } = scraperWithPages();
     vi.spyOn(internal, "fetchCardPage").mockRejectedValue(new RetryableHttpError(503, "https://gamelocker.co/"));
     const consume = async () => { for await (const _ of scraper.scrapeAll()) { /* consume */ } };
-    await expect(consume()).rejects.toThrow("Every Game Locker page in a batch failed");
+    await expect(consume()).rejects.toThrow("Every Game Locker page is failing");
   });
 
   it("propagates a refusal instead of treating it as missing stock", async () => {
@@ -287,9 +318,43 @@ describe("Game Locker incomplete crawls", () => {
     await expect(consume()).rejects.toThrow("HTTP 403");
   });
 
-  it("honours the configured in-flight request limit", async () => {
-    vi.stubEnv("GL_CONCURRENCY", "1");
+  it("stops before requesting any page once the time budget has expired", async () => {
+    const { scraper, internal } = scraperWithPages();
+    const fetch = vi.spyOn(internal, "fetchCardPage");
+    scraper.budgetMinutes = -1;
+    const offers = [];
+    for await (const card of scraper.scrapeAll()) offers.push(card);
+    // No request at all: the budget is checked by the worker before it hits the net.
+    expect(fetch).not.toHaveBeenCalled();
+    expect(offers).toHaveLength(0);
+    expect(scraper.budgetExhausted).toBe(true);
+    // Not complete: the pages remain due and are reported as such, never as checked.
+    expect(scraper.crawlComplete).toBe(false);
+    expect(scraper.crawlStats.targetsOverdue).toBeGreaterThanOrEqual(0);
+  });
+
+  it("finishes the page it already holds when the budget expires mid-crawl", async () => {
     const { scraper, internal, html } = scraperWithPages();
+    // One worker, so the sequence is deterministic: fetch, then stop.
+    scraper.pageConcurrency = 1;
+    let calls = 0;
+    vi.spyOn(internal, "fetchCardPage").mockImplementation(async () => {
+      calls++;
+      // The first page is fetched, then the budget is spent.
+      scraper.deadline = Date.now() - 1;
+      return html;
+    });
+    const offers = [];
+    for await (const card of scraper.scrapeAll()) offers.push(card);
+    expect(offers).toHaveLength(1);
+    expect(calls).toBe(1);
+    expect(scraper.budgetExhausted).toBe(true);
+    expect(scraper.crawlComplete).toBe(false);
+  });
+
+  it("honours the configured in-flight request limit", async () => {
+    const { scraper, internal, html } = scraperWithPages();
+    scraper.pageConcurrency = 1;
     let active = 0;
     let maximum = 0;
     vi.spyOn(internal, "fetchCardPage").mockImplementation(async () => {

@@ -3,13 +3,22 @@ import { db } from "../lib/db.js";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** Called before retained delisted rows are copied back. All writes share publication's transaction. */
+/**
+ * Record source offers, their changes and their disappearance.
+ *
+ * `pageScoped` restricts disappearance to URLs in the transaction's `verified_pages`
+ * temp table. An incremental crawl verifies a subset of pages; an offer it did not
+ * look at is not evidence of a sale, so without the scope `complete` would have to
+ * be false and a genuinely delisted offer on a page that *was* fetched could never
+ * be recorded.
+ */
 export async function observeOffers(
   tx: Transaction,
   storeId: string,
   runId: string,
   complete: boolean,
   reliable: boolean,
+  pageScoped = false,
 ) {
   // Source variant/product identity is preferred; URL is the fallback where the source exposes no ID.
   // Printing, seller, condition and price type remain distinct. Public listing reduction happens separately.
@@ -54,6 +63,7 @@ export async function observeOffers(
       SELECT ${runId}, o.offer_key, o.store_id, o.printing_id, o.seller_id, o.condition, o.price_type,
         'disappeared', to_jsonb(o.availability), to_jsonb('disappeared'::text), o.retailer_key
       FROM offer_state o WHERE o.store_id = ${storeId} AND o.availability <> 'disappeared'
+        ${pageScoped ? sql`AND EXISTS(SELECT 1 FROM verified_pages v WHERE v.url = o.url)` : sql``}
         AND NOT EXISTS(SELECT 1 FROM observed_offers n WHERE n.offer_key = o.offer_key)
         AND NOT EXISTS(SELECT 1 FROM observed_offers n WHERE n.url=o.url AND n.printing_id <> o.printing_id AND n.condition IS NOT DISTINCT FROM o.condition
           AND n.seller_id IS NOT DISTINCT FROM o.seller_id AND n.price_type=o.price_type)
@@ -64,6 +74,7 @@ export async function observeOffers(
       UPDATE offer_state o SET availability = 'disappeared', in_stock = false,
         availability_changed_at = statement_timestamp(), run_id = ${runId}
       WHERE o.store_id = ${storeId} AND o.availability <> 'disappeared'
+        ${pageScoped ? sql`AND EXISTS(SELECT 1 FROM verified_pages v WHERE v.url = o.url)` : sql``}
         AND NOT EXISTS(SELECT 1 FROM observed_offers n WHERE n.offer_key = o.offer_key)
         AND NOT EXISTS(SELECT 1 FROM observed_offers n WHERE n.url=o.url AND n.printing_id <> o.printing_id AND n.condition IS NOT DISTINCT FROM o.condition
           AND n.seller_id IS NOT DISTINCT FROM o.seller_id AND n.price_type=o.price_type)

@@ -70,6 +70,15 @@ describe.skipIf(!url)("Shopify replacement transaction", () => {
     } finally {
       await db.delete(schema.storePrices).where(eq(schema.storePrices.storeId, storeId));
       await db.delete(schema.priceHistory).where(eq(schema.priceHistory.storeId, storeId));
+      // Run and scheduling state references the store, so it has to go before it.
+      // These rows only exist because runStore records every run (migration 0025
+      // added the FK); without this the teardown fails on the constraint.
+      await db.delete(schema.scrapeStageOffers).where(eq(schema.scrapeStageOffers.storeId, storeId));
+      await db.delete(schema.scrapeStagePages).where(eq(schema.scrapeStagePages.storeId, storeId));
+      await db.delete(schema.sourcePageState).where(eq(schema.sourcePageState.storeId, storeId));
+      await db.delete(schema.sourceMatchCache).where(eq(schema.sourceMatchCache.storeId, storeId));
+      await db.delete(schema.sourceSchedule).where(eq(schema.sourceSchedule.storeId, storeId));
+      await db.delete(schema.scrapeRuns).where(eq(schema.scrapeRuns.storeId, storeId));
       await db.delete(schema.printings).where(eq(schema.printings.id, printing.id));
       await db.delete(schema.cards).where(eq(schema.cards.id, "shopify-test-card"));
       await db.delete(schema.stores).where(eq(schema.stores.id, storeId));

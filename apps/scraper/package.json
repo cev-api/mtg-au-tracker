@@ -31,6 +31,7 @@
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "bench:ingest": "tsx bench/ingest-benchmark.ts",
     "scrape:gameology": "tsx src/stores/run-store.ts gameology",
     "scrape:pog": "tsx src/stores/run-store.ts plenty_of_games",
     "scrape:gamesportal": "tsx src/stores/run-store.ts games_portal",
@@ -123,7 +124,9 @@
     "scrape:good_games_cannington": "tsx src/stores/run-store.ts good_games_cannington",
     "refresh:market": "tsx src/market/refresh-market.ts",
     "refresh:mechanics": "tsx src/scryfall/refresh-mechanics.ts",
-    "initialize:discovery": "tsx src/market/initialize-discovery.ts"
+    "initialize:discovery": "tsx src/market/initialize-discovery.ts",
+    "scrape:game-locker": "tsx src/stores/run-store.ts game_locker",
+    "reset:page-state": "tsx src/stores/reset-page-state-cli.ts"
   },
   "dependencies": {
     "@mtg-au/shared": "workspace:*",

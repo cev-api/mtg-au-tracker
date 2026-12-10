@@ -58,10 +58,42 @@
  * Locker" generically. See docs/retailer-expansion-2026-12-07.md for the
  * proposed per-seller extension.
  */
-import * as cheerio from "cheerio";
-import { normaliseCondition, normalizeSetName, stripVariant, type ScrapedCard } from "@mtg-au/shared";
+import {
+  normaliseCondition, normalizeName, normalizeSetName, stripVariant, type ScrapedCard,
+} from "@mtg-au/shared";
+import { sql } from "drizzle-orm";
+import { db } from "../lib/db.js";
 import { normaliseLanguage } from "../lib/language.js";
 import { logger } from "../lib/logger.js";
+import { mapConcurrentStream } from "../lib/utils.js";
+import {
+  GL_CHANGED_REFRESH_HOURS,
+  GL_CONCURRENCY,
+  GL_DEMAND_MAX_CARDS,
+  GL_DEMAND_REFRESH_HOURS,
+  GL_DEMAND_WINDOW_DAYS,
+  GL_EMPTY_REFRESH_HOURS,
+  GL_FAILURE_RETRY_MINUTES,
+  GL_MAX_CARDS,
+  GL_MAX_PAGES_PER_RUN,
+  GL_MAX_RUN_MINUTES,
+  GL_MAX_VERIFICATION_AGE_HOURS,
+  GL_RATE,
+  GL_RESTOCK_REFRESH_HOURS,
+  GL_STABLE_REFRESH_HOURS,
+  SOURCE_INTERVAL_MINUTES,
+} from "../lib/config.js";
+import {
+  applyDemandPriority,
+  assessRefreshBudget,
+  classificationDistribution,
+  loadTrackedPages,
+  registerDiscoveredPages,
+  selectDuePages,
+  verificationAges,
+  type PageScheduleConfig,
+} from "../lib/page-state.js";
+import { canonicalPageKey, offersFingerprint } from "../matching/identity.js";
 import { BaseScraper, ChallengeDetectedError, isTransientFetchError } from "./base-scraper.js";
 
 export const GAMELOCKER_BASE = "https://gamelocker.co";
@@ -300,13 +332,30 @@ export function readSellers(html: string): GameLockerSeller[] {
   }));
 }
 
-/** Set slugs and their card URLs, from the public MTG sitemaps. */
-export function readSitemapCards(xml: string): { setSlug: string; url: string }[] {
-  const out: { setSlug: string; url: string }[] = [];
-  for (const loc of xml.match(/<loc>([^<]+)<\/loc>/g) ?? []) {
-    const url = loc.replace(/<\/?loc>/g, "");
+/**
+ * Set slugs, card URLs and `lastmod` values from the public MTG sitemaps.
+ *
+ * `lastmod` is retained for diagnosis only. It describes the catalogue page, not
+ * the marketplace offers rendered on it: a shop can reprice a card without the
+ * product record changing at all. It is therefore never allowed to *extend* a
+ * page's refresh interval — treating an old lastmod as "nothing changed" is
+ * exactly how a price change would be hidden for a week.
+ */
+export function readSitemapCards(xml: string): { setSlug: string; url: string; lastmod: string | null }[] {
+  const out: { setSlug: string; url: string; lastmod: string | null }[] = [];
+  const blocks = xml.match(/<url>[\s\S]*?<\/url>/g);
+  const entries = blocks
+    ? blocks.map((block) => ({
+        url: /<loc>([^<]+)<\/loc>/.exec(block)?.[1] ?? "",
+        lastmod: /<lastmod>([^<]+)<\/lastmod>/.exec(block)?.[1] ?? null,
+      }))
+    : (xml.match(/<loc>([^<]+)<\/loc>/g) ?? []).map((loc) => ({
+        url: loc.replace(/<\/?loc>/g, ""),
+        lastmod: null,
+      }));
+  for (const { url, lastmod } of entries) {
     const m = /^https:\/\/gamelocker\.co\/cards\/magic-the-gathering\/([a-z0-9-]+)\//.exec(url);
-    if (m) out.push({ setSlug: m[1], url });
+    if (m) out.push({ setSlug: m[1], url, lastmod });
   }
   return out;
 }
@@ -466,8 +515,46 @@ export class PageRateLimiter {
 
 // ── Scraper ───────────────────────────────────────────────────────────────────
 
+/** Store id this adapter's page state belongs to; must match stores.config.ts. */
+export const GAMELOCKER_STORE_ID = "game_locker";
+
+/**
+ * Scheduling classes for Game Locker pages. Exported so runStore persists the
+ * crawl's observations with exactly the same intervals the crawl selected on.
+ */
+export function gameLockerSchedule(): PageScheduleConfig {
+  return {
+    changedHours: GL_CHANGED_REFRESH_HOURS,
+    stableHours: GL_STABLE_REFRESH_HOURS,
+    emptyHours: GL_EMPTY_REFRESH_HOURS,
+    maxAgeHours: GL_MAX_VERIFICATION_AGE_HOURS,
+    failureRetryMinutes: GL_FAILURE_RETRY_MINUTES,
+    restockHours: GL_RESTOCK_REFRESH_HOURS,
+    demandHours: GL_DEMAND_REFRESH_HOURS,
+  };
+}
+
+type DuePage = Awaited<ReturnType<typeof selectDuePages>>["pages"][number];
+type PageResult = {
+  page: DuePage;
+  items: GameLockerItem[];
+  failed: boolean;
+  error?: string;
+  /** The time budget expired before this page's request was started. */
+  skipped?: boolean;
+};
+
 export class GameLockerScraper extends BaseScraper {
-  private readonly log = loggerFor("game_locker");
+  private readonly log = loggerFor(GAMELOCKER_STORE_ID);
+  readonly pageSchedule = gameLockerSchedule();
+  /** Mutable so a bounded test run can narrow the pool without process-wide env. */
+  pageConcurrency = GL_CONCURRENCY;
+  pageRate = GL_RATE;
+  /**
+   * Wall-clock budget for this run. Negative means "already expired", which is how
+   * a bounded/test run can assert the stop behaviour without waiting.
+   */
+  budgetMinutes = GL_MAX_RUN_MINUTES;
 
   async *scrapeAll(): AsyncGenerator<ScrapedCard> {
     // The roster gives each offer its seller's name for display. Sellers with no
@@ -477,103 +564,305 @@ export class GameLockerScraper extends BaseScraper {
     const sellers = await this.loadSellers();
     const sellerNames = new Map(sellers.map((s) => [s.locationId, s.locationName]));
 
-    // Only per-card pages expose complete selling offers. Sitemap URLs define
-    // the crawl; set-page aggregate prices cannot replace those requests.
-    const urls = (await this.loadSitemapCards()).map((c) => c.url);
-    if (urls.length === 0) throw new Error("Game Locker MTG sitemaps returned no cards");
+    // Sitemaps are catalogue discovery, not a price source. Every run reads them
+    // so newly listed cards are picked up even when nothing else is due.
+    const discovered = await this.loadSitemapCards();
+    if (discovered.length === 0) throw new Error("Game Locker MTG sitemaps returned no cards");
+    this.crawlStats.targetsDiscovered = discovered.length;
 
-    const concurrency = Math.max(1, Number(process.env.GL_CONCURRENCY ?? 5) || 5);
-    const rate = Math.max(1, Number(process.env.GL_RATE ?? 4) || 4);
-    const cap = Number(process.env.GL_MAX_CARDS ?? 0) || urls.length;
-    if (cap < urls.length) {
+    const pages = discovered.map((card) => ({
+      pageKey: canonicalPageKey(card.url),
+      pageUrl: card.url,
+      // Diagnostic only, and never allowed to fail a crawl: a malformed lastmod is
+      // not a reason to lose a night's prices.
+      sitemapLastmod: card.lastmod && !Number.isNaN(Date.parse(card.lastmod)) ? card.lastmod : null,
+    }));
+    const discoveredKeys = new Set(pages.map((page) => page.pageKey));
+    const tracked = await loadTrackedPages(GAMELOCKER_STORE_ID);
+    // Only new targets are inserted. Pushing 100k rows through ON CONFLICT four
+    // times a day is 100k index probes for nothing on a disk that does ~40 IOPS.
+    await registerDiscoveredPages(
+      GAMELOCKER_STORE_ID,
+      pages.filter((page) => !tracked.has(page.pageKey)),
+    );
+
+    // Demand may only bring a page forward. It is loaded once per run and applied
+    // as a single set-based update; with no recent searches the pass is a no-op and
+    // scheduling is identical to a demand-blind run.
+    const demand = await this.loadDemandNames();
+    if (demand.size > 0) {
+      const slugs = [...demand].map((name) => name.replace(/\s+/g, "-"));
+      const marked = await applyDemandPriority(GAMELOCKER_STORE_ID, slugs).catch(() => 0);
+      this.crawlStats.demandPages = marked;
+    }
+
+    // A URL that vanished from the sitemap is evidence the product is gone — but
+    // only when the sitemap itself came back complete. A truncated response must
+    // not retire half the catalogue.
+    let retireGuardTripped = false;
+    const retired = new Map<string, string>();
+    if (tracked.size > 0) {
+      if (discovered.length < tracked.size / 2) {
+        retireGuardTripped = true;
+        this.log.warn({ discovered: discovered.length, tracked: tracked.size },
+          "Game Locker sitemap shrank sharply — not retiring any page");
+      } else {
+        for (const [pageKey, pageUrl] of tracked) if (!discoveredKeys.has(pageKey)) retired.set(pageKey, pageUrl);
+      }
+    }
+    for (const [pageKey, pageUrl] of retired) {
+      this.pageObservations.push({ pageKey, pageUrl, verified: false, offers: 0, fingerprint: null, retired: true });
+    }
+    const knownCount = retireGuardTripped
+      ? new Set([...tracked.keys(), ...discoveredKeys]).size
+      : discoveredKeys.size;
+
+    // Pre-run freshness, so "how stale was the catalogue" is visible in the log
+    // rather than only "how many pages did this run fetch".
+    const before = await verificationAges(GAMELOCKER_STORE_ID).catch(() => ({ overdue: 0, oldestHours: null }));
+    const distribution = await classificationDistribution(GAMELOCKER_STORE_ID)
+      .catch((): { counts: Record<string, number>; overdue: number; known: number } =>
+        ({ counts: {}, overdue: 0, known: tracked.size }));
+
+    // Start the wall-clock budget now, not at process start: the run's cost is the
+    // crawl, and a loaded/slow sitemap should not eat into it.
+    this.deadline = Date.now() + this.budgetMinutes * 60_000;
+    this.budgetExhausted = false;
+
+    // Only due targets are fetched. A page not in this list is not "checked and
+    // unchanged" — it is untouched, and runStore preserves its offers exactly.
+    const { pages: duePages, due: dueCount } = await selectDuePages(GAMELOCKER_STORE_ID, GL_MAX_PAGES_PER_RUN);
+    // Validate that the configured cadence is achievable before pretending it is.
+    const budget = assessRefreshBudget({
+      knownPages: distribution.known,
+      offerBearingPages: Math.max(0, distribution.known - (distribution.counts.empty ?? 0)),
+      duePages: dueCount,
+      maxPagesPerRun: GL_MAX_PAGES_PER_RUN,
+      pagesPerSecond: this.pageRate,
+      maxRunMinutes: Math.max(1, this.budgetMinutes),
+      runsPerDay: Math.max(1, Math.round((24 * 60) / (SOURCE_INTERVAL_MINUTES.game_locker ?? 240))),
+      maxAgeHours: GL_MAX_VERIFICATION_AGE_HOURS,
+      emptyHours: GL_EMPTY_REFRESH_HOURS,
+      restockHours: GL_RESTOCK_REFRESH_HOURS,
+      demandHours: GL_DEMAND_REFRESH_HOURS,
+    });
+    if (!budget.achievable) {
+      this.log.warn(
+        { capacity_per_run: budget.capacityPerRun, capacity_per_day: budget.capacityPerDay,
+          required_per_day: Math.round(budget.requiredPerDay), warnings: budget.warnings },
+        "Game Locker refresh budget is insufficient for the configured intervals",
+      );
+    }
+    this.log.info(
+      { known: distribution.known, classes: distribution.counts, due: dueCount,
+        capacity_per_run: budget.capacityPerRun, budget_minutes: this.budgetMinutes,
+        demand_cards: demand.size, demand_pages: this.crawlStats.demandPages ?? 0 },
+      "Game Locker schedule",
+    );
+    const bounded = GL_MAX_CARDS > 0 && GL_MAX_CARDS < duePages.length;
+    const work = bounded ? duePages.slice(0, GL_MAX_CARDS) : duePages;
+    const truncated = bounded;
+    if (bounded) {
       // A truncated crawl publishes a partial catalogue as though it were the
       // whole store, which is the trap run-all.ts documents. Only a deliberate
       // bounded test run should set this, so it is loud.
-      this.log.warn(
-        { cap, total: urls.length },
-        "GL_MAX_CARDS truncates the Game Locker crawl — this run publishes a partial catalogue",
-      );
+      this.log.warn({ cap: work.length, due: dueCount },
+        "GL_MAX_CARDS truncates the Game Locker crawl — this run verifies only part of the catalogue");
     }
-    const work = urls.slice(0, cap);
-    // A bounded run has not seen the whole store, so nothing may be inferred
-    // about the rows it skipped — run-all.ts preserves them as they were rather
-    // than marking them out of stock.
-    this.crawlComplete = cap >= urls.length;
-    const limiter = new PageRateLimiter(rate);
+    this.crawlStats.targetsSkipped = Math.max(0, knownCount - work.length);
+    this.crawlStats.requestsSkipped = Math.max(0, knownCount - work.length);
 
+    const limiter = new PageRateLimiter(this.pageRate);
     const started = Date.now();
+    const maxAgeMs = GL_MAX_VERIFICATION_AGE_HOURS * 3_600_000;
     let fetched = 0;
     let offers = 0;
-    const failedUrls: string[] = [];
-    const readPage = async (url: string) => {
+    let consecutiveFailures = 0;
+    const failed: DuePage[] = [];
+
+    const readPage = async (page: DuePage): Promise<PageResult> => {
+      // Checked by the worker before it touches the network, so an expired budget
+      // costs no request at all — not even the first one after it passes.
+      if (!this.hasTimeRemaining()) return { page, items: [], failed: false, skipped: true };
       try {
-        return { url, items: readCatalogueItems(await this.fetchCardPage(url, limiter)), failed: false };
+        return { page, items: readCatalogueItems(await this.fetchCardPage(page.pageUrl, limiter)), failed: false };
       } catch (err) {
         if (!isTransientFetchError(err)) throw err;
-        this.log.warn({ url, err: String(err) }, "Game Locker page exhausted transient retries — deferring");
-        return { url, items: [] as GameLockerItem[], failed: true };
+        this.log.warn({ url: page.pageUrl, err: String(err) }, "Game Locker page exhausted transient retries — deferring");
+        return { page, items: [], failed: true, error: String(err) };
       }
     };
-    // A small window rather than one big Promise.all: 100k pages buffered at
-    // once would hold every parsed item in the heap.
-    const window = Math.min(work.length, concurrency);
-    for (let at = 0; at < work.length; at += window) {
-      const batch = work.slice(at, at + window);
-      const pages = await Promise.all(batch.map(readPage));
-      if (pages.every((page) => page.failed)) {
-        throw new Error("Every Game Locker page in a batch failed; inventory retained");
+
+    /**
+     * Yield a verified page's offers and record what the page now looks like.
+     *
+     * Three digests are produced: the whole offer set (any change), the commercial
+     * price fields, and stock/quantity. That is what lets the scheduler count price
+     * movement and stock movement separately instead of treating every change as
+     * one undifferentiated event.
+     *
+     * The observation is buffered by the adapter and drained by runStore *after* the
+     * page's offers have been yielded, so it can never be staged before them.
+     */
+    const consume = async function* (this: GameLockerScraper, result: PageResult): AsyncGenerator<ScrapedCard> {
+      const cards: ScrapedCard[] = [];
+      for (const item of result.items) cards.push(...toCards(item, result.page.pageUrl, sellerNames));
+      const priceParts = cards.map((card) => [
+        card.sourceVariantId ?? "", card.sellerId ?? "", card.condition ?? "", card.price,
+      ].join("|"));
+      const stockParts = cards.map((card) => [
+        card.sourceVariantId ?? "", card.sellerId ?? "", card.condition ?? "",
+        card.inventoryQuantity ?? "", card.inStock ? "in" : "out",
+      ].join("|"));
+      this.pageObservations.push({
+        pageKey: result.page.pageKey,
+        pageUrl: result.page.pageUrl,
+        verified: true,
+        offers: cards.length,
+        fingerprint: offersFingerprint(cards.map((card) => [
+          card.sourceVariantId ?? "", card.sellerId ?? "", card.condition ?? "",
+          card.price, card.inventoryQuantity ?? "", card.inStock ? "in" : "out",
+        ].join("|"))),
+        priceFingerprint: offersFingerprint(priceParts),
+        stockFingerprint: offersFingerprint(stockParts),
+        priority: cards.some((card) => demand.has(normalizeName(card.rawName))) ? 1 : 0,
+      });
+      for (const card of cards) {
+        offers++;
+        yield card;
       }
-      for (const page of pages) {
-        if (page.failed) {
-          failedUrls.push(page.url);
+    }.bind(this);
+
+    // A worker pool, not fixed batches. With batches, one stalled page held every
+    // worker behind the batch barrier; mapConcurrentStream keeps `concurrency`
+    // requests in flight and applies backpressure at 2x that many finished pages,
+    // so memory stays bounded without a barrier.
+    // If the first screenful of work all failed, the crawl is blocked rather than
+    // unlucky, and must leave yesterday's inventory alone. Beyond that, isolated
+    // failures are deferred and retried once.
+    const failFastAfter = Math.min(this.pageConcurrency, work.length, 20);
+    for await (const result of mapConcurrentStream(work, this.pageConcurrency, readPage)) {
+      if (result.skipped) {
+        // Each worker stops itself before fetching; this branch only ends the
+        // consumer so the generator stops pulling.
+        this.budgetExhausted = true;
+        this.log.warn({ fetched, remaining: work.length - fetched },
+          "Game Locker time budget reached — stopping new page requests");
+        break;
+      }
+      if (result.failed) {
+        failed.push(result.page);
+        consecutiveFailures++;
+        if (fetched === 0 && consecutiveFailures >= failFastAfter) {
+          throw new Error("Every Game Locker page is failing; inventory retained");
+        }
+      } else {
+        consecutiveFailures = 0;
+        fetched++;
+        this.crawlStats.targetsVerified++;
+        yield* consume(result);
+        if (fetched % 600 < this.pageConcurrency) {
+          const seconds = (Date.now() - started) / 1000;
+          this.log.info(
+            { cards: fetched, due: work.length, offers, seconds: Math.round(seconds),
+              pages_per_second: Number((fetched / seconds).toFixed(1)) },
+            "Game Locker progress",
+          );
+        }
+      }
+      // The result in hand has been processed, so stopping here loses nothing.
+      // Breaking out of `mapConcurrentStream` stops the workers taking new targets
+      // and awaits the requests already in flight, which is exactly "finish
+      // outstanding work safely". Everything not reached stays due.
+      if (!this.hasTimeRemaining()) {
+        this.budgetExhausted = true;
+        this.log.warn({ fetched, remaining: work.length - fetched },
+          "Game Locker time budget reached — stopping new page requests");
+        break;
+      }
+    }
+
+    // One bounded retry pass gives isolated origin errors time to recover. It is
+    // skipped once the budget is spent: a retry is new work, and the pages keep
+    // their previous state so the next run re-attempts them.
+    const stillFailing: DuePage[] = [];
+    let retried = 0;
+    if (this.budgetExhausted) {
+      stillFailing.push(...failed);
+    } else if (failed.length > 0) {
+      for await (const result of mapConcurrentStream(failed, Math.min(this.pageConcurrency, 3), readPage)) {
+        retried++;
+        if (result.failed) {
+          stillFailing.push(result.page);
+          this.pageObservations.push({
+            pageKey: result.page.pageKey,
+            pageUrl: result.page.pageUrl,
+            verified: false,
+            offers: 0,
+            fingerprint: null,
+            error: result.error,
+          });
           continue;
         }
         fetched++;
-        for (const item of page.items) {
-          for (const card of toCards(item, page.url, sellerNames)) {
-            offers++;
-            yield card;
-          }
-        }
-      }
-      if (fetched % 600 < window) {
-        const seconds = (Date.now() - started) / 1000;
-        this.log.info(
-          { cards: fetched, total: work.length, offers, seconds: Math.round(seconds),
-            pages_per_second: Number((fetched / seconds).toFixed(1)) },
-          "Game Locker progress",
-        );
+        this.crawlStats.targetsVerified++;
+        yield* consume(result);
       }
     }
 
-    // A second bounded pass gives isolated origin errors time to recover. If a
-    // page still fails, publish verified offers while retaining unseen inventory.
-    let missingPages = 0;
-    for (const url of failedUrls) {
-      const page = await readPage(url);
-      if (page.failed) {
-        missingPages++;
-        continue;
-      }
-      fetched++;
-      for (const item of page.items) {
-        for (const card of toCards(item, page.url, sellerNames)) {
-          offers++;
-          yield card;
-        }
-      }
+    // Completeness is about the freshness horizon, not about this run having
+    // fetched everything. A page last verified 20 minutes ago is covered even if
+    // it was not due; a page this run never reached, or whose last verification is
+    // older than the ceiling, is not.
+    const cutoff = Date.now() - maxAgeMs;
+    const attempted = fetched + stillFailing.length;
+    const neverAttempted = Math.max(0, dueCount - attempted);
+    let overAge = neverAttempted;
+    for (const page of stillFailing) {
+      if (!page.lastVerifiedAt || page.lastVerifiedAt.getTime() < cutoff) overAge++;
     }
-    if (missingPages) {
-      this.crawlComplete = false;
-      this.log.warn({ failed_pages: missingPages }, "Game Locker crawl incomplete — unseen inventory retained");
-    }
+    this.crawlStats.targetsOverdue = overAge;
+    this.crawlComplete = !truncated && !retireGuardTripped && !this.budgetExhausted && overAge === 0;
 
     this.log.info(
-      { cards: fetched, offers, failed_pages: missingPages, complete: this.crawlComplete,
+      { due: dueCount, fetched, skipped_not_due: this.crawlStats.requestsSkipped,
+        failed_pages: stillFailing.length, retried, overdue: overAge, offers,
+        pre_run_oldest_hours: before.oldestHours === null ? null : Math.round(before.oldestHours),
+        pre_run_overdue: before.overdue,
+        retired: retired.size, complete: this.crawlComplete,
+        budget_exhausted: this.budgetExhausted,
         sellers: sellers.filter((s) => s.games.includes(1)).length,
+        http_requests: this.crawlStats.httpRequests,
         seconds: Math.round((Date.now() - started) / 1000) },
       "Game Locker finished",
     );
+  }
+
+  /**
+   * Card names users have searched for recently.
+   *
+   * Demand only ever *shortens* a page's interval, and a run with no demand data
+   * (or a failed query) schedules exactly as it would without this. Correctness
+   * never depends on user activity: an undemanded page is still bounded by its
+   * class and the verification-age ceiling.
+   */
+  private async loadDemandNames(): Promise<Set<string>> {
+    try {
+      const rows = await db.execute<{ name: string }>(sql`
+        SELECT c.name
+        FROM card_searches cs
+        JOIN cards c ON c.id = cs.card_id
+        WHERE cs.searched_at >= now() - (${GL_DEMAND_WINDOW_DAYS})::int * INTERVAL '1 day'
+        GROUP BY c.name
+        ORDER BY count(*) DESC
+        LIMIT ${GL_DEMAND_MAX_CARDS}
+      `);
+      return new Set(rows.map((row) => normalizeName(row.name)));
+    } catch (err) {
+      // Demand is an optimisation; a missing table or slow query must not stop a crawl.
+      this.log.warn({ err }, "Could not load demand data — scheduling without it");
+      return new Set();
+    }
   }
 
   /**
@@ -605,11 +894,11 @@ export class GameLockerScraper extends BaseScraper {
     return readSellers(html);
   }
 
-  private async loadSitemapCards(): Promise<{ setSlug: string; url: string }[]> {
+  private async loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]> {
     const index = await this.fetchTextPlain(`${SITEMAP_HOST}/sitemaps/sitemap-index.xml`, "application/xml");
     const maps = (index.match(/https:\/\/gamelocker\.co\/sitemaps\/magic-the-gathering-\d+\.xml/g) ?? []);
     if (maps.length === 0) throw new Error("Game Locker MTG sitemaps missing");
-    const out: { setSlug: string; url: string }[] = [];
+    const out: { setSlug: string; url: string; lastmod: string | null }[] = [];
     for (const map of maps) {
       out.push(...readSitemapCards(await this.fetchTextPlain(map, "application/xml")));
     }

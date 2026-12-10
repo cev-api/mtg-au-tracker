@@ -66,7 +66,7 @@ async function scrape(
   source: string,
   cards: ScrapedCard[],
   complete = true,
-  fail = false,
+  fail: boolean | Error = false,
 ) {
   const { runStore } = await import("../src/stores/run-all.js");
   return runStore(
@@ -75,7 +75,9 @@ async function scrape(
       crawlComplete: complete,
       async *scrapeAll() {
         yield* cards;
-        if (fail) throw new Error("failed page");
+        // A specific error lets a test choose the recoverable (transient) or the
+        // systemic branch of the publication rules.
+        if (fail) throw fail === true ? new Error("failed page") : fail;
       },
     } as never,
     {
@@ -85,6 +87,51 @@ async function scrape(
         confidence: 1,
       }),
     } as never,
+  );
+}
+
+type MatcherDouble = {
+  match: (card: ScrapedCard) => { printingId: string | null; matchType: string; confidence: number };
+  diagnose?: (card: ScrapedCard) => string;
+};
+
+/** Run a store with explicit incremental controls, for the reconciliation tests. */
+async function scrapeFlexible(
+  source: string,
+  cards: ScrapedCard[],
+  options: {
+    matcher?: MatcherDouble;
+    observations?: {
+      pageKey: string; pageUrl: string; verified: boolean; offers: number;
+      fingerprint: string | null; error?: string; retired?: boolean;
+    }[];
+    schedule?: boolean;
+    complete?: boolean;
+  } = {},
+) {
+  const { runStore } = await import("../src/stores/run-all.js");
+  let pending = [...(options.observations ?? [])];
+  return runStore(
+    source,
+    {
+      crawlComplete: options.complete ?? true,
+      pageSchedule: options.schedule
+        ? {
+            changedHours: 24, stableHours: 48, emptyHours: 168, maxAgeHours: 72,
+            failureRetryMinutes: 30, restockHours: 48, demandHours: 24,
+          }
+        : null,
+      pageObservations: pending,
+      takePageObservations() {
+        const observations = pending;
+        pending = [];
+        return observations;
+      },
+      async *scrapeAll() { yield* cards; },
+    } as never,
+    (options.matcher ?? {
+      match: (card: ScrapedCard) => ({ printingId: card.rawName, matchType: "exact", confidence: 1 }),
+    }) as never,
   );
 }
 describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
@@ -164,17 +211,18 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         price_aud text NOT NULL, shipping_aud text, price_type text, condition text, in_stock boolean, url text,
         scraped_at timestamp DEFAULT now());
       CREATE UNIQUE INDEX store_prices_offer_key ON store_prices(printing_id,store_id,price_type,COALESCE(condition,''),COALESCE(seller_id,''));
-      CREATE TABLE unmatched_cards(id serial PRIMARY KEY,store_id text,raw_name text,raw_set_name text,raw_price text,source_url text);
+      CREATE TABLE unmatched_cards(id serial PRIMARY KEY,store_id text,raw_name text,raw_set_name text,raw_price text,source_url text,scraped_at timestamp DEFAULT now());
       CREATE TABLE marketplace_sellers(marketplace_store_id text,seller_id text,seller_name text,linked_store_id text,link_evidence text,
         first_seen_at timestamp DEFAULT now(),last_seen_at timestamp DEFAULT now(),PRIMARY KEY(marketplace_store_id,seller_id));
       CREATE TABLE price_history(printing_id text,store_id text,price_type text,recorded_at date,price_aud text,
         UNIQUE(printing_id,store_id,price_type,recorded_at));
       CREATE TABLE sets(set_code text PRIMARY KEY,set_name text,set_type text,parent_set_code text);
       CREATE TABLE card_searches(card_id text,searched_at timestamp);`);
-    const migration = readFileSync(
-      new URL("../drizzle/0025_market_observations.sql", import.meta.url),
-      "utf8",
-    );
+    const migrations = [
+      "0025_market_observations.sql",
+      "0026_incremental_scraper.sql",
+      "0027_durable_staging.sql",
+    ].map((name) => readFileSync(new URL(`../drizzle/${name}`, import.meta.url), "utf8"));
     await (
       state.db as {
         transaction: (
@@ -184,7 +232,7 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         ) => Promise<void>;
       }
     ).transaction(async (tx) => {
-      for (const statement of migration.split("--> statement-breakpoint")) {
+      for (const statement of migrations.join("\n--> statement-breakpoint\n").split("--> statement-breakpoint")) {
         if (statement.trim()) await tx.execute(sql.raw(statement));
       }
     });
@@ -194,7 +242,8 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
   }, 30000);
   beforeEach(async () => {
     await pg.exec(`TRUNCATE cards,printings,sets,stores,store_prices,unmatched_cards,marketplace_sellers,price_history,
-      scrape_runs,offer_state,offer_events,market_daily,market_current,market_reports,market_index_basket,market_index_daily,discovery_prices,card_mechanics,card_listings CASCADE;
+      scrape_runs,offer_state,offer_events,market_daily,market_current,market_reports,market_index_basket,market_index_daily,discovery_prices,card_mechanics,card_listings,
+      source_page_state,source_match_cache,source_schedule,scrape_stage_offers,scrape_stage_pages CASCADE;
       INSERT INTO cards(id,name,slug) VALUES('c1','Test card','test-card'),('c2','Second card','second-card');
       INSERT INTO printings(id,card_id,set_code,set_name,collector_number,rarity) VALUES
         ('p1','c1','tst','Test','1','rare'),('p2','c2','tst','Test','2','mythic'),('p3','c1','tst','Test','3','rare');
@@ -348,30 +397,64 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     ])
       expect(events).toContain(e);
   });
-  it("incomplete crawls retain unseen stock and failed crawls roll back changes", async () => {
+  it("incomplete crawls retain unseen stock, and a recoverable failure publishes what it retrieved", async () => {
     await scrape("a", [card(), card("p2")]);
     await scrape("a", [card("p2")], false);
     expect(
       await rows("SELECT availability FROM offer_state WHERE printing_id='p1'"),
     ).toEqual([{ availability: "in_stock" }]);
-    await expect(
-      scrape("a", [card("p1", { price: "50.00" })], true, true),
-    ).rejects.toThrow("failed page");
+
+    // The crawl dies on a dropped connection after yielding one offer. That is a
+    // retrieval failure, so the offer it did fetch is published and nothing is
+    // inferred about what it did not reach.
+    const health = await scrape("a", [card("p1", { price: "50.00" })], true,
+      // A dropped connection is what BaseScraper classifies as transient.
+      Object.assign(new TypeError("fetch failed"), { name: "TypeError" }));
+    expect(health.issue).toBe("partial");
     expect(
-      await rows("SELECT price_aud FROM store_prices WHERE printing_id='p1'"),
-    ).toEqual([{ price_aud: "5.00" }]);
+      await rows("SELECT printing_id,price_aud,in_stock FROM store_prices ORDER BY printing_id"),
+    ).toEqual([
+      // p1 re-observed at 50.00; p2 was not reached, so it keeps its previous state.
+      { printing_id: "p1", price_aud: "50.00", in_stock: true },
+      { printing_id: "p2", price_aud: "5.00", in_stock: true },
+    ]);
+    // The observed price move is real, so it is recorded; what must not happen is a
+    // disappearance event for an offer the failed crawl never reached.
     expect(
-      await rows(
-        "SELECT event_type FROM offer_events WHERE event_type <> 'initial'",
-      ),
+      await rows("SELECT event_type FROM offer_events WHERE event_type <> 'initial'"),
+    ).toEqual([{ event_type: "price_increased" }]);
+    expect(
+      await rows("SELECT printing_id FROM offer_events WHERE event_type IN ('disappeared','out_of_stock')"),
     ).toEqual([]);
     expect(
       (
         await rows(
-          "SELECT status,published FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
+          "SELECT status,published,crawl_complete FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
         )
       )[0],
-    ).toMatchObject({ status: "failed", published: false });
+    ).toMatchObject({ status: "partial", published: true, crawl_complete: false });
+  });
+
+  it("discards a systemic crawl failure and keeps last-known-good inventory", async () => {
+    await scrape("a", [card("p1", { price: "5.00" })]);
+    const before = await rows("SELECT printing_id,price_aud,in_stock FROM store_prices");
+    const events = await rows("SELECT event_type,offer_key FROM offer_events ORDER BY offer_key");
+
+    // A parser/contract error is not evidence about stock: it means we do not know
+    // what the body was. Publishing it could replace a good catalogue with a
+    // mis-parsed one, so the run is discarded and the previous rows stand.
+    await expect(
+      scrape("a", [card("p1", { price: "99.00" })], true, new TypeError("cannot read itemName of undefined")),
+    ).rejects.toThrow("cannot read itemName");
+
+    expect(await rows("SELECT printing_id,price_aud,in_stock FROM store_prices")).toEqual(before);
+    expect(await rows("SELECT event_type,offer_key FROM offer_events ORDER BY offer_key")).toEqual(events);
+    // The stage is gone and the run is marked failed, not left pending for recovery.
+    expect(await rows("SELECT count(*)::int AS n FROM scrape_stage_offers")).toEqual([{ n: 0 }]);
+    const [run] = await rows<{ status: string; published: boolean }>(
+      "SELECT status,published FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
+    );
+    expect(run).toMatchObject({ status: "failed", published: false });
   });
   it("supersedes a corrected placement instead of retaining it as out of stock", async () => {
     await scrape("a", [
@@ -774,5 +857,507 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         "SELECT * FROM market_reports WHERE kind='index' AND key='overall'",
       ),
     ).toHaveLength(0);
+  }, 30000);
+
+  it("reconciles an unchanged catalogue without replacing rows or re-emitting events", async () => {
+    await scrape("a", [card("p1"), card("p2")]);
+    const before = await rows<{ id: number }>("SELECT id FROM store_prices ORDER BY printing_id");
+    await scrape("a", [card("p1"), card("p2")]);
+    expect(await rows("SELECT event_type FROM offer_events ORDER BY offer_key")).toEqual([
+      { event_type: "initial" }, { event_type: "initial" },
+    ]);
+    const after = await rows<{ id: number; in_stock: boolean }>(
+      "SELECT id,in_stock FROM store_prices ORDER BY printing_id",
+    );
+    // Same rows: reconciliation updates in place, it never deletes and re-inserts.
+    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    expect(after.every((row) => row.in_stock)).toBe(true);
+    const [run] = await rows<{ offers_inserted: number; offers_updated: number; offers_unchanged: number; mode: string }>(
+      "SELECT offers_inserted,offers_updated,offers_unchanged,mode FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
+    );
+    // Re-verified is not the same as changed: both offers were looked at again and
+    // neither moved, so the run reports two unchanged and zero that moved.
+    expect(run).toMatchObject({ offers_inserted: 0, offers_updated: 2, offers_unchanged: 2, mode: "full" });
+  });
+
+  it("records a price move as one event while keeping the same offer row", async () => {
+    await scrape("a", [card("p1", { price: "5.00" })]);
+    const [before] = await rows<{ id: number }>("SELECT id FROM store_prices");
+    await scrape("a", [card("p1", { price: "4.00" })]);
+    expect(await rows("SELECT event_type FROM offer_events ORDER BY event_type")).toEqual([
+      { event_type: "initial" }, { event_type: "price_decreased" },
+    ]);
+    expect(await rows("SELECT id,price_aud FROM store_prices")).toEqual([
+      { id: before.id, price_aud: "4.00" },
+    ]);
+    const [run] = await rows<{ offers_updated: number; offers_unchanged: number }>(
+      "SELECT offers_updated,offers_unchanged FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
+    );
+    expect(run).toMatchObject({ offers_updated: 1, offers_unchanged: 0 });
+  });
+
+  it("only infers disappearance for pages an incremental run actually verified", async () => {
+    const observation = (url: string, offers: number, fingerprint: string) => ({
+      pageKey: url, pageUrl: url, verified: true, offers, fingerprint,
+    });
+    await scrapeFlexible(
+      "a",
+      [
+        card("p1", { sourceUrl: "https://a.test/page/1" }),
+        card("p2", { sourceUrl: "https://a.test/page/2" }),
+        card("p3", { sourceUrl: "https://a.test/page/3" }),
+      ],
+      {
+        schedule: true,
+        observations: [
+          observation("https://a.test/page/1", 1, "page-1-one-offer"),
+          observation("https://a.test/page/2", 1, "page-2-one-offer"),
+          observation("https://a.test/page/3", 1, "page-3-one-offer"),
+        ],
+      },
+    );
+    // Pages 1 and 3 are due; page 2 is not. Page 3 no longer lists anything.
+    const health = await scrapeFlexible(
+      "a",
+      [card("p1", { sourceUrl: "https://a.test/page/1" })],
+      {
+        schedule: true,
+        observations: [
+          observation("https://a.test/page/1", 1, "page-1-one-offer"),
+          observation("https://a.test/page/3", 0, "page-3-empty"),
+        ],
+      },
+    );
+    expect(health.issue).toBe("ok");
+    expect(await rows("SELECT printing_id,in_stock FROM store_prices ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", in_stock: true },
+      { printing_id: "p2", in_stock: true },   // page not fetched: untouched
+      { printing_id: "p3", in_stock: false },  // verified page: offer is gone
+    ]);
+    expect(await rows("SELECT printing_id FROM offer_events WHERE event_type='disappeared'")).toEqual([
+      { printing_id: "p3" },
+    ]);
+    expect(await rows(
+      "SELECT classification,offer_count,next_due_at>now() AS due_later FROM source_page_state WHERE page_key='https://a.test/page/1'",
+    )).toEqual([{ classification: "stable", offer_count: 1, due_later: true }]);
+    expect(await rows(
+      "SELECT classification,offer_count FROM source_page_state WHERE page_key='https://a.test/page/3'",
+    )).toEqual([{ classification: "empty", offer_count: 0 }]);
+    // The page that was not fetched keeps its previous state and is not rewritten.
+    expect(await rows(
+      "SELECT offer_count FROM source_page_state WHERE page_key='https://a.test/page/2'",
+    )).toEqual([{ offer_count: 1 }]);
+  });
+
+  it("backs off a failed page without claiming it was verified", async () => {
+    await scrapeFlexible("a", [], {
+      schedule: true,
+      observations: [{
+        pageKey: "https://a.test/x", pageUrl: "https://a.test/x", verified: false,
+        offers: 0, fingerprint: null, error: "HTTP 502",
+      }],
+    });
+    expect(await rows(
+      "SELECT classification,consecutive_failures,offer_count,last_verified_at FROM source_page_state",
+    )).toEqual([{
+      classification: "failed", consecutive_failures: 1, offer_count: 0, last_verified_at: null,
+    }]);
+    expect(await rows(
+      "SELECT next_due_at>now() AS due_later FROM source_page_state",
+    )).toEqual([{ due_later: true }]);
+  }, 30000);
+
+  it("reuses a verified mapping without re-running the matcher", async () => {
+    const match = vi.fn((matched: ScrapedCard) => ({
+      printingId: matched.rawName, matchType: "exact" as const, confidence: 1,
+    }));
+    await scrapeFlexible("a", [card("p1", { sourceVariantId: "v1" })], { matcher: { match } });
+    await scrapeFlexible("a", [card("p1", { sourceVariantId: "v1" })], { matcher: { match } });
+    expect(match).toHaveBeenCalledTimes(1);
+    const [run] = await rows<{ match_cache_hits: number; match_cache_misses: number }>(
+      "SELECT match_cache_hits,match_cache_misses FROM scrape_runs ORDER BY started_at DESC LIMIT 1",
+    );
+    expect(run).toEqual({ match_cache_hits: 1, match_cache_misses: 0 });
+  });
+
+  it("rematches when the identification inputs change, and records an actionable reason", async () => {
+    const match = vi.fn((matched: ScrapedCard) => ({
+      printingId: matched.rawName, matchType: "exact" as const, confidence: 1,
+    }));
+    await scrapeFlexible("a", [card("p1", { sourceVariantId: "v1", collectorNumber: "1" })], { matcher: { match } });
+    await scrapeFlexible("a", [card("p1", { sourceVariantId: "v1", collectorNumber: "2" })], { matcher: { match } });
+    expect(match).toHaveBeenCalledTimes(2);
+    expect(await rows("SELECT printing_id FROM store_prices")).toEqual([{ printing_id: "p1" }]);
+
+    await scrapeFlexible("b", [card("p2", { sourceVariantId: "v9" })], {
+      matcher: { match: () => ({ printingId: null, matchType: "unmatched", confidence: 0 }), diagnose: () => "unknown_name" },
+    });
+    expect(await rows("SELECT reason FROM unmatched_cards WHERE store_id='b'")).toEqual([{ reason: "unknown_name" }]);
+    const [run] = await rows<{ unmatched_reasons: Record<string, number> }>(
+      "SELECT unmatched_reasons FROM scrape_runs WHERE store_id='b'",
+    );
+    expect(run.unmatched_reasons).toMatchObject({ unknown_name: 1 });
+  });
+
+  it("scopes card price aggregates to the sources that were published", async () => {
+    await scrape("a", [card("p1", { price: "5.00" })]);
+    await scrape("b", [card("p2", { price: "7.00" })]);
+    await pg.exec("UPDATE cards SET cheapest_price_aud=NULL,in_stock_store_count=0,cheapest_printing_id=NULL");
+    const { refreshCardPrices } = await import("../src/market/refresh-card-aggregates.js");
+    await refreshCardPrices(["a"]);
+    expect(await rows(
+      "SELECT id,cheapest_price_aud::text,in_stock_store_count FROM cards ORDER BY id",
+    )).toEqual([
+      { id: "c1", cheapest_price_aud: "5.00", in_stock_store_count: 1 },
+      { id: "c2", cheapest_price_aud: null, in_stock_store_count: 0 },
+    ]);
+  });
+
+  it("does not delete a page's matched offers when another listing on it is rejected", async () => {
+    const pageUrl = "https://a.test/page/1";
+    await scrape("a", [card("p1", { sourceUrl: pageUrl }), card("p2", { sourceUrl: pageUrl })]);
+    await scrapeFlexible(
+      "a",
+      [card("p1", { sourceUrl: pageUrl }), card("p2", { sourceUrl: pageUrl })],
+      {
+        matcher: {
+          match: (matched: ScrapedCard) => matched.rawName === "p2"
+            ? { printingId: null, matchType: "unmatched", confidence: 0 }
+            : { printingId: matched.rawName, matchType: "exact", confidence: 1 },
+          diagnose: () => "ambiguous_printing",
+        },
+      },
+    );
+    expect(await rows("SELECT printing_id,in_stock FROM store_prices ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", in_stock: true },
+    ]);
+    expect(await rows("SELECT source_url FROM unmatched_cards")).toEqual([{ source_url: pageUrl }]);
+  }, 30000);
+
+  /** Synthetic, in-memory benchmark. Production HDD behaviour must be measured there. */
+  it("benchmarks reconciliation against wholesale replacement", async () => {
+    const count = 3000;
+    const listings = Array.from({ length: count }, (_, index) => card(`p${index + 1}`));
+    let started = performance.now();
+    await scrape("a", listings);
+    const firstInsertMs = performance.now() - started;
+    started = performance.now();
+    await scrape("a", listings);
+    const reconcileMs = performance.now() - started;
+    started = performance.now();
+    await pg.exec("DELETE FROM store_prices WHERE store_id='a'");
+    await scrape("a", listings);
+    const replaceMs = performance.now() - started;
+    const report = {
+      note: "Synthetic PGlite in-memory measurement; NOT production disk latency.",
+      offers: count,
+      firstInsertMs: Math.round(firstInsertMs),
+      unchangedReconcileMs: Math.round(reconcileMs),
+      deleteAndInsertMs: Math.round(replaceMs),
+    };
+    if (process.env.SCRAPER_BENCH_REPORT) {
+      writeFileSync(process.env.SCRAPER_BENCH_REPORT, JSON.stringify(report, null, 2));
+    }
+    expect(await rows("SELECT count(*)::int AS n FROM store_prices")).toEqual([{ n: count }]);
+    expect(report.unchangedReconcileMs).toBeGreaterThan(0);
+  }, 120000);
+
+  it("keeps per-source due times and reports a source as not due after a run", async () => {
+    const { dueSources, ensureSchedules, recordSourceRun, recordSourceStart } =
+      await import("../src/lib/scheduling.js");
+    await ensureSchedules(["a", "game_locker"]);
+    expect([...(await dueSources(["a", "game_locker"]))].sort()).toEqual(["a", "game_locker"]);
+    await recordSourceStart("a");
+    expect((await dueSources(["a", "game_locker"])).has("a")).toBe(false);
+    // Cron/start jitter: a few minutes early is still due, an hour early is not.
+    await pg.exec("UPDATE source_schedule SET next_due_at = now() + INTERVAL '5 minutes' WHERE store_id='a'");
+    expect((await dueSources(["a"])).has("a")).toBe(true);
+    await pg.exec("UPDATE source_schedule SET next_due_at = now() + INTERVAL '60 minutes' WHERE store_id='a'");
+    expect((await dueSources(["a"])).has("a")).toBe(false);
+    await recordSourceRun("game_locker", "ok");
+    expect((await dueSources(["a", "game_locker"])).has("game_locker")).toBe(false);
+    const [row] = await rows("SELECT interval_minutes,last_status FROM source_schedule WHERE store_id='game_locker'");
+    expect(row).toMatchObject({ interval_minutes: 240, last_status: "ok" });
+  }, 30000);
+
+  // ── Durable staging, crash recovery and incremental publication ─────────────
+
+  function stageCounters(overrides: Record<string, unknown> = {}) {
+    return {
+      total: 1, matched: 1, unmatched: 0, durationMs: 1, crawlComplete: true,
+      budgetExhausted: false, reliable: true, httpRequests: 1, httpRequestsSkipped: 0,
+      targetsDiscovered: null, targetsVerified: null, targetsSkipped: null, targetsOverdue: null,
+      matchCacheHits: 0, matchCacheMisses: 0, unmatchedReasons: {}, cacheLoadMs: null, cachePersistMs: null,
+      ...overrides,
+    };
+  }
+
+  function stagedOffer(printingId: string, price: string, url: string) {
+    return {
+      printingId, storeId: "a", sellerId: null, sellerName: null, priceAud: price,
+      shippingAud: null, priceType: "sell", condition: "NM", inStock: true, url,
+      inventoryQuantity: null, originalPrice: null,
+      sourceMetadata: { variantId: null, productId: null }, offerIdentity: `url:${url}`,
+    };
+  }
+
+  it("keeps a staged run when publication never happens, and publishes it on the next invocation", async () => {
+    const stage = await import("../src/lib/scrape-stage.js");
+    const runId = await stage.beginStagedRun("a", "full");
+    await stage.stageOfferBatch(runId, "a", [stagedOffer("p1", "7.00", "https://a.test/1")]);
+    await stage.completeStagedRun(runId, stageCounters() as never);
+
+    // The process died between staging and publication: durable retrieval survives,
+    // but nothing is visible to the site.
+    expect(await rows("SELECT * FROM store_prices")).toEqual([]);
+    expect(await rows("SELECT count(*)::int AS n FROM scrape_stage_offers")).toEqual([{ n: 1 }]);
+    expect(await rows("SELECT status,stage_complete FROM scrape_runs")).toEqual([
+      { status: "staged", stage_complete: true },
+    ]);
+
+    const published = await stage.publishOutstandingRuns("a");
+    expect(published).toHaveLength(1);
+    expect(await rows("SELECT price_aud,in_stock FROM store_prices")).toEqual([
+      { price_aud: "7.00", in_stock: true },
+    ]);
+    // The stage is cleared in the publishing transaction.
+    expect(await rows("SELECT count(*)::int AS n FROM scrape_stage_offers")).toEqual([{ n: 0 }]);
+    expect(await rows("SELECT status FROM scrape_runs")).toEqual([{ status: "success" }]);
+  }, 30000);
+
+  it("keeps the stage and page state when publication fails, then recovers exactly once", async () => {
+    const stage = await import("../src/lib/scrape-stage.js");
+    const runId = await stage.beginStagedRun("a", "incremental");
+    // A malformed price fails the publication (the cast inside the reduction), which
+    // is a stand-in for any failure during publication.
+    await stage.stageOfferBatch(runId, "a", [stagedOffer("p1", "not-a-price", "https://a.test/1")]);
+    await stage.stagePageObservations(runId, "a", [{
+      pageKey: "https://a.test/1", pageUrl: "https://a.test/1", verified: true,
+      offers: 1, fingerprint: "fp", priceFingerprint: "p", stockFingerprint: "s",
+    }], {
+      changedHours: 24, stableHours: 48, emptyHours: 168, maxAgeHours: 72,
+      failureRetryMinutes: 30, restockHours: 48, demandHours: 24,
+    });
+    await stage.completeStagedRun(runId, stageCounters() as never);
+
+    await expect(stage.publishStagedRun(runId)).rejects.toThrow();
+    // Nothing published, nothing lost, and the run stays retryable.
+    expect(await rows("SELECT * FROM store_prices")).toEqual([]);
+    expect(await rows("SELECT count(*)::int AS n FROM scrape_stage_offers")).toEqual([{ n: 1 }]);
+    expect(await rows("SELECT status FROM scrape_runs")).toEqual([{ status: "staged" }]);
+    // Retrieval state is durable: the page was verified even though publication failed.
+    expect(await rows("SELECT classification FROM source_page_state")).toEqual([{ classification: "new" }]);
+
+    await pg.exec("UPDATE scrape_stage_offers SET price_aud='7.00'");
+    const published = await stage.publishOutstandingRuns("a");
+    expect(published).toHaveLength(1);
+    expect(await rows("SELECT price_aud FROM store_prices")).toEqual([{ price_aud: "7.00" }]);
+    expect(await rows("SELECT status FROM scrape_runs")).toEqual([{ status: "success" }]);
+  }, 30000);
+
+  it("treats a duplicate publication attempt as a no-op", async () => {
+    const stage = await import("../src/lib/scrape-stage.js");
+    const runId = await stage.beginStagedRun("a", "full");
+    await stage.stageOfferBatch(runId, "a", [stagedOffer("p1", "7.00", "https://a.test/1")]);
+    await stage.completeStagedRun(runId, stageCounters() as never);
+
+    expect(await stage.publishStagedRun(runId)).not.toBeNull();
+    const [before] = await rows("SELECT status FROM scrape_runs");
+    // A second call (a retry after a timeout that actually committed) must not
+    // republish, duplicate events or downgrade the run.
+    expect(await stage.publishStagedRun(runId)).toBeNull();
+    expect(await rows("SELECT status FROM scrape_runs")).toEqual([before]);
+    expect(await rows("SELECT count(*)::int AS n FROM offer_events")).toEqual([{ n: 1 }]);
+    expect(await rows("SELECT count(*)::int AS n FROM store_prices")).toEqual([{ n: 1 }]);
+  }, 30000);
+
+  it("invalidates a cached match when the printing disappears from the catalogue", async () => {
+    const { SourceMatchCache } = await import("../src/lib/match-cache.js");
+    const match = vi.fn(() => ({ printingId: "p1", matchType: "exact" as const, confidence: 1 }));
+    await scrapeFlexible("a", [card("p1", { sourceVariantId: "v1" })], { matcher: { match } });
+    const first = await SourceMatchCache.load("a");
+    expect(first?.lookup(card("p1", { sourceVariantId: "v1" }), false)).not.toBeNull();
+
+    // A Scryfall re-import removes the printing: the cached id would violate the FK,
+    // so the mapping must be ignored rather than reused.
+    await pg.exec("DELETE FROM printings WHERE id='p1'");
+    const reloaded = await SourceMatchCache.load("a");
+    expect(reloaded?.lookup(card("p1", { sourceVariantId: "v1" }), false)).toBeNull();
+  }, 30000);
+
+  it("reconciles incremental listings for removals and corrected matches", async () => {
+    const { refreshCardListingsForCards } = await import("../src/market/card-listings.js");
+    const rebuildListings = async (cardIds: string[]) => {
+      await pg.exec("DELETE FROM card_listings");
+      await refreshCardListingsForCards(cardIds, "test");
+    };
+
+    await scrape("a", [card("p1", { price: "5.00" }), card("p2", { price: "7.00" })]);
+    await rebuildListings(["c1", "c2"]);
+    expect(await rows("SELECT printing_id,price_aud,in_stock FROM card_listings ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", price_aud: "5.00", in_stock: true },
+      { printing_id: "p2", price_aud: "7.00", in_stock: true },
+    ]);
+
+    // p1 is gone from a complete crawl: it is delisted, and the listing refresh must
+    // show that rather than keeping the old in-stock row.
+    await scrape("a", [card("p2", { price: "7.00" })]);
+    await pg.exec("DELETE FROM card_listings");
+    await refreshCardListingsForCards(["c1", "c2"], "test");
+    expect(await rows("SELECT printing_id,in_stock FROM card_listings ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", in_stock: false },
+      { printing_id: "p2", in_stock: true },
+    ]);
+
+    // A corrected match moves the offer to a different printing; the old placement
+    // must disappear from the public table, not linger as a second row. This crawl
+    // is complete, so p2 — not observed at all — is correctly delisted too.
+    await scrape("a", [card("p3", { price: "7.00", sourceUrl: "https://example.test/p2", sourceVariantId: "v2" })]);
+    await pg.exec("DELETE FROM card_listings");
+    await refreshCardListingsForCards(["c1", "c2"], "test");
+    expect(await rows("SELECT printing_id,in_stock FROM card_listings ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", in_stock: false },
+      { printing_id: "p2", in_stock: false },
+      { printing_id: "p3", in_stock: true },
+    ]);
+    // The corrected offer exists once, at its new printing.
+    expect(await rows(
+      "SELECT printing_id,price_aud FROM store_prices WHERE in_stock ORDER BY printing_id",
+    )).toEqual([{ printing_id: "p3", price_aud: "7.00" }]);
+  }, 30000);
+
+  /**
+   * Opt-in benchmarks (SCRAPER_BENCH=1).
+   *
+   * These use the in-memory PGlite engine, so they measure the pipeline's shape,
+   * not production disk latency. The stage is seeded with SQL so the measurement is
+   * publication throughput, not JavaScript row building. WAL is unavailable in this
+   * engine and is recorded as null rather than guessed.
+   */
+  describe.skipIf(!process.env.SCRAPER_BENCH)("scraper benchmarks", () => {
+    const sizes = process.env.SCRAPER_BENCH_SCALE === "large"
+      ? [10_000, 100_000, 400_000]
+      : [10_000];
+
+    it("measures staged publication across catalogue sizes and change rates", async () => {
+      const stage = await import("../src/lib/scrape-stage.js");
+      const results: Record<string, unknown>[] = [];
+      const timed = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
+        const started = performance.now();
+        const value = await fn();
+        return [value, Math.round(performance.now() - started)];
+      };
+
+      for (const n of sizes) {
+        await pg.exec(`
+          TRUNCATE cards,printings,stores,store_prices,scrape_stage_offers,scrape_stage_pages,
+            scrape_runs,offer_state,offer_events,price_history,card_listings CASCADE;
+          INSERT INTO stores(id,name) VALUES('a','Store A');
+          INSERT INTO printings(id,card_id,set_code,set_name,language,collector_number,rarity)
+            SELECT 'p'||i, 'c'||((i % 20000) + 1), 'tst', 'Test', 'en', i::text, 'rare'
+            FROM generate_series(1, ${n}) i;
+        `);
+
+        const stageTimes: Record<string, number> = {};
+        const seedRun = async (label: string, changed: number) => {
+          const runId = await stage.beginStagedRun("a", "full");
+          const stageStarted = performance.now();
+          await pg.exec(`
+            INSERT INTO scrape_stage_offers(run_id, store_id, printing_id, price_aud, price_type,
+              condition, in_stock, url, offer_identity)
+            SELECT '${runId}', 'a', 'p'||i, (5 + (i % 100) / 100.0)::text, 'sell', 'NM', true,
+              'https://a.test/p'||i, 'url:p'||i
+            FROM generate_series(1, ${n}) i
+          `);
+          stageTimes[label] = Math.round(performance.now() - stageStarted);
+          if (changed > 0) {
+            await pg.exec(`
+              UPDATE scrape_stage_offers SET price_aud = '9.99'
+              WHERE run_id = '${runId}'
+                AND printing_id IN (SELECT 'p'||i FROM generate_series(1, ${changed}) i)
+            `);
+          }
+          await stage.completeStagedRun(runId, stageCounters({
+            total: n, matched: n,
+          }) as never);
+          return runId;
+        };
+
+        const first = await seedRun("first", 0);
+        const [firstSummary, firstMs] = await timed(() => stage.publishStagedRun(first));
+
+        const unchanged = await seedRun("unchanged", 0);
+        const [unchangedSummary, unchangedMs] = await timed(() => stage.publishStagedRun(unchanged));
+
+        const onePercent = await seedRun("one", Math.max(1, Math.round(n * 0.01)));
+        const [oneSummary, oneMs] = await timed(() => stage.publishStagedRun(onePercent));
+
+        const tenPercent = await seedRun("ten", Math.round(n * 0.1));
+        const [tenSummary, tenMs] = await timed(() => stage.publishStagedRun(tenPercent));
+
+        // The previous approach: copy, delete everything, insert everything.
+        const [, replaceMs] = await timed(async () => {
+          await pg.exec(`
+            CREATE TEMP TABLE bench_copy ON COMMIT DROP AS SELECT * FROM store_prices WHERE store_id='a';
+            DELETE FROM store_prices WHERE store_id='a';
+            INSERT INTO store_prices(printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
+              price_type, condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata)
+            SELECT printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type,
+              condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata
+            FROM bench_copy;
+          `);
+        });
+
+        const [size] = await rows<{ bytes: string }>("SELECT pg_database_size(current_database())::text AS bytes");
+        results.push({
+          offers: n,
+          // Staging the same catalogue again is what an unchanged re-observation costs.
+          stageInsertMs: stageTimes.unchanged,
+          firstPublishMs: firstMs,
+          unchangedPublishMs: unchangedMs,
+          onePercentPublishMs: oneMs,
+          tenPercentPublishMs: tenMs,
+          deleteAndInsertMs: replaceMs,
+          inserted: {
+            first: firstSummary?.offersInserted,
+            unchanged: unchangedSummary?.offersInserted,
+            onePercent: oneSummary?.offersInserted,
+            tenPercent: tenSummary?.offersInserted,
+          },
+          reverified: {
+            unchanged: unchangedSummary?.offersReverified,
+            onePercent: oneSummary?.offersReverified,
+            tenPercent: tenSummary?.offersReverified,
+          },
+          affectedCards: tenSummary?.affectedCardIds.length,
+          databaseBytes: Number(size?.bytes ?? 0),
+        });
+      }
+
+      const report = {
+        note: "Synthetic in-memory PGlite measurement; NOT production disk latency. WAL unavailable.",
+        walBytes: null,
+        sizes,
+        results,
+      };
+      if (process.env.SCRAPER_BENCH_REPORT) {
+        writeFileSync(process.env.SCRAPER_BENCH_REPORT, JSON.stringify(report, null, 2));
+      }
+      expect(results).toHaveLength(sizes.length);
+    }, 900_000);
+  });
+
+  it("never starves the most overdue page", async () => {
+    const { selectDuePages } = await import("../src/lib/page-state.js");
+    await pg.exec(`
+      INSERT INTO source_page_state(store_id, page_key, page_url, next_due_at, offer_count) VALUES
+        ('a','k-old','https://a.test/old', now() - INTERVAL '3 days', 1),
+        ('a','k-new','https://a.test/new', now() - INTERVAL '1 hour', 1),
+        ('a','k-future','https://a.test/future', now() + INTERVAL '1 day', 1)
+    `);
+    const { pages, due } = await selectDuePages("a", 2);
+    expect(due).toBe(2);
+    // Oldest due first, and a future page is not selected at all.
+    expect(pages.map((page) => page.pageKey)).toEqual(["k-old", "k-new"]);
   }, 30000);
 });

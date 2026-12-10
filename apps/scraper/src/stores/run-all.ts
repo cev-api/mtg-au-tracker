@@ -1,34 +1,55 @@
 /**
  * Store scraper orchestrator.
  *
- * For each store with scraperEnabled = true:
- *   1. Build the in-memory card matching index (once, shared across all stores)
- *   2. Open a transaction, and inside it:
- *      a. Delete existing store_prices and unmatched_cards for this store
- *      b. Run the store's scraper (async generator)
- *      c. Match each ScrapedCard to a Scryfall printing
- *      d. Bulk-insert matched prices into store_prices
- *      e. Upsert today's snapshot into price_history (insert, on conflict do nothing)
- *      f. Log unmatched cards to unmatched_cards for review
+ * ## Retrieval, then publication
  *
- * Step 2 is one transaction so a store either replaces its data completely or
- * keeps yesterday's — see runStore() for what went wrong when it wasn't.
+ * Network retrieval and database publication are separate phases:
+ *
+ *   1. `publishOutstandingRuns()` recovers anything a previous process left staged.
+ *   2. The crawl runs with no long-lived transaction open. Listings are matched and
+ *      written to `scrape_stage_offers` in bounded, committed batches, and each
+ *      page's observation is committed together with its offers.
+ *   3. `publishStagedRun()` reconciles the whole run into `store_prices` in one short
+ *      transaction and returns the cards whose listings changed.
+ *
+ * This is what makes a four-hour crawl survivable: a crash loses at most one staging
+ * batch, the next invocation publishes what was fetched, and no transaction is held
+ * open for the duration of the crawl.
+ *
+ * ## Lanes
+ *
+ * Sources still run in fast / medium / heavy / Game Locker lanes, each publishing
+ * when it finishes, so a slow source never holds back a finished one. Publication of
+ * derived data is scoped to the cards that actually changed.
  *
  * Run manually:
- *   docker compose run --rm dev pnpm --filter @mtg-au/scraper scrape:stores
+ *   pnpm --filter @mtg-au/scraper scrape:stores
  */
 
-import { audCents } from "@mtg-au/shared";
 import { refreshMarket } from "../market/refresh-market.js";
-import { randomUUID } from "node:crypto";
-import { observeOffers } from "../market/offer-observations.js";
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
-import { db, schema, withStoreScrapeLock } from "../lib/db.js";
-import { BATCH_SIZE, STORE_CONCURRENCY, DELISTED_LISTING_RETENTION_DAYS } from "../lib/config.js";
-import { todayISO, matchRate, mapWithConcurrency } from "../lib/utils.js";
-import { CardMatcher } from "../matching/card-matcher.js";
+import { db, schema, withSourceScrapeLock } from "../lib/db.js";
+import { STAGE_BATCH_SIZE, STORE_CONCURRENCY } from "../lib/config.js";
+import { matchRate, mapWithConcurrency } from "../lib/utils.js";
+import { CardMatcher, type MatchResult } from "../matching/card-matcher.js";
 import { matchSourceCard } from "../matching/match-source-card.js";
+import { SourceMatchCache } from "../lib/match-cache.js";
+import type { PageObservation } from "../lib/page-state.js";
+import {
+  beginStagedRun,
+  completeStagedRun,
+  discardStage,
+  previousInStockCount,
+  publishOutstandingRuns,
+  publishStagedRun,
+  stageOfferBatch,
+  stagePageObservations,
+  stageUnmatched,
+  type PublicationSummary,
+  type StagedOffer,
+} from "../lib/scrape-stage.js";
+import { dueSources, ensureSchedules, recordSourceRun, recordSourceStart } from "../lib/scheduling.js";
 import { MtgMateScraper } from "./mtgmate.js";
 import { CardtasticScraper } from "./cardtastic.js";
 import { SinglesCatalogueScraper } from "./singles-catalogues.js";
@@ -42,8 +63,9 @@ import { CrystalCommerceScraper } from "./crystalcommerce.js";
 import { shopifyStores, crystalCommerceStores, wooCommerceStores, magentoStores } from "./stores.config.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
-import { rebuildCardListings } from "../market/card-listings.js";
+import { publishCardListings } from "../market/card-listings.js";
 import type { BaseScraper } from "./base-scraper.js";
+import { ChallengeDetectedError, isTransientFetchError } from "./base-scraper.js";
 import type { ScrapedCard } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
 
@@ -77,11 +99,17 @@ export const SCRAPERS: Record<string, () => BaseScraper> = {
 
 // ── Per-store run ─────────────────────────────────────────────────────────────
 
-type StoreHealth = {
+export type StoreHealth = {
   storeId: string;
   total: number;
   matched: number;
   issue: "ok" | "zero_products" | "zero_matched" | "low_match_rate" | "partial" | "error";
+  /** Offers inserted, re-verified or removed. 0 means publication would change nothing. */
+  changes?: number;
+  /** Cards whose listings changed, including previous identities. */
+  affectedCardIds?: string[];
+  /** True when the crawl stopped at its time budget with targets still due. */
+  budgetExhausted?: boolean;
 };
 
 /** A store matching fewer than this percentage of its listings is flagged. */
@@ -94,131 +122,136 @@ function classifyStoreHealth(total: number, matched: number): StoreHealth["issue
   return "ok";
 }
 
+export function offerIdentityOf(card: ScrapedCard): string {
+  if (card.sourceVariantId) return `variant:${card.sourceVariantId}`;
+  if (card.sourceProductId) return `product:${card.sourceProductId}`;
+  return `url:${card.sourceUrl}`;
+}
+
 export async function runStore(
   storeId: string,
   scraper: BaseScraper,
   matcher: CardMatcher,
 ): Promise<StoreHealth> {
-  const today = todayISO();
   const startedAt = Date.now();
-  const runId = randomUUID();
-  await db.execute(sql`INSERT INTO scrape_runs(id, store_id) VALUES (${runId}, ${storeId})`);
+  const incremental = scraper.pageSchedule !== null && scraper.pageSchedule !== undefined;
+  // Test doubles and hand-built scrapers predate these; a missing counter is zero,
+  // not a reason to fail a scrape that otherwise worked.
+  const crawlStats = scraper.crawlStats ?? {
+    httpRequests: 0, requestsSkipped: 0, targetsDiscovered: 0,
+    targetsVerified: 0, targetsSkipped: 0, targetsOverdue: 0,
+  };
 
-  log.info({ store: storeId }, "Starting store scrape");
+  // Recover anything a previous process staged but never published, before new
+  // work starts. This is the resume path: a crash after retrieval does not throw
+  // the fetched pages away, and recovery happens oldest-first so offers cannot be
+  // applied out of order.
+  const recovered = await publishOutstandingRuns(storeId).catch((err) => {
+    log.error({ err, store: storeId }, "Could not recover staged runs — continuing with a fresh run");
+    return [] as PublicationSummary[];
+  });
 
-  type PriceRow = typeof schema.storePrices.$inferInsert;
-  type UnmatchedRow = typeof schema.unmatchedCards.$inferInsert;
+  const runId = await beginStagedRun(storeId, incremental ? "incremental" : "full");
+  log.info({ store: storeId, run: runId, mode: incremental ? "incremental" : "full" }, "Starting store scrape");
 
   let matched = 0;
   let unmatched = 0;
   let total = 0;
-  let publishedReliable = false;
   let lastProgressAt = startedAt;
   let totalConfidence = 0;
   const byMatchType: Record<string, number> = {};
+  const unmatchedReasons: Record<string, number> = {};
+
+  const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper
+    || scraper instanceof CardCritterScraper || scraper instanceof GameLockerScraper
+    || scraper instanceof WooCommerceScraper || scraper instanceof MagentoScraper
+    || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+
+  const cacheStarted = Date.now();
+  const matchCache = await SourceMatchCache.load(storeId);
+  const cacheLoadMs = matchCache ? Date.now() - cacheStarted : null;
+  let matchCacheHits = 0;
+  let matchCacheMisses = 0;
+
+  let offerBatch: StagedOffer[] = [];
+  let pendingObservations: PageObservation[] = [];
+  let unmatchedBatch: {
+    rawName: string; rawSetName: string | null; rawPrice: string | null;
+    sourceUrl: string; reason: string;
+  }[] = [];
 
   /**
-   * The delete and every insert run in one transaction, so a store either
-   * replaces its prices completely or leaves yesterday's in place.
+   * Persist one batch of matched offers, then the page observations they belong to.
    *
-   * Previously the delete was committed up front and rows were flushed
-   * incrementally, which meant any mid-run failure published a partial
-   * catalogue as if it were complete — a scraper that aborted at page 101 of
-   * 446 still left 34,000 rows behind, and the web app served them.
-   *
-   * Rows are still flushed in BATCH_SIZE chunks rather than accumulated and
-   * written at the end: buffering a whole store would hold ~100k rows per
-   * scraper in Node's heap, and with STORE_CONCURRENCY stores in flight that is
-   * enough to OOM the container. Postgres holds the uncommitted rows instead.
+   * Offers are written first and in a separate committed statement, so a page is
+   * never marked verified before its offers are durable. The observations then land
+   * in the same short transaction as the stage page keys that scope delisting.
    */
-  const exactPrinting = scraper instanceof SinglesCatalogueScraper || scraper instanceof MtgMateScraper || scraper instanceof CardCritterScraper || scraper instanceof GameLockerScraper || scraper instanceof WooCommerceScraper || scraper instanceof MagentoScraper || scraper instanceof ShopifyScraper && scraper.requiresExactPrinting;
+  const flush = async (force = false): Promise<void> => {
+    // Drain the adapter's buffer on every call, even when nothing is flushed yet.
+    // A page can be fetched and yield no offers, so observations must not depend on
+    // the offer batch filling up.
+    if (typeof scraper.takePageObservations === "function") {
+      pendingObservations.push(...scraper.takePageObservations());
+    }
+    if (!force
+      && offerBatch.length < STAGE_BATCH_SIZE
+      && pendingObservations.length < 1000
+      && unmatchedBatch.length < STAGE_BATCH_SIZE) return;
+    if (offerBatch.length > 0) {
+      const batch = offerBatch;
+      offerBatch = [];
+      await stageOfferBatch(runId, storeId, batch);
+    }
+    // A failed fetch is still an observation: it must record the failure so the
+    // page backs off, and must never be recorded as verified.
+    if (pendingObservations.length > 0) {
+      const observations = pendingObservations;
+      pendingObservations = [];
+      if (incremental && scraper.pageSchedule) {
+        await stagePageObservations(runId, storeId, observations, scraper.pageSchedule);
+      }
+    }
+    if (unmatchedBatch.length > 0) {
+      const rows = unmatchedBatch;
+      unmatchedBatch = [];
+      await stageUnmatched(storeId, rows);
+    }
+  };
+
+  let crawlError: unknown = null;
   try {
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('offer-source'), hashtext(${storeId}))`);
-    // Retain disappeared listings as unavailable, with their last observed price/date.
-    // Sources seen again are covered by this scrape's match or unmatched record.
-    await tx.execute(sql`CREATE TEMP TABLE previous_store_listings ON COMMIT DROP AS SELECT * FROM store_prices WHERE store_id = ${storeId}`);
-    // Preserve individual source variants for change history while the public table keeps
-    // its existing cheapest comparable-offer grain. Both stages are bounded by this store.
-    await tx.execute(sql`CREATE TEMP TABLE scraped_offer_input ON COMMIT DROP AS SELECT * FROM store_prices WITH NO DATA`);
-    await tx.execute(sql`CREATE UNIQUE INDEX ON scraped_offer_input(printing_id, store_id, price_type,
-      (COALESCE(condition,'')), (COALESCE(seller_id,'')),
-      (COALESCE('variant:' || (source_metadata->>'variantId'), 'product:' || (source_metadata->>'productId'), 'url:' || url, 'offer')))`);
-    // Clear stale data from previous runs. Rolled back with everything else if
-    // the scrape fails.
-    await tx.delete(schema.storePrices).where(eq(schema.storePrices.storeId, storeId));
-    await tx.delete(schema.unmatchedCards).where(eq(schema.unmatchedCards.storeId, storeId));
-    log.debug({ store: storeId }, "Cleared existing prices and unmatched cards");
-
-    const priceBatch: PriceRow[] = [];
-
-    const unmatchedBatch: UnmatchedRow[] = [];
-    // Sellers seen this run, so a marketplace's roster stays current without a
-    // reseed. Upserted at the end only, so a rolled-back scrape registers nothing.
-    const seenSellers = new Map<string, string>();
-
-    async function flushPrices(): Promise<void> {
-      if (priceBatch.length === 0) return;
-      // store_prices_offer_key makes one offer one row. A marketplace can list the
-      // same printing twice for one seller (two catalogue entries, one card), so
-      // collapse those here — cheapest wins, because that is the offer a shopper
-      // would pick. Distinct sellers stay distinct, which is the point.
-      const byKey = new Map<string, PriceRow>();
-      for (const row of priceBatch) {
-        const key = `${row.printingId}|${row.priceType}|${row.condition ?? ""}|${row.sellerId ?? ""}`;
-        const prior = byKey.get(key);
-        if (!prior || row.inStock && !prior.inStock || row.inStock === prior.inStock && audCents(row.priceAud) < audCents(prior.priceAud)) byKey.set(key, row);
-      }
-      const bySource = new Map<string, PriceRow>();
-      for (const row of priceBatch) {
-        const metadata = row.sourceMetadata as {variantId: string | null; productId: string | null};
-        const identity = metadata.variantId ? `variant:${metadata.variantId}` : metadata.productId ? `product:${metadata.productId}` : `url:${row.url}`;
-        const key = JSON.stringify([row.printingId,row.priceType,row.condition,row.sellerId,identity]);
-        const prior = bySource.get(key);
-        if (!prior || row.inStock && !prior.inStock || row.inStock === prior.inStock && audCents(row.priceAud) < audCents(prior.priceAud)) bySource.set(key,row);
-      }
-      for (const [table, rows] of [["scraped_offer_input", [...bySource.values()]], ["store_prices", [...byKey.values()]]] as const) {
-        const target = sql.identifier(table);
-        await tx.execute(sql`
-          INSERT INTO ${target}(printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
-            price_type, condition, in_stock, url, inventory_quantity, original_price, source_metadata)
-          VALUES ${sql.join(rows.map((r) => sql`(${r.printingId}, ${r.storeId}, ${r.sellerId ?? null},
-            ${r.sellerName ?? null}, ${r.priceAud}, ${r.shippingAud ?? null}, ${r.priceType}, ${r.condition ?? null},
-            ${r.inStock}, ${r.url ?? null}, ${r.inventoryQuantity ?? null}, ${r.originalPrice ?? null},
-            ${JSON.stringify(r.sourceMetadata)}::jsonb)`), sql`, `)}
-          ON CONFLICT(printing_id, store_id, price_type, (COALESCE(condition, '')), (COALESCE(seller_id, ''))
-            ${table === "scraped_offer_input" ? sql`, (COALESCE('variant:' || (source_metadata->>'variantId'), 'product:' || (source_metadata->>'productId'), 'url:' || url, 'offer'))` : sql``})
-          DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock, shipping_aud = excluded.shipping_aud,
-            url = excluded.url, inventory_quantity = excluded.inventory_quantity, original_price = excluded.original_price,
-            source_metadata = excluded.source_metadata
-          WHERE (excluded.in_stock AND NOT ${target}.in_stock)
-            OR (excluded.in_stock = ${target}.in_stock AND excluded.price_aud::numeric < ${target}.price_aud::numeric)
-        `);
-      }
-      priceBatch.length = 0;
-    }
-
-    async function flushUnmatched(): Promise<void> {
-      if (unmatchedBatch.length === 0) return;
-      await tx.insert(schema.unmatchedCards).values(unmatchedBatch);
-      unmatchedBatch.length = 0;
-    }
-
     for await (const card of scraper.scrapeAll()) {
       total++;
-      const result = matchSourceCard(matcher, card, exactPrinting);
+      // Reuse a verified mapping when the source product and every matching input
+      // are unchanged. Test doubles and hand-built matchers have no diagnose(); a
+      // listing is still ingested, it simply gets the generic cause.
+      const cached = matchCache?.lookup(card, exactPrinting) ?? null;
+      let result: MatchResult;
+      let reason: string | null = null;
+      if (cached) {
+        matchCacheHits++;
+        result = { printingId: cached.printingId, matchType: cached.matchType, confidence: cached.confidence };
+        reason = cached.reason;
+      } else {
+        result = matchSourceCard(matcher, card, exactPrinting);
+        matchCacheMisses++;
+        if (!result.printingId) {
+          reason = typeof matcher.diagnose === "function" ? matcher.diagnose(card) : "no_exact_printing";
+        }
+        matchCache?.record(card, exactPrinting, result, reason);
+      }
 
       byMatchType[result.matchType] = (byMatchType[result.matchType] ?? 0) + 1;
 
       if (result.printingId) {
-        priceBatch.push(buildPriceRow(storeId, card, result.printingId));
+        offerBatch.push(buildStagedOffer(storeId, card, result.printingId));
         totalConfidence += result.confidence;
         matched++;
-        if (card.sellerId && card.sellerName && !seenSellers.has(card.sellerId)) {
-          seenSellers.set(card.sellerId, card.sellerName);
-        }
       } else {
-        unmatchedBatch.push(buildUnmatchedRow(storeId, card));
+        const cause = reason ?? "no_exact_printing";
+        unmatchedReasons[cause] = (unmatchedReasons[cause] ?? 0) + 1;
+        unmatchedBatch.push(buildUnmatchedRow(storeId, card, cause));
         unmatched++;
       }
 
@@ -228,147 +261,178 @@ export async function runStore(
         lastProgressAt = Date.now();
       }
 
-      // Flush public prices and individual source observations together
-      if (priceBatch.length >= BATCH_SIZE) {
-        await flushPrices();
-      }
-      // Unmatched rows were previously held until the end of the run. A store
-      // that matches nothing would then buffer its entire catalogue.
-      if (unmatchedBatch.length >= BATCH_SIZE) {
-        await flushUnmatched();
-      }
+      await flush();
     }
-
-    // A new strict store returning no verifiable printing must not replace its inventory.
-    if (exactPrinting && matched === 0 && !(scraper instanceof CardCritterScraper && scraper.confirmedEmpty)) throw new Error(`No verified printings for ${storeId}; inventory retained`);
-
-    // Final flush
-    await flushPrices();
-    await flushUnmatched();
-
-    // Register the sellers this run saw. A marketplace's roster changes without
-    // us, so this is an upsert keyed on (marketplace, seller); it never touches
-    // linked_store_id or its evidence, which only the seed may set.
-    if (seenSellers.size > 0) {
-      await tx
-        .insert(schema.marketplaceSellers)
-        .values(
-          [...seenSellers].map(([sellerId, sellerName]) => ({
-            marketplaceStoreId: storeId,
-            sellerId,
-            sellerName,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [schema.marketplaceSellers.marketplaceStoreId, schema.marketplaceSellers.sellerId],
-          set: {
-            sellerName: sql`excluded.seller_name`,
-            lastSeenAt: sql`now()`,
-          },
-        });
-    }
-
-    const [previous] = await tx.execute<{ count: number }>(sql`
-      SELECT count(*)::int AS count FROM previous_store_listings WHERE in_stock
-    `);
-    // Conservative catastrophic shrink guard: publish observations, but do not infer loss or trends.
-    const verifiedEmpty = scraper instanceof CardCritterScraper && scraper.confirmedEmpty;
-    const reliable = scraper.crawlComplete !== false && (verifiedEmpty || (classifyStoreHealth(total, matched) === "ok"
-      && (previous?.count === undefined || matched >= previous.count / 2)));
-    publishedReliable = reliable;
-    await observeOffers(tx, storeId, runId, scraper.crawlComplete !== false, reliable);
-    // Legacy daily charts keep their old grain, but newly written rows choose the lowest in-stock
-    // sell/buylist offer across ALL batches/sellers. Existing historical records are never rewritten.
-    await tx.execute(sql`
-      INSERT INTO price_history(printing_id, store_id, price_type, recorded_at, price_aud)
-      SELECT printing_id, store_id, price_type, ${today}::date, MIN(price_aud::numeric)::text
-      FROM store_prices WHERE store_id = ${storeId} AND in_stock
-      GROUP BY printing_id, store_id, price_type ON CONFLICT DO NOTHING
-    `);
-    await tx.execute(sql`UPDATE scrape_runs SET completed_at = clock_timestamp(), status = ${reliable ? "success" : "partial"},
-      crawl_complete = ${scraper.crawlComplete !== false}, total = ${total}, matched = ${matched}, unmatched = ${unmatched},
-      matching_rate = ${matchRate(matched, total)}, duration_ms = ${Date.now() - startedAt}, published = true,
-      reliable = ${reliable} WHERE id = ${runId}`);
-
-    // Carry forward what this run did not see.
-    //
-    // Complete crawl: an offer that disappeared is retained as out of stock, with
-    // its last observed price, for DELISTED_LISTING_RETENTION_DAYS.
-    //
-    // Incomplete crawl: nothing may be inferred. Rows we did not look at keep
-    // their real in_stock and scraped_at, so a deliberately bounded or partly
-    // failed run cannot look like a stock wipe. That is the whole reason
-    // BaseScraper.crawlComplete exists — see gamelocker.ts, whose crawl can be
-    // bounded with GL_MAX_CARDS for a test run.
-    const retainAs = reliable ? sql`false` : sql`old.in_stock`;
-    const retentionWindow = reliable
-      ? sql`old.scraped_at >= CURRENT_TIMESTAMP - ${DELISTED_LISTING_RETENTION_DAYS}::int * INTERVAL '1 day'`
-      : sql`true`;
-    await tx.execute(sql`
-      INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata)
-      SELECT DISTINCT ON (old.printing_id, old.price_type, old.condition, old.seller_id)
-        old.printing_id, old.store_id, old.seller_id, old.seller_name, old.price_aud, old.shipping_aud,
-        old.price_type, old.condition, ${retainAs}, old.url, old.scraped_at, old.inventory_quantity, old.original_price, old.source_metadata
-      FROM previous_store_listings old
-      WHERE ${retentionWindow}
-        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
-        AND fresh.printing_id = old.printing_id AND fresh.price_type = old.price_type
-        AND fresh.condition IS NOT DISTINCT FROM old.condition
-        AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id)
-        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
-          AND fresh.url = old.url AND fresh.price_type = old.price_type
-          AND fresh.condition IS NOT DISTINCT FROM old.condition
-          AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id)
-        -- A product re-observed this run says where its offers belong. If no fresh row
-        -- keeps this printing, retaining the old placement would keep publishing a
-        -- corrected wrong-set match as an out-of-stock offer for the whole window.
-        AND NOT EXISTS (SELECT 1 FROM store_prices fresh WHERE fresh.store_id = old.store_id
-          AND fresh.price_type = old.price_type
-          AND fresh.condition IS NOT DISTINCT FROM old.condition
-          AND fresh.seller_id IS NOT DISTINCT FROM old.seller_id
-          AND split_part(fresh.url, '?', 1) = split_part(old.url, '?', 1))
-        AND NOT EXISTS (SELECT 1 FROM unmatched_cards rejected WHERE rejected.store_id = old.store_id
-          AND rejected.source_url = old.url)
-      ORDER BY old.printing_id, old.price_type, old.condition, old.seller_id, old.scraped_at DESC
-    `);
-  });
   } catch (err) {
-    await db.execute(sql`UPDATE scrape_runs SET completed_at = clock_timestamp(), status = 'failed', total = ${total},
-      matched = ${matched}, unmatched = ${unmatched}, duration_ms = ${Date.now() - startedAt} WHERE id = ${runId}`);
+    crawlError = err;
+    log.error({ err, store: storeId, total, matched },
+      "Store crawl failed");
+  }
+
+  // Always drain the final batch, including after a failed crawl: the staging write
+  // is what makes the retrieved offers durable either way.
+  try {
+    await flush(true);
+  } catch (err) {
+    crawlError ??= err;
+    log.error({ err, store: storeId }, "Could not flush the final staging batch");
+  }
+
+  /**
+   * Decide whether a failed crawl may still publish.
+   *
+   * Only a *retrieval* failure may publish what it retrieved: a timeout, a dropped
+   * connection, an exhausted 429/502/503/504, or a bot challenge that never cleared.
+   * Those are infrastructure, the pages that did arrive are trustworthy, and
+   * discarding them throws away real work.
+   *
+   * Anything else — a parser exception, a malformed or unrecognisable payload, a
+   * scraper contract violation, an unexpected error — means we do not know what the
+   * body was. Publishing it could replace a good catalogue with a mis-parsed one, so
+   * the staged run is discarded and the previous inventory stands untouched. This is
+   * exactly the distinction a "publish partial" design has to get right.
+   */
+  const recoverable = crawlError === null
+    || isTransientFetchError(crawlError)
+    || crawlError instanceof ChallengeDetectedError;
+  if (crawlError !== null && !recoverable) {
+    await discardStage(runId, "systemic-crawl-failure");
+    await matchCache?.persist();
+    log.error(
+      { store: storeId, total, matched, err: String(crawlError) },
+      "Systemic crawl failure — staged work discarded and previous inventory retained",
+    );
+    throw crawlError;
+  }
+
+  // A source that returns no verifiable printing must not replace its inventory.
+  if (exactPrinting && matched === 0 && total > 0
+    && !(scraper instanceof CardCritterScraper && scraper.confirmedEmpty)) {
+    await discardStage(runId, "no-verified-printings");
+    await matchCache?.persist();
+    throw new Error(`No verified printings for ${storeId}; inventory retained`);
+  }
+
+  const verifiedEmpty = scraper instanceof CardCritterScraper && scraper.confirmedEmpty;
+  const previous = await previousInStockCount(storeId, runId, incremental).catch(() => 0);
+  // An incremental run that verified only empty pages is healthy, not "zero
+  // products": there was nothing to find, and saying otherwise would suppress the
+  // restock it is supposed to be able to detect.
+  const healthOk = classifyStoreHealth(total, matched) === "ok"
+    || (incremental && total === 0 && previous === 0);
+  const crawlComplete = scraper.crawlComplete !== false && crawlError === null;
+  // Conservative catastrophic-shrink guard. A partial crawl never infers loss.
+  const reliable = crawlComplete && (verifiedEmpty || (healthOk && matched >= previous / 2));
+
+  await completeStagedRun(runId, {
+    total, matched, unmatched,
+    durationMs: Date.now() - startedAt,
+    crawlComplete,
+    budgetExhausted: scraper.budgetExhausted === true,
+    // A positively verified empty catalogue may delist; "retrieved nothing" may not.
+    verifiedEmpty,
+    reliable,
+    httpRequests: crawlStats.httpRequests,
+    httpRequestsSkipped: crawlStats.requestsSkipped,
+    targetsDiscovered: incremental ? crawlStats.targetsDiscovered : null,
+    targetsVerified: incremental ? crawlStats.targetsVerified : null,
+    targetsSkipped: incremental ? crawlStats.targetsSkipped : null,
+    targetsOverdue: incremental ? crawlStats.targetsOverdue : null,
+    matchCacheHits, matchCacheMisses, unmatchedReasons,
+    cacheLoadMs, cachePersistMs: null,
+  });
+
+  let summary: PublicationSummary | null = null;
+  try {
+    summary = await publishStagedRun(runId);
+  } catch (err) {
+    // The stage is intact and will be recovered on the next invocation.
+    await matchCache?.persist();
     throw err;
   }
 
+  const cachePersistStarted = Date.now();
+  await matchCache?.persist();
+  const cachePersistMs = matchCache ? Date.now() - cachePersistStarted : null;
+  if (cachePersistMs !== null) {
+    await db.execute(sql`UPDATE scrape_runs SET cache_persist_ms = ${cachePersistMs} WHERE id = ${runId}`)
+      .catch(() => undefined);
+  }
+
   const rate = matchRate(matched, total);
-  const issue = (!publishedReliable && matched > 0 && classifyStoreHealth(total, matched) === "ok") || scraper.crawlComplete === false && matched > 0 ? "partial" : classifyStoreHealth(total, matched);
+  // Nothing being due is a healthy incremental run, not an empty catalogue.
+  const nothingDue = incremental && total === 0 && crawlStats.requestsSkipped > 0;
+  const issue = nothingDue ? "ok"
+    : crawlError !== null || scraper.crawlComplete === false || scraper.budgetExhausted === true
+      ? "partial"
+      : (!reliable && matched > 0 && classifyStoreHealth(total, matched) === "ok")
+        ? "partial" : classifyStoreHealth(total, matched);
 
   if (issue !== "ok") {
-    log.error({ store: storeId, total, matched, match_rate: rate, issue }, "Store health check failed");
+    log.error({ store: storeId, total, matched, match_rate: rate, issue,
+      budget_exhausted: scraper.budgetExhausted === true }, "Store health check failed");
   }
+
+  const affectedCardIds = [
+    ...(summary?.affectedCardIds ?? []),
+    ...recovered.flatMap((run) => run.affectedCardIds),
+  ];
+  // De-duplicate so a large nightly run does not hand publication a list with
+  // thirty thousand repeats.
+  const affected = [...new Set(affectedCardIds)];
 
   log.info(
     {
       store: storeId, total, matched, unmatched, match_rate: rate,
       avg_confidence: matched > 0 ? +(totalConfidence / matched).toFixed(3) : 0,
       by_match_type: byMatchType,
-      // Per-store duration is what ordering and lane decisions need; without it the
-      // only evidence was intuition.
       duration_ms: Date.now() - startedAt,
       complete: scraper.crawlComplete,
-      reliable: publishedReliable,
+      reliable,
+      mode: incremental ? "incremental" : "full",
+      http_requests: crawlStats.httpRequests,
+      requests_skipped: crawlStats.requestsSkipped,
+      targets: incremental ? {
+        discovered: crawlStats.targetsDiscovered,
+        verified: crawlStats.targetsVerified,
+        skipped: crawlStats.targetsSkipped,
+        overdue: crawlStats.targetsOverdue,
+      } : undefined,
+      budget_exhausted: scraper.budgetExhausted === true,
+      match_cache: matchCache
+        ? { ...matchCache.stats, load_ms: cacheLoadMs, persist_ms: cachePersistMs }
+        : { disabled: true },
+      offers: summary
+        ? { inserted: summary.offersInserted, reverified: summary.offersReverified,
+            unchanged: summary.offersUnchanged, removed: summary.offersRemoved }
+        : undefined,
+      recovered_runs: recovered.length,
+      affected_cards: affected.length,
+      unmatched_reasons: unmatchedReasons,
+      crawl_error: crawlError === null ? undefined : String(crawlError),
     },
     "Store scrape complete",
   );
 
-  return { storeId, total, matched, issue };
+  // `matched` is the floor: every matched listing becomes (or collapses into) a
+  // re-verified offer, so a non-empty run can never be mistaken for a no-op.
+  return {
+    storeId, total, matched, issue,
+    changes: Math.max((summary?.offersInserted ?? 0) + (summary?.offersReverified ?? 0)
+      + (summary?.offersRemoved ?? 0), matched),
+    affectedCardIds: affected,
+    budgetExhausted: scraper.budgetExhausted === true,
+  };
 }
 
 // ── Row builders ──────────────────────────────────────────────────────────────
 
-export function buildPriceRow(
+/** The source-offer row staged for publication. */
+export function buildStagedOffer(
   storeId: string,
   card: ScrapedCard,
   printingId: string,
-): typeof schema.storePrices.$inferInsert {
+): StagedOffer {
   return {
     printingId,
     storeId,
@@ -380,73 +444,130 @@ export function buildPriceRow(
     shippingAud: card.shippingCost ?? null,
     inventoryQuantity: card.inventoryQuantity ?? null,
     originalPrice: card.originalPrice ?? null,
-    sourceMetadata: { productId: card.sourceProductId ?? null, variantId: card.sourceVariantId ?? null,
-      ...(card.sourceTitle ? { title: card.sourceTitle } : {}), sku: card.sourceSku ?? null, createdAt: card.sourceCreatedAt ?? null, modifiedAt: card.sourceModifiedAt ?? null },
+    sourceMetadata: {
+      productId: card.sourceProductId ?? null,
+      variantId: card.sourceVariantId ?? null,
+      ...(card.sourceTitle ? { title: card.sourceTitle } : {}),
+      sku: card.sourceSku ?? null,
+      createdAt: card.sourceCreatedAt ?? null,
+      modifiedAt: card.sourceModifiedAt ?? null,
+    },
     priceType: card.priceType,
     condition: card.condition,
     inStock: card.inStock,
     url: card.sourceUrl,
+    offerIdentity: offerIdentityOf(card),
+  };
+}
+
+/** Kept for callers that build the published row directly. */
+export function buildPriceRow(
+  storeId: string,
+  card: ScrapedCard,
+  printingId: string,
+): typeof schema.storePrices.$inferInsert {
+  const offer = buildStagedOffer(storeId, card, printingId);
+  return {
+    printingId: offer.printingId,
+    storeId: offer.storeId,
+    sellerId: offer.sellerId ?? null,
+    sellerName: offer.sellerName ?? null,
+    priceAud: offer.priceAud,
+    shippingAud: offer.shippingAud ?? null,
+    inventoryQuantity: offer.inventoryQuantity ?? null,
+    originalPrice: offer.originalPrice ?? null,
+    sourceMetadata: offer.sourceMetadata as never,
+    priceType: offer.priceType,
+    condition: offer.condition,
+    inStock: offer.inStock,
+    url: offer.url ?? null,
   };
 }
 
 function buildUnmatchedRow(
-  storeId: string,
+  _storeId: string,
   card: ScrapedCard,
-): typeof schema.unmatchedCards.$inferInsert {
+  reason: string,
+): { rawName: string; rawSetName: string | null; rawPrice: string | null; sourceUrl: string; reason: string } {
   return {
-    storeId,
     rawName: card.sourceTitle ?? card.rawName,
     rawSetName: card.setName,
     rawPrice: card.price,
     sourceUrl: card.sourceUrl,
+    reason,
   };
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-export async function runAllStores(): Promise<void> {
-  const ran = await withStoreScrapeLock(scrapeAllStores);
-  if (!ran) log.warn("Store scrape already running — skipping overlapping invocation");
+export interface StoreRunOptions {
+  /** Restrict the run to these ids. Used by the Game Locker cron and manual runs. */
+  only?: readonly string[];
+  /** Ignore the persisted schedule. Used by explicit/manual invocations. */
+  force?: boolean;
 }
 
-async function scrapeAllStores(): Promise<void> {
+export async function runAllStores(options: StoreRunOptions = {}): Promise<void> {
+  await scrapeAllStores(options);
+}
+
+/**
+ * Run one source on its own schedule (the Game Locker cron and manual invocations).
+ * `force` ignores the source-level cadence: the page-level scheduler inside the
+ * crawl already decides whether any of its targets are due, and a separate cron
+ * exists precisely so that decision is made more often than once a day.
+ */
+export async function runSource(storeId: string): Promise<void> {
+  await scrapeAllStores({ only: [storeId], force: true });
+}
+
+async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   await seedStores();
   log.info("Building card matcher index");
   const matcher = new CardMatcher();
   await matcher.build();
 
-  const enabledStores = await db
+  const allEnabled = await db
     .select()
     .from(schema.stores)
     .where(eq(schema.stores.scraperEnabled, true));
 
-  if (enabledStores.length === 0) {
+  if (allEnabled.length === 0) {
     log.info("No stores with scraperEnabled = true — done");
+    return;
+  }
+
+  const candidates = options.only?.length
+    ? allEnabled.filter((store) => options.only!.includes(store.id))
+    : allEnabled;
+  await ensureSchedules(candidates.map((store) => store.id));
+  const due = options.force
+    ? new Set(candidates.map((store) => store.id))
+    : await dueSources(candidates.map((store) => store.id));
+  const enabledStores = candidates.filter((store) => due.has(store.id));
+  if (enabledStores.length < candidates.length) {
+    log.info(
+      { skipped_not_due: candidates.filter((store) => !due.has(store.id)).map((store) => store.id) },
+      "Sources not yet due — skipped by the persisted schedule",
+    );
+  }
+  if (enabledStores.length === 0) {
+    log.info("No sources are due — done");
     return;
   }
 
   // Group stores by how many requests their adapter needs, and publish after each
   // GROUP completes rather than once per run.
   //
-  // The old split was "CrystalCommerce + Game Locker" versus everything else, and the
-  // pool published only when its last store finished. That meant two heavy stores in
-  // the pool (a Playwright one and a 17,000-product WooCommerce one) gated the
-  // publication of eighty stores that had finished in minutes — the group's rebuild
-  // waited on its slowest member. Ordering the queue does not fix that; publishing per
-  // group does.
-  //
   // Grouping is by adapter, not by listing count: request count is what decides
   // duration, and the two disagree wildly. Game Locker holds ~430k offers but needs
   // 100,073 requests (one per card); a Shopify store holding 50k products needs a few
-  // hundred cursored queries. A store with no rows yet is unknown, not small — Mana
-  // Reserve is exactly that case and takes far longer than its first-run size suggested.
+  // hundred cursored queries.
   //
   // Game Locker is its own lane and is dispatched LAST. It holds the same share of the
   // catalogue as every other store combined but needs an order of magnitude more
-  // requests, so while it runs it owns the box's slow disks. Sharing a lane with
-  // CrystalCommerce meant The Games Cube waited behind eight hours of Game Locker and
-  // published two-day-old prices; in its own lane it starts immediately and the rest
-  // of the catalogue is fresh within minutes.
+  // requests, so while it runs it owns the box's slow disks. In its own lane it starts
+  // immediately and the rest of the catalogue is fresh within minutes.
   const gameLockerIds = new Set(["game_locker"]);
   const heavyIds = new Set(crystalCommerceStores().map((c) => c.id));
   // One page per set (Playwright), one page per product (WooCommerce), or one page per
@@ -469,22 +590,25 @@ async function scrapeAllStores(): Promise<void> {
   );
 
   // Publish once per completed group, serialized so two groups finishing together do
-  // not run two full-table rebuilds at once. The fast group finishing first is what
-  // makes most of the catalogue fresh within minutes.
+  // not run two publication passes at once.
   let refreshChain = Promise.resolve();
   const publishGroup = async (group: string, health: StoreHealth[]) => {
     if (health.length > 0) logLaneDone(group, health);
-    if (health.some((store) => store.issue !== "error")) {
-      refreshChain = refreshChain.then(() => refreshPrices(`group:${group}`));
+    // A lane where nothing changed (an incremental run whose pages were all
+    // unchanged) must not rebuild the listing table.
+    const published = health
+      .filter((store) => store.issue !== "error" && (store.changes ?? store.total) > 0)
+      .map((store) => store.storeId);
+    const cards = [...new Set(health.flatMap((store) => store.affectedCardIds ?? []))];
+    if (published.length > 0) {
+      refreshChain = refreshChain.then(() => refreshPrices(`group:${group}`, published, cards));
       await refreshChain;
     }
     return health;
   };
+
   // All lanes start together and each publishes when it finishes, so a heavy lane
-  // never holds back one that is already done. Concurrency stays limited: three fast
-  // stores, one medium, one CrystalCommerce. Game Locker is held back until the fast
-  // group has published — it is the last thing to be scanned, and by then the rest of
-  // the catalogue is already live.
+  // never holds back one that is already done. Concurrency stays limited.
   let openGameLocker!: () => void;
   const fastGroupPublished = new Promise<void>((resolve) => {
     openGameLocker = resolve;
@@ -522,11 +646,39 @@ async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<Store
   }
 
   const scraper = factory();
+  let health: StoreHealth = { storeId, total: 0, matched: 0, issue: "error" };
   try {
-    return await runStore(storeId, scraper, matcher);
+    // One source at a time, not one run at a time. This is what lets the daily pool
+    // and the Game Locker cron coexist without a long crawl blocking the fast lane.
+    const ran = await withSourceScrapeLock(storeId, async () => {
+      await recordSourceStart(storeId).catch((err: unknown) =>
+        log.warn({ err, store: storeId }, "Could not record source start"));
+      try {
+        health = await runStore(storeId, scraper, matcher);
+        await recordSourceRun(storeId, health.issue).catch((err: unknown) =>
+          log.warn({ err, store: storeId }, "Could not record source completion"));
+      } catch (err) {
+        await recordSourceRun(storeId, "error").catch(() => undefined);
+        throw err;
+      }
+    });
+    if (!ran) {
+      log.warn({ store: storeId }, "This source is already running — skipping it this invocation");
+      return { storeId, total: 0, matched: 0, issue: "error" };
+    }
+    return health;
   } catch (err) {
     log.error({ err, store: storeId }, "Fatal error scraping store");
-    return { storeId, total: 0, matched: 0, issue: "error" };
+    // Keep whatever the store managed to publish: a partial run that failed after
+    // publication must not hide its affected cards from derived-data refresh.
+    return {
+      storeId,
+      total: health.total,
+      matched: health.matched,
+      issue: "error",
+      changes: health.changes,
+      affectedCardIds: health.affectedCardIds,
+    };
   } finally {
     await scraper.close();
   }
@@ -535,29 +687,34 @@ async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<Store
 function logLaneDone(lane: string, health: StoreHealth[]): void {
   const unhealthy = health.filter((h) => h.issue !== "ok");
   log.info(
-    { lane, total_stores: health.length, unhealthy_count: unhealthy.length, unhealthy: unhealthy.map((h) => ({ store: h.storeId, issue: h.issue })) },
+    {
+      lane, total_stores: health.length, unhealthy_count: unhealthy.length,
+      unhealthy: unhealthy.map((h) => ({ store: h.storeId, issue: h.issue })),
+      budget_exhausted: health.filter((h) => h.budgetExhausted).map((h) => h.storeId),
+    },
     lane === "all" ? "All stores done" : "Store lane done",
   );
 }
 
 /**
- * store_prices has just been rewritten, so the card-row price aggregates the search
- * page reads are now stale by exactly one scrape. Runs after each completed lane, so
- * the fast pool does not wait for the long-running stores.
+ * store_prices has just been rewritten, so the card-row price aggregates and the
+ * public listing table are stale. Publication is scoped to the cards that actually
+ * changed; only a very large change set falls back to a full rebuild.
+ *
  * Deliberately not inside computeMarketStats() and not behind MARKET_STATS_ENABLED —
  * it reads store_prices, never price_history, which is what that flag holds back.
  *
  * Failure here must not fail the scrape: the prices themselves are committed and
  * correct, and a stale aggregate is a far smaller problem than a run marked failed.
  */
-async function refreshPrices(reason: string): Promise<void> {
+async function refreshPrices(reason: string, storeIds: readonly string[], cardIds: readonly string[]): Promise<void> {
   try {
-    await refreshCardPrices();
+    await refreshCardPrices(cardIds.length > 0 ? { cardIds } : { storeIds });
   } catch (err) {
     log.error({ err, reason }, "Card price aggregate refresh failed — search prices are stale until the next run");
   }
   // What the site reads listings from. Never throws; on failure the previous copy keeps serving.
-  await rebuildCardListings(reason);
+  await publishCardListings(cardIds, reason);
 }
 
 // Only run when invoked directly (pnpm scrape:stores), not when imported by index.ts
