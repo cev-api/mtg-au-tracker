@@ -88,6 +88,7 @@ export default function RootLayout({
                 </div>
                 {/* Right: controls */}
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                  <a href="/sealed" aria-label="Sealed" className="inline-flex h-11 items-center justify-center sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Sealed</a>
                   <a href="/sets" aria-label="Browse Sets" className="inline-flex h-11 items-center justify-center sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">
                     <span className="sm:hidden">Sets</span>
                     <span className="hidden sm:inline">Browse Sets</span>

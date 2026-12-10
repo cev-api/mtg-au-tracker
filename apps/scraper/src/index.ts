@@ -28,6 +28,8 @@ import { refreshPrintingDaily } from "./market/refresh-printing-daily.js";
 import { pruneDelistedListings } from "./market/prune-delisted-listings.js";
 import { prunePriceHistory } from "./market/prune-price-history.js";
 import { logger } from "./lib/logger.js";
+import { importSealedCatalogue } from "./sealed/import.js";
+import { scrapeAllSealed } from "./sealed/scrape.js";
 
 const log = logger.child({ component: "scheduler" });
 
@@ -55,6 +57,16 @@ async function main(): Promise<void> {
     } catch (err) {
       log.error({ err }, "Scryfall import failed");
     }
+  }, cronOptions);
+
+  // Separate from singles; a failure never blocks the singles jobs.
+  cron.schedule("30 3 * * *", async () => {
+    try { await importSealedCatalogue(); }
+    catch (err) { log.error({ err }, "MTGJSON sealed catalogue refresh failed"); }
+  }, cronOptions);
+  cron.schedule("0 4 * * *", async () => {
+    try { await scrapeAllSealed(); }
+    catch (err) { log.error({ err }, "Sealed scrape failed"); }
   }, cronOptions);
 
   cron.schedule(CRON_STORES, async () => {

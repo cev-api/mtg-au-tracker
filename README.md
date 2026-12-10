@@ -87,3 +87,47 @@ docker compose run --rm scraper pnpm --filter @mtg-au/web exec tsc --noEmit
 ## Licence
 
 AGPL-3.0-only. See `LICENSE.md`.
+
+## Sealed product comparison
+
+The sealed catalogue is stored separately from singles. Apply migrations with
+`pnpm --filter @mtg-au/scraper db:migrate`, then import MTGJSON with
+`pnpm --filter @mtg-au/scraper import:sealed` and retrieve offers with
+`pnpm --filter @mtg-au/scraper scrape:sealed`. Append a registered store ID to scrape one
+source. The service refreshes MTGJSON daily at 3:30 AM and sealed sources at 4 AM in
+Australia/Sydney.
+
+Matching (`apps/scraper/src/sealed/matching.ts`) is deliberately conservative: a listing
+matches only when exactly one catalogue product survives canonicalisation. The canonical
+form removes retailer and platform noise (game prefixes, `Display`/`single`, preorder and
+pickup wording, colour and set-code brackets), keeps language, edition, quantity and
+packaging words, and only then accepts exact, word-order-insensitive or one-token-typo
+equality. A pack, box and case never collapse into one another; an ambiguous title stays
+unmatched and is retained with its raw title, variant and source data for review.
+Observations are stored in `sealed_listings` even when unmatched, so an improved matcher
+can recover them without waiting for the next crawl:
+`pnpm --filter @mtg-au/scraper rematch:sealed` re-runs matching over stored observations
+and only fills product ids that are still null. Store-specific wording can be added to
+`VERIFIED_STORE_ALIASES` once it has been verified against that store's live catalogue.
+
+A failed or incomplete crawl does not publish its observations. Offers older than 48 hours
+are not treated as currently available. Inventory quantity and shipping are unknown unless
+observed; singles postage is never applied to sealed products.
+
+Sealed postage is stored per store, not per listing: `sealedShippingAud` and
+`sealedFreeShippingThresholdAud` on the `STORE_REGISTRY` entry seed
+`stores.sealed_shipping_aud` / `stores.sealed_free_shipping_threshold_aud`
+(migration `0030_store_sealed_shipping`). The product page then shows delivered prices
+(`Shipping $X · $Y delivered`), `Free shipping` once an offer meets the store's threshold,
+or "calculated at checkout" when the rate is unknown — an unknown rate is never presented
+as free. The sealed wishlist is stored separately in the browser. The
+[retailer audit](docs/sealed-retailer-audit.md) records the directory review, live counts
+and remaining restrictions.
+
+Legitimate products absent from MTGJSON may be added only after manual review to
+`apps/scraper/src/sealed/supplementary.json`. Each entry needs `reviewed: true`, an
+immutable `id` beginning `supplementary:`, a `name`, and an `evidence` description.
+Optional source-backed fields include `setCode`, `setName`, `category`, `subtype`,
+`releaseDate`, `identifiers`, `contents`, `cardCount`, `productSize`, and `boosterCount`.
+Run `import:sealed` after editing; missing fields remain unknown. Removing an entry does
+not automatically delete its canonical record.

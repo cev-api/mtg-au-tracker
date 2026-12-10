@@ -113,6 +113,49 @@ export const PRODUCTS_QUERY = `
  * District). Without it, an over-large collection instead fails loudly with the
  * platform-limit error, which is the signal to switch to the top-level query.
  */
+
+/**
+ * Sealed collections also need product art. Kept separate from COLLECTION_QUERY so a full
+ * singles crawl does not pay for an image field it never reads.
+ */
+export const SEALED_COLLECTION_QUERY = `
+  query SealedCollectionProducts($handle: String!, $cursor: String, $pageSize: Int!, $variantLimit: Int!) {
+    collection(handle: $handle) {
+      products(first: $pageSize, after: $cursor) {
+        edges {
+          cursor
+          node {
+            id
+            title
+            handle
+            productType
+            featuredImage { url }
+            createdAt
+            updatedAt
+            tags
+            options { name values }
+            variants(first: $variantLimit) {
+              edges {
+                node {
+                  id
+                  title
+                  sku
+                  availableForSale
+                  price { amount currencyCode }
+                compareAtPrice { amount currencyCode }
+                  selectedOptions { name value }
+                }
+              }
+              pageInfo { hasNextPage }
+            }
+          }
+        }
+        pageInfo { hasNextPage }
+      }
+    }
+  }
+`;
+
 export const COLLECTION_QUERY = `
   query CollectionProducts($handle: String!, $cursor: String, $pageSize: Int!, $variantLimit: Int!) {
     collection(handle: $handle) {
@@ -190,6 +233,7 @@ interface GqlProductNode {
   title: string;
   handle: string;
   productType: string | null;
+  featuredImage?: { url: string } | null;
   /** Source provenance from the existing collection/product requests. */
   createdAt?: string;
   updatedAt?: string;
@@ -357,6 +401,7 @@ export function toShopifyProduct(node: GqlProductNode): ShopifyProduct {
     title: node.title,
     handle: node.handle,
     product_type: node.productType ?? "",
+    ...(node.featuredImage?.url ? { imageUrl: node.featuredImage.url } : {}),
     ...(node.createdAt ? { createdAt: node.createdAt } : {}),
     ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
     tags: node.tags,

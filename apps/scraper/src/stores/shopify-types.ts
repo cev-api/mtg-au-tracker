@@ -26,6 +26,7 @@ export interface ShopifyProduct {
   id: number;
   title: string;
   handle: string;
+  imageUrl?: string | null;
   createdAt?: string;
   updatedAt?: string;
   product_type: string;
