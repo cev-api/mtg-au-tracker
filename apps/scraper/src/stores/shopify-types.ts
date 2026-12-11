@@ -27,6 +27,8 @@ export interface ShopifyProduct {
   title: string;
   handle: string;
   imageUrl?: string | null;
+  imageAlt?: string | null;
+  description?: string | null;
   createdAt?: string;
   updatedAt?: string;
   product_type: string;

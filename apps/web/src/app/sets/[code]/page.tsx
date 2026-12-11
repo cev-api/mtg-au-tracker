@@ -317,7 +317,7 @@ export default async function SetPage({
                           <td className="px-3 py-2">
                             <ChecklistCardName href={link} name={names.primary}
                               secondaryName={names.secondary}
-                              collectorNumber={card.collectorNumber} imageUri={imageUri} />
+                              collectorNumber={card.collectorNumber} imageUri={imageUri} manaCost={card.manaCost} />
                             {wishlistItem && <span className="mt-1 block text-xs text-accent-light">{variantBadgeWithFoil(wishlistItem) ?? VARIANT_LABELS.standard}</span>}
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim md:hidden">
                               <CardRarity code={set.code} setName={set.name} rarity={card.rarity} />

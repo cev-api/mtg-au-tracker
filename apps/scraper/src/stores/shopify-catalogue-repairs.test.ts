@@ -95,6 +95,24 @@ describe("Adventurers Guild (numbered catalogue)", () => {
 });
 
 describe("Urban Empire (collector before treatment)", () => {
+  it("reads a set code without a treatment bracket and a collector after treatments", () => {
+    const plain = product("Marsh Flats - Zendikar (ZEN)", [variant("Default Title", "1")], "Singles", "Title");
+    expect(mapProduct(plain, config("urban_empire"))[0]).toMatchObject({ rawName: "Marsh Flats", setCode: "zen" });
+    const numbered = product("Uldaros Theorix (Showcase) (Fracture Foil) (0421) - Reality Fracture (FRA)", [variant("Default Title", "2")], "Singles", "Title");
+    expect(mapProduct(numbered, config("urban_empire"))[0]).toMatchObject({ rawName: "Uldaros Theorix", setCode: "fra", collectorNumber: "421", finish: "foil" });
+  });
+  it("extracts the live Picard image identifier and multiple treatments", () => {
+    const p = product("Captain Jean-Luc Picard (Showcase) (Surge Foil) - Star Trek (TRK)",
+      [variant("Default Title", "42824", "260.00")], "Singles", "Title");
+    p.imageAlt = "Captain Jean-Luc Picard #497 Showcase Surge Foil Mythic Rare from Magic the Gathering Star Trek (TRK), Near Mint";
+    expect(mapProduct(p, config("urban_empire"))[0]).toMatchObject({ rawName: "Captain Jean-Luc Picard", setCode: "trk", collectorNumber: "497", treatment: "showcase", finish: "foil" });
+    p.imageAlt = "Unrelated card #123";
+    expect(mapProduct(p, config("urban_empire"))[0].collectorNumber).toBeNull();
+    p.description = "Card: Captain Jean-Luc Picard\nSet: Star Trek (TRK)\nCollector Number: #497\nRarity: Mythic Rare";
+    expect(mapProduct(p, config("urban_empire"))[0].collectorNumber).toBe("497");
+    p.imageAlt = "Captain Jean-Luc Picard #498 Showcase Surge Foil";
+    expect(mapProduct(p, config("urban_empire"))[0].unmatchedReason).toMatch(/Conflicting/);
+  });
   it("uses the numeric collector instead of the treatment bracket", () => {
     const p = product("Sephiroth, Fabled SOLDIER (0317) (Borderless) - FINAL FANTASY (FIN)",
       [variant("Default Title", "42824", "92.00", false)], "Singles", "Title");
@@ -105,6 +123,24 @@ describe("Urban Empire (collector before treatment)", () => {
 });
 
 describe("HOKO Collectables (collector, rarity, set, game)", () => {
+  it("removes the game prefix from live numbered titles", () => {
+    const p = product("Magic Cecil, Dark Knight (Borderless) 380 Final Fantasy Magic: The Gathering",
+      [variant("Default Title", "mtg-088")], "Magic: The Gathering Single", "Title");
+    expect(mapProduct(p, config("hoko_collectables"))[0]).toMatchObject({ rawName: "Cecil, Dark Knight", collectorNumber: "380", setName: "Final Fantasy", treatment: "borderless" });
+  });
+  it("normalises HOKO condition and Commander metadata from the live title", () => {
+    const p = product("Magic Vernal Fen 63 Rare Commander: Lorwyn Eclipsed Magic: The Gathering Near Mint",
+      [variant("Default Title", "stock-1")], "Magic: The Gathering Single", "Title");
+    expect(mapProduct(p, config("hoko_collectables"))[0]).toMatchObject({ rawName: "Vernal Fen", setCode: "ecc", collectorNumber: "63", condition: "NM" });
+    p.title = "Vernal Fen 63 Rare Commander: Lorwyn Eclipsed Magic: The Gathering Near Mint";
+    expect(mapProduct(p, config("hoko_collectables"))[0]).toMatchObject({ rawName: "Vernal Fen", setCode: "ecc", collectorNumber: "63" });
+  });
+  it("excludes a sealed item and a graded card", () => {
+    const sealed = product("MTG Teenage Mutant Ninja Turtles Commander Deck Sealed", [variant("Default Title", null)], "Sealed Product", "Title");
+    const graded = product("Magic Lightning Bolt PSA 10", [variant("Default Title", null)], "MTG Single", "Title");
+    expect(mapProduct(sealed, config("hoko_collectables"))).toEqual([]);
+    expect(mapProduct(graded, config("hoko_collectables"))).toEqual([]);
+  });
   it("resolves a Commander set label and keeps the collector", () => {
     const p = product("Timeless Lotus 143 Mythic Commander: Lorwyn Eclipsed Magic: The Gathering NM",
       [variant("Default Title", "mtgbruh-088", "11.00", false)], "Magic: The Gathering Single", "Title");

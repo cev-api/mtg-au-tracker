@@ -18,6 +18,15 @@
 // one without also supplying registration-only fields (name, logoUrl, etc).
 import { CATALOGUE_SET_ALIASES, GOOD_GAMES_SET_ALIASES } from "./catalogue-set-aliases.js";
 
+const HOKO_SET_ALIASES = { ...CATALOGUE_SET_ALIASES,
+  "Secrets of Strixhaven": "sos",
+  "Secrets of Strixhaven: Mystical Archive": "soa",
+  "Dominaria Remastered": "dmr",
+  "Marvel Super Heroes": "msh",
+  "Final Fantasy": "fin",
+  "Avatar: The Last Airbender": "tla",
+};
+
 export interface ShopifyStoreConfig {
   id: string;               // matches stores.id in DB (e.g. "good_games")
   baseUrl: string;          // e.g. "https://tcg.goodgames.com.au"
@@ -98,6 +107,8 @@ export interface StoreConfig {
   name: string;
   baseUrl: string;
   scraperEnabled: boolean;
+  /** Pause singles retrieval without hiding the retailer's existing listings. */
+  singlesScrapingDisabled?: boolean;
   logoUrl: string | null;
   // Flat-rate postage estimate in AUD; null = per-item/unknown (e.g. eBay, whose
   // shipping is per-seller and comes back on each store_prices row instead).
@@ -473,7 +484,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
     // the trailing "NM" is optional so newer titles are not dropped.
     id: "hoko_collectables", name: "HOKO Collectables", baseUrl: "https://www.hokocollectables.com", scraperEnabled: true,
     logoUrl: null, flatShippingAud: 3,
-    shopify: { collectionHandle: "mtg-singles", strictMatching: true, productTypes: ["MTG Single", "Magic: The Gathering Single", "Trading Card Single"], titleFormat: "collector-set-title", setAliases: CATALOGUE_SET_ALIASES },
+    shopify: { collectionHandle: "mtg-singles", strictMatching: true, productTypes: ["MTG Single", "Magic: The Gathering Single", "Trading Card Single"], titleFormat: "collector-set-title", setAliases: HOKO_SET_ALIASES },
   },
   {
     // Singles sit inside the mixed "magic-the-gathering" collection; the product
@@ -526,7 +537,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, titleFormat: "retailer-catalogue", productTypes: ["Magic: The Gathering Singles"] },
   },
   {
-    id: "mayhem_collectables", name: "Mayhem Collectables", baseUrl: "https://www.mayhemcollectables.com.au", scraperEnabled: true,
+    id: "mayhem_collectables", name: "Mayhem Collectables", baseUrl: "https://www.mayhemcollectables.com.au", scraperEnabled: true, singlesScrapingDisabled: true,
     logoUrl: null, flatShippingAud: null,
     // The older "mtg-singles" and "…-gl" collections are empty; "mtg-all-stock"
     // holds the live stock and "mtg-all" the same catalogue including sold-out.
@@ -673,7 +684,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
 export function shopifyStores(): ShopifyStoreConfig[] {
   return STORE_REGISTRY.filter(
     (s): s is StoreConfig & { shopify: NonNullable<StoreConfig["shopify"]> } =>
-      s.scraperEnabled && s.shopify !== undefined
+      s.scraperEnabled && !s.singlesScrapingDisabled && s.shopify !== undefined
   ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.shopify }));
 }
 

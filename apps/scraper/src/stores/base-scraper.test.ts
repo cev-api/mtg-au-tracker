@@ -17,6 +17,11 @@ class TestScraper extends BaseScraper {
   }
 }
 
+class CooldownScraper extends TestScraper {
+  protected override get stopOnRateLimit() { return true; }
+  postForTest(url: string) { return this.postJson(url, {}); }
+}
+
 function mockFetchOnce(status: number, body: string) {
   vi.stubGlobal(
     "fetch",
@@ -34,6 +39,16 @@ afterEach(() => {
 });
 
 describe("BaseScraper.fetchJsonPlain", () => {
+  it("stops after one 429 even when the body is a challenge, and parses HTTP-date", async () => {
+    const date = new Date(Date.now() + 120_000).toUTCString();
+    const request = vi.fn().mockResolvedValue(new Response("<title>Just a moment...</title>", {
+      status: 429, headers: { "Retry-After": date },
+    }));
+    vi.stubGlobal("fetch", request);
+    await expect(new CooldownScraper().postForTest("https://example.com"))
+      .rejects.toMatchObject({ status: 429, retryAfterMs: expect.any(Number) });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it("captures a numeric Retry-After on a throttled request", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Too Many Requests", {
       status: 429, headers: { "Retry-After": "3" },

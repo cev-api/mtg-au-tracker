@@ -193,6 +193,16 @@ export const COLLECTION_QUERY = `
   }
 `;
 
+/** Opt in only for retailers whose printing identifiers appear in product metadata. */
+export const METADATA_COLLECTION_QUERY = COLLECTION_QUERY.replace(
+  "            productType\n",
+  "            productType\n            description\n            featuredImage { altText }\n",
+);
+export const METADATA_PRODUCTS_QUERY = PRODUCTS_QUERY.replace(
+  "          productType\n",
+  "          productType\n          description\n          featuredImage { altText }\n",
+);
+
 /**
  * Sample a store's MTG singles collection to learn its `productType` vocabulary.
  *
@@ -233,7 +243,8 @@ interface GqlProductNode {
   title: string;
   handle: string;
   productType: string | null;
-  featuredImage?: { url: string } | null;
+  featuredImage?: { url?: string; altText?: string | null } | null;
+  description?: string | null;
   /** Source provenance from the existing collection/product requests. */
   createdAt?: string;
   updatedAt?: string;
@@ -402,6 +413,8 @@ export function toShopifyProduct(node: GqlProductNode): ShopifyProduct {
     handle: node.handle,
     product_type: node.productType ?? "",
     ...(node.featuredImage?.url ? { imageUrl: node.featuredImage.url } : {}),
+    ...(node.featuredImage?.altText ? { imageAlt: node.featuredImage.altText } : {}),
+    ...(node.description ? { description: node.description } : {}),
     ...(node.createdAt ? { createdAt: node.createdAt } : {}),
     ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
     tags: node.tags,

@@ -28,6 +28,7 @@ type Candidate = {
   slug: string | null;
   name: string;
   mana_cost: string | null;
+  colors: string[] | null;
   oracle_text: string | null;
   image_uri: string | null;
   abilities: Ability[];
@@ -100,7 +101,7 @@ export const findSimilar = derivedCache(
             : tags;
     const candidates = candidateTags.length
       ? await sql<Candidate[]>`
-    SELECT c.id, c.slug, c.name, c.mana_cost, c.oracle_text, c.primary_image_uri AS image_uri, m.abilities,
+    SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, c.oracle_text, c.primary_image_uri AS image_uri, m.abilities,
       (${effectiveMana})::float8 AS mana_value, priced.min_price AS price, COALESCE(priced.retailers, 0)::int AS retailers
     FROM card_mechanics m JOIN cards c ON c.id = m.card_id
     LEFT JOIN discovery_prices priced ON priced.card_id=c.id AND priced.updated_at >= now() - INTERVAL '1 day'

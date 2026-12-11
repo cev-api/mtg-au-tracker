@@ -22,8 +22,13 @@ describe("stores.config", () => {
 
   it("keeps every enabled platform store in its scraper list", () => {
     const listed = new Set([...shopifyStores(), ...crystalCommerceStores()].map((s) => s.id));
-    const expected = STORE_REGISTRY.filter((s) => s.scraperEnabled && (s.shopify ?? s.crystalCommerce));
+    const expected = STORE_REGISTRY.filter((s) => s.scraperEnabled && !s.singlesScrapingDisabled && (s.shopify ?? s.crystalCommerce));
     for (const store of expected) expect(listed.has(store.id)).toBe(true);
+  });
+
+  it("pauses Mayhem singles without disabling its store identity", () => {
+    expect(STORE_REGISTRY.find((s) => s.id === "mayhem_collectables")).toMatchObject({ scraperEnabled: true, singlesScrapingDisabled: true });
+    expect(shopifyStores().some((s) => s.id === "mayhem_collectables")).toBe(false);
   });
 });
 

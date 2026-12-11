@@ -18,6 +18,8 @@ interface BuyLinkProps {
   children?: React.ReactNode;
 }
 
+export const BUY_BUTTON_CLASS = "inline-flex min-h-8 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-accent-border bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent-light transition-colors hover:bg-accent/20 hover:text-cream focus-visible:outline-2 focus-visible:outline-accent";
+
 /**
  * Renders an outbound store buy link.
  *
@@ -42,7 +44,7 @@ export function BuyLink({ href, storeId, card, price, source, printingId, classN
       className={className ?? "text-price hover:text-cream text-sm transition-colors"}
       onClick={() => track("store-click", { store: storeId, card, price, source })}
     >
-      {children ?? "Buy ↗"}
+      {children ?? <>Buy <span aria-hidden="true">↗︎</span></>}
     </a>
   );
 }

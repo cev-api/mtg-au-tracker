@@ -28,6 +28,41 @@ export function intervalMinutesFor(storeId: string): number {
   return SOURCE_INTERVAL_MINUTES[storeId] ?? SCHEDULE_DEFAULT_INTERVAL_MINUTES;
 }
 
+/** A cooldown is a hard gate, even for forced/manual runs. */
+export async function sourceInCooldown(storeId: string): Promise<boolean> {
+  if (storeId !== "heretics_haven") return false;
+  const rows = await db.execute<{ active: boolean }>(sql`
+    SELECT cooldown_until > now() AS active FROM source_schedule WHERE store_id = ${storeId}
+  `);
+  return rows[0]?.active === true;
+}
+
+export function cooldownDelayMs(consecutive: number, retryAfterMs?: number): number {
+  const configured = Number(process.env.HERETICS_COOLDOWN_MINUTES ?? 45);
+  const minutes = Number.isFinite(configured) && configured > 0 ? configured : 45;
+  const backoff = minutes * 60_000 * 2 ** Math.min(Math.max(consecutive - 1, 0), 5);
+  return Math.max(backoff, retryAfterMs && Number.isFinite(retryAfterMs) ? retryAfterMs : 0);
+}
+
+export async function recordRateLimit(storeId: string, retryAfterMs?: number): Promise<void> {
+  if (storeId !== "heretics_haven") return;
+  await ensureSchedules([storeId]);
+  const rows = await db.execute<{ consecutive_rate_limits: number }>(sql`
+    SELECT consecutive_rate_limits FROM source_schedule WHERE store_id = ${storeId}
+  `);
+  const count = (rows[0]?.consecutive_rate_limits ?? 0) + 1;
+  const delay = cooldownDelayMs(count, retryAfterMs);
+  await db.execute(sql`UPDATE source_schedule SET consecutive_rate_limits = ${count},
+    cooldown_until = now() + ${delay} * INTERVAL '1 millisecond', last_status = 'rate_limited', updated_at = now()
+    WHERE store_id = ${storeId}`);
+}
+
+export async function clearSourceCooldown(storeId: string): Promise<void> {
+  if (storeId !== "heretics_haven") return;
+  await db.execute(sql`UPDATE source_schedule SET consecutive_rate_limits = 0, cooldown_until = NULL,
+    updated_at = now() WHERE store_id = ${storeId}`);
+}
+
 /** Ensure a row exists for every currently enabled source. */
 export async function ensureSchedules(storeIds: readonly string[]): Promise<void> {
   if (storeIds.length === 0) return;

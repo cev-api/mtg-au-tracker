@@ -49,7 +49,7 @@ import {
   type PublicationSummary,
   type StagedOffer,
 } from "../lib/scrape-stage.js";
-import { dueSources, ensureSchedules, recordSourceRun, recordSourceStart } from "../lib/scheduling.js";
+import { dueSources, ensureSchedules, recordSourceRun, recordSourceStart, sourceInCooldown, recordRateLimit, clearSourceCooldown } from "../lib/scheduling.js";
 import { MtgMateScraper } from "./mtgmate.js";
 import { CardtasticScraper } from "./cardtastic.js";
 import { SinglesCatalogueScraper } from "./singles-catalogues.js";
@@ -65,7 +65,7 @@ import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
 import type { BaseScraper } from "./base-scraper.js";
-import { ChallengeDetectedError, isTransientFetchError } from "./base-scraper.js";
+import { ChallengeDetectedError, isTransientFetchError, RetryableHttpError } from "./base-scraper.js";
 import type { ScrapedCard } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
 
@@ -103,7 +103,7 @@ export type StoreHealth = {
   storeId: string;
   total: number;
   matched: number;
-  issue: "ok" | "zero_products" | "zero_matched" | "low_match_rate" | "partial" | "error";
+  issue: "ok" | "zero_products" | "zero_matched" | "low_match_rate" | "partial" | "error" | "rate_limited";
   /** Offers inserted, re-verified or removed. 0 means publication would change nothing. */
   changes?: number;
   /** Cards whose listings changed, including previous identities. */
@@ -265,6 +265,9 @@ export async function runStore(
     }
   } catch (err) {
     crawlError = err;
+    if (storeId === "heretics_haven" && err instanceof RetryableHttpError && err.status === 429) {
+      await recordRateLimit(storeId, err.retryAfterMs);
+    }
     log.error({ err, store: storeId, total, matched },
       "Store crawl failed");
   }
@@ -307,6 +310,7 @@ export async function runStore(
 
   // A source that returns no verifiable printing must not replace its inventory.
   if (exactPrinting && matched === 0 && total > 0
+    && !(storeId === "heretics_haven" && crawlError instanceof RetryableHttpError && crawlError.status === 429)
     && !(scraper instanceof CardCritterScraper && scraper.confirmedEmpty)) {
     await discardStage(runId, "no-verified-printings");
     await matchCache?.persist();
@@ -342,6 +346,10 @@ export async function runStore(
     cacheLoadMs, cachePersistMs: null,
   });
 
+  if (scraper instanceof ShopifyScraper && ["hoko_collectables", "urban_empire", "heretics_haven"].includes(storeId)) {
+    await db.execute(sql`UPDATE scrape_runs SET source_diagnostics = ${JSON.stringify(scraper.sourceDiagnostics)}::jsonb WHERE id = ${runId}`);
+  }
+
   let summary: PublicationSummary | null = null;
   try {
     summary = await publishStagedRun(runId);
@@ -362,11 +370,14 @@ export async function runStore(
   const rate = matchRate(matched, total);
   // Nothing being due is a healthy incremental run, not an empty catalogue.
   const nothingDue = incremental && total === 0 && crawlStats.requestsSkipped > 0;
-  const issue = nothingDue ? "ok"
+  const issue = storeId === "heretics_haven" && crawlError instanceof RetryableHttpError && crawlError.status === 429 ? "rate_limited"
+    : nothingDue ? "ok"
     : crawlError !== null || scraper.crawlComplete === false || scraper.budgetExhausted === true
       ? "partial"
       : (!reliable && matched > 0 && classifyStoreHealth(total, matched) === "ok")
         ? "partial" : classifyStoreHealth(total, matched);
+
+  if (storeId === "heretics_haven" && crawlError === null && scraper.crawlComplete !== false) await clearSourceCooldown(storeId);
 
   if (issue !== "ok") {
     log.error({ store: storeId, total, matched, match_rate: rate, issue,
@@ -523,9 +534,6 @@ export async function runSource(storeId: string): Promise<void> {
 
 async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   await seedStores();
-  log.info("Building card matcher index");
-  const matcher = new CardMatcher();
-  await matcher.build();
 
   const allEnabled = await db
     .select()
@@ -537,14 +545,16 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
     return;
   }
 
-  const candidates = options.only?.length
+  const candidates = (options.only?.length
     ? allEnabled.filter((store) => options.only!.includes(store.id))
-    : allEnabled;
+    : allEnabled).filter((store) => Boolean(SCRAPERS[store.id]));
   await ensureSchedules(candidates.map((store) => store.id));
   const due = options.force
     ? new Set(candidates.map((store) => store.id))
     : await dueSources(candidates.map((store) => store.id));
-  const enabledStores = candidates.filter((store) => due.has(store.id));
+  const cooldown = candidates.some((store) => store.id === "heretics_haven") && await sourceInCooldown("heretics_haven");
+  if (cooldown) log.info({ store: "heretics_haven" }, "Source in cooldown — skipped");
+  const enabledStores = candidates.filter((store) => due.has(store.id) && !(store.id === "heretics_haven" && cooldown));
   if (enabledStores.length < candidates.length) {
     log.info(
       { skipped_not_due: candidates.filter((store) => !due.has(store.id)).map((store) => store.id) },
@@ -555,6 +565,10 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
     log.info("No sources are due — done");
     return;
   }
+
+  log.info("Building card matcher index");
+  const matcher = new CardMatcher();
+  await matcher.build();
 
   // Group stores by how many requests their adapter needs, and publish after each
   // GROUP completes rather than once per run.
@@ -651,6 +665,10 @@ async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<Store
     // One source at a time, not one run at a time. This is what lets the daily pool
     // and the Game Locker cron coexist without a long crawl blocking the fast lane.
     const ran = await withSourceScrapeLock(storeId, async () => {
+      if (await sourceInCooldown(storeId)) {
+        log.info({ store: storeId }, "Source in cooldown — skipped");
+        return;
+      }
       await recordSourceStart(storeId).catch((err: unknown) =>
         log.warn({ err, store: storeId }, "Could not record source start"));
       try {

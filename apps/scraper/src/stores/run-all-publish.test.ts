@@ -31,6 +31,7 @@ vi.mock("../market/refresh-market.js", () => ({ refreshMarket: async () => undef
 vi.mock("../seed.js", () => ({ seedStores: async () => undefined }));
 // The schedule is a database concern; these tests are about lane publication.
 vi.mock("../lib/scheduling.js", () => ({
+  sourceInCooldown: async () => false,
   ensureSchedules: async () => undefined,
   dueSources: async (ids: string[]) => new Set(ids),
   isSourceDue: async () => true,

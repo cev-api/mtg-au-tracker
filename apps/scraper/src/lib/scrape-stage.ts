@@ -123,6 +123,11 @@ export async function beginStagedRun(storeId: string, mode: "full" | "incrementa
   await db.transaction(async (tx) => {
     await tx.execute(sql`INSERT INTO scrape_runs(id, store_id, mode, status, stage_complete)
       VALUES (${runId}, ${storeId}, ${mode}, 'staging', false)`);
+    if (["hoko_collectables", "urban_empire", "mayhem_collectables", "heretics_haven"].includes(storeId)) {
+      await tx.execute(sql`INSERT INTO unmatched_card_archive(store_id, raw_name, raw_set_name, raw_price, source_url, reason, scraped_at)
+        SELECT store_id, raw_name, raw_set_name, raw_price, source_url, reason, scraped_at
+        FROM unmatched_cards WHERE store_id = ${storeId}`);
+    }
     // Unmatched listings describe the run that produced them, not the published
     // catalogue. Clearing here (rather than during publication) means a crash
     // mid-crawl leaves the diagnostics it did collect.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BuyLink } from "@/app/BuyLink";
+import { BuyLink, BUY_BUTTON_CLASS } from "@/app/BuyLink";
 import { useWantList, type WantListItem } from "@/app/WantListContext";
 import { cardHref, fmtAUD, fmtCents, plural } from "@/lib/utils";
 import { cardNames } from "@/lib/card-names";
@@ -13,6 +13,8 @@ import { itemQty, totalQty, type PlannedFlags, type StoreGroup } from "@/lib/opt
 import { EditablePostageRow } from "./EditablePostageRow";
 import { useCardHover } from "@/app/CardPreview";
 import { PrintingPicker } from "./PrintingPicker";
+import { CardMana } from "@/app/CardMana";
+import type { PrintingDetail } from "./usePrintingNames";
 
 /** What the last optimise changed about a card, as small warning chips. */
 function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags }) {
@@ -31,7 +33,7 @@ function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags })
  * One card on the list, at the listing it's bought from. The controls edit what
  * the user wants (qty, printing mode); Optimise then finds where to buy it.
  */
-function CardRow({ item, planned, printedName }: { item: WantListItem; planned?: PlannedFlags; printedName?: string }) {
+function CardRow({ item, planned, printedName, detail }: { item: WantListItem; planned?: PlannedFlags; printedName?: string; detail?: PrintingDetail }) {
   const { updateItem, removeItem } = useWantList();
   const hover = useCardHover()(item.imageUri, item.isFoil);
   const qty = itemQty(item);
@@ -54,6 +56,7 @@ function CardRow({ item, planned, printedName }: { item: WantListItem; planned?:
             <a href={href} className="font-medium text-cream hover:text-accent" {...hover}>
               {names.primary}
             </a>
+            {detail && <> <CardMana manaCost={detail.manaCost} /></>}
             {names.secondary && <span className="block text-xs text-cream-dim">{names.secondary}</span>}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim">
               <span className="sm:hidden">{item.setName}</span>
@@ -99,15 +102,16 @@ function CardRow({ item, planned, printedName }: { item: WantListItem; planned?:
               price={item.priceAud}
               source="want-list"
               printingId={item.printingId}
-              className="text-xs text-price hover:text-cream transition-colors"
+              className={BUY_BUTTON_CLASS}
             />
           )}
           <button
             onClick={remove}
             aria-label={`Remove ${item.cardName}`}
-            className="flex h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded text-lg sm:text-base text-cream-dim hover:bg-red-900/20 hover:text-red-400"
+            title={`Remove ${item.cardName}`}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-subtle bg-muted text-cream-dim transition-colors hover:border-red-400/50 hover:bg-red-900/20 hover:text-red-400 focus-visible:outline-2 focus-visible:outline-accent"
           >
-            ×
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
           </button>
         </div>
       </div>
@@ -125,12 +129,14 @@ export function StoreSection({
   planned,
   onExclude,
   printingNames,
+  printingDetails,
 }: {
   store: StoreGroup;
   planned: Map<string, PlannedFlags> | null;
   onExclude: () => void;
   /** Printed names for reskinned printings, keyed by printing id. */
   printingNames: Record<string, string>;
+  printingDetails: Record<string, PrintingDetail>;
 }) {
   const { storeShippingOverrides, setStoreShipping } = useWantList();
   const [collapsed, setCollapsed] = useState(false);
@@ -157,7 +163,7 @@ export function StoreSection({
         <>
           <ul>
             {store.items.map((item) => <CardRow key={item.id} item={item} planned={planned?.get(item.id)}
-              printedName={printingNames[item.printingId]} />)}
+              printedName={printingNames[item.printingId]} detail={printingDetails[item.printingId]} />)}
           </ul>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-subtle bg-cream-muted/50 px-3 py-2 rounded-b-lg text-xs">
