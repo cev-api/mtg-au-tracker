@@ -4,7 +4,7 @@ import { parseSkuData } from "../sku-parser.js";
 import type { DialectTitleResult, ShopifyProduct, ShopifyVariant } from "../shopify-types.js";
 import type { ShopifyStoreConfig } from "../stores.config.js";
 
-export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStoreConfig["titleFormat"]): DialectTitleResult | null {
+export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStoreConfig["titleFormat"], multipleTreatments = false): DialectTitleResult | null {
   const title = product.title.trim();
   if (format === "sku-printing") {
     // Stores like Hololuck carry set and collector only in the SKU
@@ -105,7 +105,9 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
     // "(Borderless)" as the collector slot and drop the real number.
     const numberedAlternate = /^(.+?)\s+\((\d+[a-z]?)\)((?:\s+\([^()]*\))*)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
     if (numberedAlternate) {
-      const extras = numberedAlternate[3] ?? "";
+      const extras = multipleTreatments
+        ? [...title.slice(0, title.lastIndexOf(" - ")).matchAll(/\(([^()]*)\)/g)].map((m) => m[1]).join(" ")
+        : numberedAlternate[3] ?? "";
       const finish = /non[ -]?foil/i.test(extras) ? "nonfoil" : /etched/i.test(extras) ? "etched" : /foil/i.test(extras) ? "foil" : "nonfoil";
       return { cardName: stripVariant(numberedAlternate[1].split(" - ").at(-1)!), setCode: numberedAlternate[5].toLowerCase(),
         setName: numberedAlternate[4], collectorNumber: numberedAlternate[2].replace(/^0+(?=\d)/, ""),
@@ -113,7 +115,24 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
     }
   }
   if (format === "collector-set-title") {
-    const alternate = /^(.+?)\s+\(([^()]*)\)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
+    if (multipleTreatments) {
+      // Urban Empire also puts a collector after treatment brackets, or omits
+      // brackets altogether: "Name - Zendikar (ZEN)".
+      const dashAt = title.lastIndexOf(" - ");
+      const left = dashAt < 0 ? null : /^(.+?)((?:\s+\([^()]*\))*)$/i.exec(title.slice(0, dashAt));
+      const right = dashAt < 0 ? null : /^(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title.slice(dashAt + 3));
+      if (left && right) {
+        const extras = left[2] ?? "";
+        const number = /\((\d+[a-z]?)\)/i.exec(extras)?.[1];
+        const finish = /non[ -]?foil/i.test(extras) ? "nonfoil" : /etched/i.test(extras) ? "etched" : /foil/i.test(extras) ? "foil" : "nonfoil";
+        return { cardName: stripVariant(left[1].split(" - ").at(-1)!), setCode: right[2].toLowerCase(),
+          setName: right[1], collectorNumber: number?.replace(/^0+(?=\d)/, "") ?? null,
+          titleFoil: finish !== "nonfoil", titleFinish: finish, treatment: extractTreatment(title) ?? null };
+      }
+    }
+    const alternate = multipleTreatments
+      ? /^(.+?)\s+((?:\([^()]*\)\s*)+)\s*-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title)
+      : /^(.+?)\s+\(([^()]*)\)\s+-\s+(.+?)\s+\(([a-z0-9]{2,6})\)$/i.exec(title);
     if (alternate && !/^\d+[a-z]?$/i.test(alternate[2])) {
       const name = alternate[1].split(" - ").at(-1)!;
       const finish = /non[ -]?foil/i.test(alternate[2]) ? "nonfoil" : /etched/i.test(alternate[2]) ? "etched" : /foil/i.test(alternate[2]) ? "foil" : "nonfoil";

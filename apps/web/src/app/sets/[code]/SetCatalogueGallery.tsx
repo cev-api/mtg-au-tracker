@@ -1,4 +1,5 @@
 import { CardImage } from "@/app/CardImage";
+import { CardMana } from "@/app/CardMana";
 import { SetSymbol } from "@/app/SetSymbol";
 import type { CardNames } from "@/lib/card-names";
 import type { SetCard } from "@/lib/set-catalog";
@@ -36,9 +37,10 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
               <CardImage uri={imageUri} alt={names.primary} foil={wishlistItem?.isFoil} sizes={density.sizes} className="block w-full" />
               {!imageUri && <span className="absolute inset-0 grid place-items-center px-1 text-center text-xs text-cream-dim">Artwork unavailable</span>}
             </a>
-            <a href={href} className="mt-1.5 break-words text-xs font-medium leading-tight text-cream hover:text-accent-light sm:text-sm">
-              {names.primary}
-            </a>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <a href={href} className="break-words text-xs font-medium leading-tight text-cream hover:text-accent-light sm:text-sm">{names.primary}</a>
+              <CardMana manaCost={card.manaCost} />
+            </div>
             {names.secondary && (
               <span className="break-words text-[11px] leading-tight text-cream-dim">{names.secondary}</span>
             )}

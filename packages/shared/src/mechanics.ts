@@ -1,5 +1,5 @@
 /** Versioned, deterministic Oracle ability extraction. Original rules are never rewritten. */
-export const MECHANICS_VERSION = 1;
+export const MECHANICS_VERSION = 5;
 export type Ability = {
   text: string;
   normalized: string;
@@ -52,6 +52,14 @@ const effects: [string, RegExp][] = [
   [
     "graveyard return",
     /\breturn\b[^.!]*\b(?:from|in) (?:your |a |target player'?s? )?graveyard/,
+  ],
+  [
+    "play from graveyard",
+    /\b(?:may|can)\s+(?:play|cast)\b[^.!]*\bfrom\b[^.!]*\bgraveyards?\b|\bcards? in your graveyard have retrace\b/,
+  ],
+  [
+    "play from outside the game",
+    /\b(?:may|can)\s+(?:play|cast)\b[^.!]*\bfrom\b[^.!]*\boutside the game\b/,
   ],
   ["bounce", /\breturn\b[^.!]*(?:owner'?s?|their) hand/],
   ["mana", /\badd (?:\{|.*mana)/],
@@ -117,18 +125,21 @@ export function extractMechanics(text: string | null, name = ""): Mechanics {
         /^[a-z ]+ - (?=when|whenever|at the beginning)/,
         "",
       );
+      // An ability granted to a created token is not an effect of the outer ability.
+      const ownText = normalized.replace(/"[^"]*"/g, "");
       const foundTriggers = triggers
-        .filter(([, re]) => re.test(normalized))
+        .filter(([, re]) => re.test(ownText))
         .map(([tag]) => tag);
       const effectText = /^(?:at the beginning|when|whenever)\b/.test(
-        normalized,
+        ownText,
       )
-        ? normalized.replace(/^[^,]+,\s*/, "")
-        : normalized.includes(":")
-          ? normalized.slice(normalized.indexOf(":") + 1)
-          : normalized;
+        ? ownText.replace(/^[^,]+,\s*/, "")
+        : ownText.includes(":")
+          ? ownText.slice(ownText.indexOf(":") + 1)
+          : ownText;
+      const actualEffects = effectText.replace(/\b(?:the next time|if) you would draw (?:a|\d+) cards?\b[^.!]*?\binstead\b/g, "");
       const foundEffects = effects
-        .filter(([, re]) => re.test(effectText))
+        .filter(([, re]) => re.test(actualEffects))
         .map(([tag]) => tag);
       for (const keyword of [
         "flying",
@@ -155,6 +166,16 @@ export function extractMechanics(text: string | null, name = ""): Mechanics {
         }
       }
       const attributes: string[] = [];
+      if (/\{t\}[^:]*:/.test(ownText)) attributes.push("tap cost");
+      if (/^[+−-]\d+\s*:/.test(ownText)) attributes.push("loyalty cost");
+      if (/\bexhaust\s*-|\bremove\b[^:]*\bcounters?\b[^:]*:/.test(ownText)) attributes.push("limited activation");
+      if (/\beach player (?:may )?draws?\b/.test(effectText)) attributes.push("draw: each player");
+      if (/\bif\b[^.!]*\b(?:draw|draws|gain|gains)\b/.test(effectText))
+        attributes.push("conditional draw or life gain");
+      if (/\bif\b[^.!]*\b(?:gain|gains)\b[^.!]*\blife\b/.test(effectText))
+        attributes.push("conditional:gain life");
+      if (/\bif\b[^.!]*\bdraw(?:s)?\b[^.!]*\bcards?\b/.test(effectText))
+        attributes.push("conditional:draw cards");
       if (/\bsacrifice\b[^:]*:/.test(normalized))
         attributes.push("sacrifice cost");
       if (/\beach opponent\b/.test(effectText))
@@ -173,6 +194,10 @@ export function extractMechanics(text: string | null, name = ""): Mechanics {
         /\b(?:your upkeep|each upkeep|end step|combat|whenever)\b/.test(
           normalized,
         ) ||
+        (/\b(?:each|every) (?:of your )?turns?\b/.test(normalized) &&
+          !/\b(?:until end of turn|this turn)\b/.test(normalized)) ||
+        (foundEffects.includes("play from graveyard") &&
+          !/\b(?:until end of turn|this turn)\b/.test(normalized)) ||
         (normalized.includes(":") &&
           !/(?:sacrifice|exile) (?:~|this (?:creature|artifact|permanent))/.test(
             normalized,
@@ -187,7 +212,9 @@ export function extractMechanics(text: string | null, name = ""): Mechanics {
       if (/\byou may\b/.test(normalized)) attributes.push("optional");
       if (/\bif\b|\bas long as\b/.test(normalized))
         attributes.push("conditional");
-      if (/only once each turn|only once per turn/.test(normalized))
+      if (
+        /only once each turn|only once per turn|\bonce during each of your turns\b/.test(normalized)
+      )
         attributes.push("once per turn");
       if (/\b(?:pay|sacrifice)\b[^.]*:|\bunless you pay\b/.test(normalized))
         attributes.push("additional cost");
@@ -237,7 +264,8 @@ export function scoreMechanics(
         candidate
           .map((b) => {
             const sharedEffects = a.effects.filter((e) =>
-              b.effects.includes(e),
+              b.effects.includes(e) &&
+              (!b.attributes.includes(`conditional:${e}`) || a.attributes.includes(`conditional:${e}`)),
             );
             const sharedTriggers = a.triggers.filter((t) =>
               b.triggers.includes(t),
@@ -281,6 +309,14 @@ export function scoreMechanics(
                 sharedAttributes.length * 2 +
                 lexical * 3 +
                 (a.normalized === b.normalized ? 20 : 0);
+            if (sharedEffects.length) {
+              // Prefer repeatable activations with comparable costs to a delayed,
+              // conditional or expendable effect with the same broad effect tags.
+              if (a.attributes.includes("tap cost") && b.attributes.includes("tap cost")) score += 5;
+              for (const penalty of ["sacrifice cost", "loyalty cost", "limited activation", "draw: each player", "conditional draw or life gain"]) {
+                if (!a.attributes.includes(penalty) && b.attributes.includes(penalty)) score -= 6;
+              }
+            }
             // Related but deliberately not identical.
             const lifeRelated =
               a.effects.some((e) => e.includes("life loss")) &&

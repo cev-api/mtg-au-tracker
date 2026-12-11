@@ -131,6 +131,8 @@ function isChallengeBody(text: string): boolean {
 const CHALLENGE_SCAN_BYTES = 4096;
 
 export abstract class BaseScraper implements StoreScraper {
+  /** Stores with persistent rate-limit scheduling can stop on the first 429. */
+  protected get stopOnRateLimit(): boolean { return false; }
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private lastRequestAt = 0;
@@ -407,6 +409,7 @@ export abstract class BaseScraper implements StoreScraper {
       try {
         return await attempt();
       } catch (err) {
+        if (this.stopOnRateLimit && err instanceof RetryableHttpError && err.status === 429) throw err;
         if (!isTransientFetchError(err) || i >= HTTP_MAX_RETRIES) throw err;
         const retryAfter = err instanceof RetryableHttpError ? err.retryAfterMs ?? 0 : 0;
         if (retryAfter > 60_000) throw err;
@@ -519,6 +522,14 @@ export abstract class BaseScraper implements StoreScraper {
     });
 
     const text = await response.text();
+
+    // Some rate limiters return an HTML challenge body with status 429. Preserve
+    // the status and Retry-After for sources that use a persistent cooldown.
+    if (this.stopOnRateLimit && response.status === 429) {
+      const after = response.headers.get("Retry-After");
+      const ms = after && /^\d+$/.test(after) ? Number(after) * 1000 : after ? Date.parse(after) - Date.now() : NaN;
+      throw new RetryableHttpError(429, url, Number.isFinite(ms) ? Math.max(0, ms) : undefined);
+    }
 
     if (isChallengeBody(text)) {
       throw new ChallengeDetectedError("Cloudflare interstitial body");

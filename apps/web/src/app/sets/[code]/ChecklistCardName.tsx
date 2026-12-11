@@ -3,14 +3,16 @@
 import { useRef, useState } from "react";
 import { CardImage } from "@/app/CardImage";
 import { useCardHover } from "@/app/CardPreview";
+import { CardMana } from "@/app/CardMana";
 
-export function ChecklistCardName({ href, name, secondaryName, collectorNumber, imageUri }: {
+export function ChecklistCardName({ href, name, secondaryName, collectorNumber, imageUri, manaCost }: {
   href: string;
   name: string;
   /** The oracle name, shown beneath when this entry is a reskin. */
   secondaryName?: string | null;
   collectorNumber: string;
   imageUri: string | null;
+  manaCost?: string | null;
 }) {
   const hover = useCardHover();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -21,6 +23,7 @@ export function ChecklistCardName({ href, name, secondaryName, collectorNumber, 
       <a href={href} {...hover(imageUri, true)} className="font-medium text-cream hover:text-accent-light focus-visible:text-accent-light">
         {name}
       </a>
+      {" "}<CardMana manaCost={manaCost} />
       {secondaryName && <span className="block text-xs text-cream-dim">{secondaryName}</span>}
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-cream-dim">
         <span>#{collectorNumber}</span>

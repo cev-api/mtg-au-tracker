@@ -372,6 +372,19 @@ export const unmatchedCards = pgTable(
   ]
 );
 
+/** Retained previous unmatched observations for the targeted retailer repairs. */
+export const unmatchedCardArchive = pgTable("unmatched_card_archive", {
+  id: serial("id").primaryKey(),
+  storeId: text("store_id").notNull().references(() => stores.id),
+  rawName: text("raw_name").notNull(),
+  rawSetName: text("raw_set_name"),
+  rawPrice: text("raw_price"),
+  sourceUrl: text("source_url"),
+  reason: text("reason"),
+  scrapedAt: timestamp("scraped_at").notNull(),
+  archivedAt: timestamp("archived_at").notNull().defaultNow(),
+}, (table) => [index("unmatched_card_archive_store_idx").on(table.storeId, table.scrapedAt)]);
+
 // ─── eBay Search Log ──────────────────────────────────────────────────────────
 // Tracks when each unique card name was last searched on eBay and how many raw
 // results came back. Drives the tiered scheduler — hot cards searched daily,
@@ -669,6 +682,8 @@ export const sourceSchedule = pgTable("source_schedule", {
   lastStartedAt: timestamp("last_started_at"),
   lastCompletedAt: timestamp("last_completed_at"),
   lastStatus: text("last_status"),
+  cooldownUntil: timestamp("cooldown_until"),
+  consecutiveRateLimits: integer("consecutive_rate_limits").notNull().default(0),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
@@ -679,6 +694,7 @@ export const scrapeRuns = pgTable("scrape_runs", {
   status: text("status").notNull().default("running"), crawlComplete: boolean("crawl_complete").notNull().default(false),
   total: integer("total").notNull().default(0), matched: integer("matched").notNull().default(0), unmatched: integer("unmatched").notNull().default(0),
   matchingRate: numeric("matching_rate"), durationMs: bigint("duration_ms", { mode: "number" }),
+  sourceDiagnostics: jsonb("source_diagnostics"),
   published: boolean("published").notNull().default(false), reliable: boolean("reliable").notNull().default(false),
   // "full" reconciles the whole catalogue; "incremental" re-verifies the targets
   // whose refresh is due. Reported separately so an incremental run is never

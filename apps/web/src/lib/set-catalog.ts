@@ -20,6 +20,7 @@ export type SetCard = {
   flavorName: string | null;
   rarity: string;
   colours: string[];
+  manaCost?: string | null;
   typeLine: string;
   imageUri: string | null;
 };
@@ -43,9 +44,10 @@ type ScryfallChecklistPage = {
     flavor_name?: string;
     rarity: string;
     colors?: string[];
+    mana_cost?: string;
     type_line: string;
     image_uris?: { normal?: string };
-    card_faces?: { colors?: string[]; image_uris?: { normal?: string } }[];
+    card_faces?: { colors?: string[]; mana_cost?: string; image_uris?: { normal?: string } }[];
   }[];
   has_more: boolean;
   total_cards: number;
@@ -89,6 +91,7 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
         flavorName: card.flavor_name ?? null,
         rarity: card.rarity,
         colours: card.colors ?? card.card_faces?.[0]?.colors ?? [],
+        manaCost: card.mana_cost || card.card_faces?.[0]?.mana_cost || null,
         typeLine: card.type_line,
         imageUri: card.image_uris?.normal ?? card.card_faces?.[0]?.image_uris?.normal ?? null,
       });
@@ -99,7 +102,7 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
     }
   }
   throw new Error("Scryfall checklist exceeded the page limit");
-}, ["scryfall-set-checklist-names"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
+}, ["scryfall-set-checklist-names-mana"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
 
 export async function getSetChecklist(set: CatalogSet) {
   if (set.cardCount === 0) return { cards: [], verified: true };
@@ -109,7 +112,7 @@ export async function getSetChecklist(set: CatalogSet) {
     logger.warn({ set: set.code, err: error }, "Set checklist unavailable from Scryfall");
     const cards = await sql<SetCard[]>`
       SELECT DISTINCT ON (p.collector_number) p.collector_number AS "collectorNumber",
-        c.name, p.flavor_name AS "flavorName", p.rarity, c.colors AS colours, c.type_line AS "typeLine", p.image_uri AS "imageUri"
+        c.name, p.flavor_name AS "flavorName", p.rarity, c.colors AS colours, c.mana_cost AS "manaCost", c.type_line AS "typeLine", p.image_uri AS "imageUri"
       FROM printings p JOIN cards c ON c.id = p.card_id
       WHERE p.set_code = ${set.code}
       ORDER BY p.collector_number, (p.language = 'en') DESC, p.id

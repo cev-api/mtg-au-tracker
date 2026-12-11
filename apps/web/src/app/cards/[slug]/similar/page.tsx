@@ -13,6 +13,16 @@ const modes: [SimilarityMode, string][] = [
   ["tokens", "Token generation"],
   ["recurring", "Recurring abilities"],
 ];
+
+function MatchedRules({ text, match }: { text: string | null; match: string }) {
+  if (!text) return null;
+  const index = match ? text.indexOf(match) : -1;
+  return (
+    <p className="whitespace-pre-line text-xs leading-relaxed text-cream-dim">
+      {index < 0 ? <ManaText text={text} /> : <><ManaText text={text.slice(0, index)} /><mark className="rounded-sm bg-amber-200/10 text-cream"><ManaText text={match} /></mark><ManaText text={text.slice(index + match.length)} /></>}
+    </p>
+  );
+}
 export default async function SimilarPage({
   params,
   searchParams,
@@ -213,16 +223,18 @@ export default async function SimilarPage({
           <article key={c.id} className="space-y-2">
             {c.tile ? (
               <ListingTile
-                tile={{ ...c.tile, key: c.id, price: Number(c.tile.price) }}
+                tile={{ ...c.tile, key: c.id, price: Number(c.tile.price), mana_cost: c.mana_cost, colors: c.colors }}
                 view="card"
                 query=""
-              />
+              ><MatchedRules text={c.oracle_text} match={c.text} /></ListingTile>
             ) : (
               <UnlistedTile
                 card={{
                   card_id: c.id,
                   slug: c.slug,
                   name: c.name,
+                  mana_cost: c.mana_cost,
+                  colors: c.colors,
                   flavor_name: null,
                   image_uri: c.image_uri,
                   set_code: null,
@@ -232,19 +244,8 @@ export default async function SimilarPage({
                   upcoming: false,
                 }}
                 query=""
-              />
+              ><MatchedRules text={c.oracle_text} match={c.text} /></UnlistedTile>
             )}
-            <div className="text-sm">
-              <ManaText text={c.mana_cost ?? ""} />
-            </div>
-            <p className="text-xs text-accent-light">{c.reasons.join(" · ")}</p>
-            <p className="text-xs text-cream-dim whitespace-pre-line">
-              {c.text}
-            </p>
-            <p className="text-xs text-cream-dim">
-              {c.retailers} independent retailers across English near-mint
-              printings
-            </p>
           </article>
         ))}
       </div>

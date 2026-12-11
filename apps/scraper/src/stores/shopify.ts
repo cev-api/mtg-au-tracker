@@ -34,6 +34,8 @@ import type { ShopifyOption, ShopifyProduct, ShopifyVariant, DialectTitleResult 
 import {
   COLLECTION_QUERY,
   PRODUCTS_QUERY,
+  METADATA_COLLECTION_QUERY,
+  METADATA_PRODUCTS_QUERY,
   PRODUCT_TYPE_QUERY,
   GRAPHQL_PAGE_SIZE,
   GRAPHQL_VARIANT_LIMIT,
@@ -190,6 +192,8 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
 
   if (config.productTypes && !config.productTypes.includes(product.product_type)) return [];
   if (config.requiredTags && !config.requiredTags.every((tag) => product.tags.includes(tag))) return [];
+  if ((config.id === "urban_empire" || config.id === "hoko_collectables") &&
+      /\b(?:PSA|BGS|CGC|SGC)\s*(?:graded|\d)|\bgraded\s+(?:card|slab)\b/i.test(product.title)) return [];
   // The title parsers strip "(Art Series)" off the name, so check before they run.
   if (isTokenOrEmblem(product) || ART_CARD.test(product.title)) return [];
 
@@ -203,7 +207,11 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
   let skuFoil: boolean | null = null;
 
   const parseDialect = config.titleFormat ? DIALECT_PARSERS[config.titleFormat] : undefined;
-  const catalogue = parseCatalogueTitle(product, config.titleFormat);
+  // HOKO prefixes its MTG listings with a game label, not part of the card name.
+  const parsingProduct = config.id === "hoko_collectables"
+    ? { ...product, title: product.title.replace(/^Magic\s+/i, "").replace(/\s+Near Mint$/i, " NM") }
+    : product;
+  const catalogue = parseCatalogueTitle(parsingProduct, config.titleFormat, config.id === "urban_empire");
   if (!catalogue && (config.titleFormat === "retailer-catalogue" || config.titleFormat === "pipe-printing" || config.titleFormat === "variant-code" || config.titleFormat === "bracket-code" || config.titleFormat === "out-of-action" || config.titleFormat === "sku-printing")) return [];
   if (catalogue) {
     ({ cardName, setCode, setName, collectorNumber, titleFoil, titleFinish } = catalogue);
@@ -226,7 +234,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     setName = parsed.setName;
     titleFoil = parsed.titleFoil;
   } else {
-    const parsed = parseStandardTitle(product, config.skuFormat);
+    const parsed = parseStandardTitle(parsingProduct, config.skuFormat);
     if (parsed === null) return [];
     cardName = parsed.cardName;
     setCode = parsed.setCode;
@@ -236,6 +244,52 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     titleFinish = parsed.titleFinish;
     // A title that names its finish also settles whether the card is foil.
     if (parsed.titleFinish !== null) titleFoil = parsed.titleFinish !== "nonfoil";
+  }
+
+  if (config.id === "hoko_collectables" && !setCode && !setName && config.setAliases) {
+    const core = parsingProduct.title.replace(/\s+Magic(?:: The Gathering)?(?:\s+(?:Foil|NM|Near Mint))*$/i, "");
+    let label: string | undefined;
+    for (const value of Object.keys(config.setAliases)) {
+      if ((!label || value.length > label.length) && core.toLowerCase().endsWith(` ${value.toLowerCase()}`)) label = value;
+    }
+    if (label) {
+      let name = core.slice(0, -label.length).trim().replace(/\s+(?:mythic(?: rare)?|rare|uncommon|common)\s*$/i, "");
+      const number = /\s+(\d+[a-z]?)$/i.exec(name);
+      if (number) { collectorNumber = number[1].replace(/^0+(?=\d)/, ""); name = name.slice(0, number.index).trim(); }
+      if (name) { cardName = name; setName = label; setCode = config.setAliases[label]; }
+    }
+  }
+  if (config.id === "hoko_collectables" && (/\bMagic(?:: The Gathering)?\s+Foil(?:\s+(?:NM|Near Mint))?$/i.test(product.title)
+    || /\((?:surge|etched|fracture)\s+foil\)/i.test(product.title))) {
+    titleFoil = true;
+    titleFinish = /\(etched\s+foil\)/i.test(product.title) ? "etched" : "foil";
+  }
+
+  if (config.id === "hoko_collectables" && !collectorNumber && !setName && !setCode) {
+    const numberedName = /^(.+?)\s+(\d+[a-z]?)$/i.exec(parsingProduct.title);
+    if (numberedName) {
+      cardName = numberedName[1];
+      collectorNumber = numberedName[2].replace(/^0+(?=\d)/, "");
+    }
+  }
+
+  let metadataConflict = false;
+  if (config.id === "urban_empire" && cardName) {
+    const candidates = new Set<string>();
+    if (collectorNumber) candidates.add(collectorNumber.toLowerCase());
+    for (const match of (product.description ?? "").matchAll(/\bcollector\s+(?:number|no\.?|#)\s*[:#]?\s*#?\s*(\d+[a-z]?)\b/gi)) {
+      candidates.add(match[1].replace(/^0+(?=\d)/, "").toLowerCase());
+    }
+    // Require the alt text to begin with the parsed card name; unrelated image
+    // numbers (or a collector number in a product recommendation) are not IDs.
+    const alt = (product.imageAlt ?? "").trim();
+    if (alt.toLocaleLowerCase().startsWith(cardName.toLocaleLowerCase())) {
+      const suffix = alt.slice(cardName.length);
+      const number = /^\s+#(\d+[a-z]?)\b/i.exec(suffix)?.[1];
+      if (number) candidates.add(number.replace(/^0+(?=\d)/, "").toLowerCase());
+    }
+    metadataConflict = candidates.size > 1;
+    if (!metadataConflict && candidates.size === 1) collectorNumber = [...candidates][0];
   }
 
   const tagFoil = config.ignoreFoilTags ? null : extractFoilFromTags(product.tags);
@@ -347,13 +401,15 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
 
     results.push({
       rawName: cardName,
-      ...(config.skuFormat && (!variantSku.setCode || !variantSku.collectorNumber)
+      ...(metadataConflict ? { unmatchedReason: "Conflicting collector numbers in product metadata" }
+        : config.skuFormat && (!variantSku.setCode || !variantSku.collectorNumber)
         ? { unmatchedReason: "Unverified printing SKU" }
         : finishConflict ? { unmatchedReason: "Variant finish contradicts its SKU" } : {}),
       sourceTitle: `${product.title} ${variant.title}`,
       ...(!config.titleFormat && /\[[^\]]+\]\s+(?:Etched\s+)?Foil$/i.test(product.title)
         ? { requiresExactPrinting: true as const } : {}),
       ...(config.reskinNameSuffix && cardName.includes(" // ") ? { alternateName: cardName.split(" // ").at(-1)!.trim() } : {}),
+      ...(config.id === "hoko_collectables" && cardName.includes(" - ") ? { alternateName: cardName.split(" - ").at(-1)!.trim() } : {}),
       ...(config.sourceNameCleanup ? { sourceNameCleanup: true as const } : {}),
       ...(config.genericSetNames?.includes(setName ?? "") ? { resolveSetFromCollector: true as const } : {}),
       language: variantLanguage(product, variant),
@@ -411,6 +467,10 @@ const HEALTH_HINTS: Record<ScrapeSource, typeof COLLECTION_HINTS> = {
 export class ShopifyScraper extends BaseScraper {
   private readonly log;
 
+  sourceDiagnostics = { products: 0, uniqueProducts: 0, variants: 0, eligibleSingles: 0, excludedSealed: 0, excludedGraded: 0, excludedOther: 0 };
+
+  protected override get stopOnRateLimit(): boolean { return this.config.id === "heretics_haven"; }
+
   get requiresExactPrinting(): boolean {
     return this.config.strictMatching === true;
   }
@@ -467,7 +527,7 @@ export class ShopifyScraper extends BaseScraper {
   /** Fetch one cursor page. Throws — see shopify-graphql.ts on why not null. */
   private async fetchProducts(query: string, cursor: string | null): Promise<GraphQLProductsPage> {
     const response = await this.postJson<StorefrontResponse>(storefrontUrl(this.config.baseUrl), {
-      query: PRODUCTS_QUERY,
+      query: this.config.id === "urban_empire" ? METADATA_PRODUCTS_QUERY : PRODUCTS_QUERY,
       variables: { query, cursor, pageSize: GRAPHQL_PAGE_SIZE, variantLimit: GRAPHQL_VARIANT_LIMIT },
     }, inspectStorefrontThrottle);
     this.requests++;
@@ -493,6 +553,7 @@ export class ShopifyScraper extends BaseScraper {
    * straight to tier 3 with no product-type filter.
    */
   async *scrapeAll(): AsyncGenerator<ScrapedCard> {
+    this.sourceDiagnostics = { products: 0, uniqueProducts: 0, variants: 0, eligibleSingles: 0, excludedSealed: 0, excludedGraded: 0, excludedOther: 0 };
     this.totalProducts = 0;
     this.totalCards = 0;
     this.truncatedVariants = 0;
@@ -601,7 +662,7 @@ export class ShopifyScraper extends BaseScraper {
     while (true) {
       if (++page > PAGINATION_LIMIT) throw new Error(`${this.config.id}: pagination safety limit reached`);
       const response = await this.postJson<CollectionResponse>(storefrontUrl(this.config.baseUrl), {
-        query: COLLECTION_QUERY,
+        query: this.config.id === "urban_empire" ? METADATA_COLLECTION_QUERY : COLLECTION_QUERY,
         variables: {
           handle,
           cursor,
@@ -665,13 +726,23 @@ export class ShopifyScraper extends BaseScraper {
     // far the sorted walk reached, not how much of it was new.
     if (result.lastCreatedAt !== null) this.lastCreatedAt = result.lastCreatedAt;
 
+    this.sourceDiagnostics.products += result.products.length;
     for (const product of result.products) {
       if (!product.id) throw new Error(`${this.config.id}: invalid Shopify product ID`);
       if (this.seen.has(product.id)) continue;
       this.seen.add(product.id);
       this.totalProducts++;
+      this.sourceDiagnostics.uniqueProducts++;
+      this.sourceDiagnostics.variants += product.variants.length;
 
       const cards = mapProduct(product, this.config);
+      this.sourceDiagnostics.eligibleSingles += cards.length;
+      if (!cards.length && (this.config.id === "hoko_collectables" || this.config.id === "urban_empire")) {
+        const text = `${product.product_type} ${product.title}`;
+        if (/\b(?:PSA|BGS|CGC|SGC)\s*(?:graded|\d)|\bgraded\s+(?:card|slab)\b/i.test(text)) this.sourceDiagnostics.excludedGraded++;
+        else if (/\b(?:sealed|booster box|booster pack|commander deck)\b/i.test(text)) this.sourceDiagnostics.excludedSealed++;
+        else if (this.config.productTypes && !this.config.productTypes.includes(product.product_type)) this.sourceDiagnostics.excludedOther++;
+      }
       this.totalCards += cards.length;
       for (const card of cards) {
         yield card;
@@ -704,6 +775,7 @@ export class ShopifyScraper extends BaseScraper {
       {
         total_products: this.totalProducts,
         total_cards: this.totalCards,
+        source_diagnostics: this.sourceDiagnostics,
         requests: this.requests,
         source,
       },

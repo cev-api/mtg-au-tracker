@@ -12,6 +12,8 @@ import { track } from "@/lib/analytics";
 import { findWantedItem } from "@/lib/want-list-item";
 import { CardImage } from "@/app/CardImage";
 import { HeartIcon } from "@/app/HeartIcon";
+import { CardMana } from "@/app/CardMana";
+import type { ReactNode } from "react";
 
 /**
  * Adds the tile's own listing — the cheapest one in its group — straight from the
@@ -77,7 +79,7 @@ function AddToWantListButton({ tile, view }: { tile: SearchTile; view: SearchVie
 const TILE_SIZES = "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 20vw";
 
 /** `priority`: an above-the-fold tile, loaded at once rather than lazily. */
-export function ListingTile({ tile, view, query, priority = false }: { tile: SearchTile; view: SearchView; query: string; priority?: boolean }) {
+export function ListingTile({ tile, view, query, priority = false, children }: { tile: SearchTile; view: SearchView; query: string; priority?: boolean; children?: ReactNode }) {
   const href = cardHref(tile.slug, tile.card_id, { q: query, printing: view === "card" ? undefined : tile.printing_id });
   const onCardClick = () => track("card-click", { card: tile.name, source: "search-v2" });
   // A reskin tile leads with the name printed on it, like the card page and catalogues.
@@ -110,10 +112,12 @@ export function ListingTile({ tile, view, query, priority = false }: { tile: Sea
       </a>
 
       <div className="px-2 pt-1.5 pb-2 flex flex-col gap-1 flex-1">
-        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={names.primary}>
-          {names.primary}
-        </a>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream hover:text-accent-light transition-colors" title={names.primary}>{names.primary}</a>
+          <CardMana manaCost={tile.mana_cost} />
+        </div>
         {names.secondary && <span className="text-[11px] leading-tight text-cream-dim line-clamp-1" title={names.secondary}>{names.secondary}</span>}
+        {children}
 
         <div className="flex items-center gap-1 text-[11px] text-cream-dim min-w-0">
           <SetSymbol setCode={tile.set_code} setName={tile.set_name} rarity={tile.rarity} size={12} />
@@ -167,7 +171,7 @@ function fmtReleaseDate(date: string): string {
 }
 
 /** A matched card no store has in stock — same frame as ListingTile, minus price and buy link. */
-export function UnlistedTile({ card, query }: { card: UnlistedCard; query: string }) {
+export function UnlistedTile({ card, query, children }: { card: UnlistedCard; query: string; children?: ReactNode }) {
   const href = cardHref(card.slug, card.card_id, { q: query });
   const onCardClick = () => track("card-click", { card: card.name, source: "search-v2" });
   const names = cardNames(card.name, card.flavor_name);
@@ -190,10 +194,12 @@ export function UnlistedTile({ card, query }: { card: UnlistedCard; query: strin
       </a>
 
       <div className="px-2 pt-1.5 pb-2 flex flex-col gap-1 flex-1">
-        <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream line-clamp-2 sm:line-clamp-none sm:truncate hover:text-accent-light transition-colors" title={names.primary}>
-          {names.primary}
-        </a>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <a href={href} onClick={onCardClick} className="text-xs font-medium text-cream hover:text-accent-light transition-colors" title={names.primary}>{names.primary}</a>
+          <CardMana manaCost={card.mana_cost} />
+        </div>
         {names.secondary && <span className="text-[11px] leading-tight text-cream-dim line-clamp-1" title={names.secondary}>{names.secondary}</span>}
+        {children}
 
         {card.set_code && card.set_name && (
           <div className="flex items-center gap-1 text-[11px] text-cream-dim min-w-0">

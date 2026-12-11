@@ -22,11 +22,15 @@ export async function GET(req: NextRequest) {
     if (ids.length > MAX_IDS || ids.some((id) => !printingId.test(id))) {
       return NextResponse.json({ error: "Invalid printing ids" }, { status: 400 });
     }
-    const rows = await sql<{ id: string; flavor_name: string }[]>`
-      SELECT id, flavor_name FROM printings
-      WHERE id = ANY(${ids}::text[]) AND flavor_name IS NOT NULL
+    const rows = await sql<{ id: string; flavor_name: string | null; mana_cost: string | null; colors: string[] | null }[]>`
+      SELECT p.id, p.flavor_name, c.mana_cost, c.colors FROM printings p
+      JOIN cards c ON c.id = p.card_id
+      WHERE p.id = ANY(${ids}::text[])
     `;
-    return NextResponse.json({ names: Object.fromEntries(rows.map((row) => [row.id, row.flavor_name])) },
+    return NextResponse.json({
+      names: Object.fromEntries(rows.filter((row) => row.flavor_name).map((row) => [row.id, row.flavor_name])),
+      details: Object.fromEntries(rows.map((row) => [row.id, { manaCost: row.mana_cost, colors: row.colors }])),
+    },
       { headers: { "Cache-Control": "public, max-age=300, s-maxage=3600" } });
   });
 }

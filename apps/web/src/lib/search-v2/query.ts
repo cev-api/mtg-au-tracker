@@ -168,7 +168,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     -- *cards* rather than on this page's tiles keeps every page and every filter
     -- combination of one query in the same mode.
     WITH lit AS MATERIALIZED (
-      SELECT c.id, c.slug, c.name, row_number() OVER (ORDER BY ${nameRank}) AS rnk
+      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, row_number() OVER (ORDER BY ${nameRank}) AS rnk
       FROM cards c
       WHERE c.name ILIKE ${"%" + escapeLike(q) + "%"}
          OR EXISTS (SELECT 1 FROM printings fp
@@ -177,7 +177,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
       LIMIT ${SEARCH_V2_CARD_CAP + 1}
     ),
     fz AS MATERIALIZED (
-      SELECT c.id, c.slug, c.name, row_number() OVER (ORDER BY ${nameRank}) AS rnk
+      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, row_number() OVER (ORDER BY ${nameRank}) AS rnk
       FROM cards c
       WHERE NOT EXISTS (SELECT 1 FROM lit)
         AND ${q} <% c.name AND word_similarity(${q}, c.name) >= ${SEARCH_FUZZY_MIN_SIMILARITY}
@@ -190,7 +190,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     listings AS MATERIALIZED (
       SELECT
         sp.id::text AS listing_id,
-        c.id AS card_id, c.slug, c.name,
+        c.id AS card_id, c.slug, c.name, c.mana_cost, c.colors,
         p.id AS printing_id, p.set_code, p.set_name, p.collector_number, p.flavor_name, p.rarity,
         p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
         p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
@@ -232,7 +232,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     -- the DB weeks before any store lists them. Filters don't apply: they describe
     -- listings, and these have none.
     unlisted AS MATERIALIZED (
-      SELECT c.id, c.slug, c.name, c.rnk
+      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, c.rnk
       FROM cand c
       WHERE c.rnk <= ${SEARCH_V2_CARD_CAP}
         AND NOT EXISTS (SELECT 1 FROM listings l WHERE l.card_id = c.id)
@@ -251,7 +251,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     )
     SELECT
       (SELECT json_agg(json_build_object(
-          'key', group_key, 'card_id', card_id, 'slug', slug, 'name', name, 'flavor_name', flavor_name,
+          'key', group_key, 'card_id', card_id, 'slug', slug, 'name', name, 'mana_cost', mana_cost, 'colors', colors, 'flavor_name', flavor_name,
           'printing_id', printing_id, 'set_code', set_code, 'set_name', set_name,
           'collector_number', collector_number, 'rarity', rarity, 'is_foil', is_foil,
           'in_stock', in_stock, 'scraped_at', scraped_at, 'language', language, 'finish', finish, 'treatment', treatment, 'border_color', border_color,
@@ -269,7 +269,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
           'listings', count(*) FILTER (WHERE ${priceRange(state)})
         ) FROM listings WHERE ${facetPredicate(state)}) AS counts,
       (SELECT json_agg(json_build_object(
-          'card_id', id, 'slug', slug, 'name', name, 'flavor_name', flavor_name, 'set_code', set_code, 'set_name', set_name,
+          'card_id', id, 'slug', slug, 'name', name, 'mana_cost', mana_cost, 'colors', colors, 'flavor_name', flavor_name, 'set_code', set_code, 'set_name', set_name,
           'rarity', rarity, 'image_uri', image_uri, 'released_at', released_at,
           -- Sydney's date, not the server's: a set releases on the AU calendar day.
           'upcoming', released_at > (now() AT TIME ZONE 'Australia/Sydney')::date

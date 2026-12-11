@@ -11,19 +11,21 @@ import type { WantListItem } from "@/lib/want-list-item";
  * oracle name beneath. Names are resolved for the printings currently shown rather than stored
  * on the item, because Optimise moves items between printings and a stored name would go stale.
  */
-export function usePrintingNames(items: WantListItem[]): Record<string, string> {
+export type PrintingDetail = { manaCost: string | null; colors: string[] | null };
+export function usePrintingNames(items: WantListItem[]): { names: Record<string, string>; details: Record<string, PrintingDetail> } {
   const [names, setNames] = useState<Record<string, string>>({});
+  const [details, setDetails] = useState<Record<string, PrintingDetail>>({});
   const key = [...new Set(items.map((item) => item.printingId))].sort().join(",");
 
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
     fetch(`/api/cards/printing-names?ids=${encodeURIComponent(key)}`, { signal: controller.signal })
-      .then((response) => response.ok ? response.json() as Promise<{ names: Record<string, string> }> : null)
-      .then((data) => { if (data && !controller.signal.aborted) setNames(data.names); })
+      .then((response) => response.ok ? response.json() as Promise<{ names: Record<string, string>; details: Record<string, PrintingDetail> }> : null)
+      .then((data) => { if (data && !controller.signal.aborted) { setNames(data.names); setDetails(data.details ?? {}); } })
       .catch(() => { /* Fall back to the oracle name, which every item already has. */ });
     return () => controller.abort();
   }, [key]);
 
-  return names;
+  return { names, details };
 }

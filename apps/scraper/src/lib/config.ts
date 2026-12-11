@@ -400,7 +400,8 @@ export const MATCH_CACHE_MAX_ENTRIES = positiveIntEnv("MATCH_CACHE_MAX_ENTRIES",
  * revision, so a single source can be invalidated without discarding the rest.
  */
 export const SOURCE_PARSER_REVISIONS: Readonly<Record<string, number>> = {
-  // Add entries here when a source's parser changes, e.g. game_locker: 2.
+  hoko_collectables: 2,
+  urban_empire: 2,
 };
 
 export function parserRevisionFor(storeId: string): number {

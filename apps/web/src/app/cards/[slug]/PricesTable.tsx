@@ -7,13 +7,17 @@ import { fmtAUD, fmtPostage } from "@/lib/utils";
 import { track } from "@/lib/analytics";
 import { Dropdown, OptionItem, pillClass } from "@/app/Dropdown";
 import { SetSymbol } from "@/app/SetSymbol";
-import { BuyLink } from "@/app/BuyLink";
+import { BuyLink, BUY_BUTTON_CLASS } from "@/app/BuyLink";
 import { HeartIcon } from "@/app/HeartIcon";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
 import { getVariantTags, variantBadge, VARIANT_LABELS, VARIANT_ORDER, type VariantTag } from "@/lib/variant-utils";
 import { compareListings, type ListingStock } from "@/lib/listing-stock";
 
 type SortBy = "price_asc" | "price_desc" | "total_asc" | "total_desc" | "newest" | "oldest";
+
+function StockBadge({ inStock }: { inStock: boolean }) {
+  return <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium ${inStock ? "border-green-700/40 bg-green-900/25 text-green-400" : "border-subtle bg-muted text-cream-dim"}`}>{inStock ? "In stock" : "Out of stock"}</span>;
+}
 
 const STOCK_OPTIONS = [
   { value: "in", label: "In stock" },
@@ -462,11 +466,9 @@ export function PricesTable({
                         {badge && (
                           <span className="text-[10px] text-accent shrink-0 font-medium">{badge}</span>
                         )}
-                        <span className={`shrink-0 ${row.inStock ? "text-green-400" : "text-red-400"}`}>
-                          {row.inStock ? "In stock" : "Out"}
-                        </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
+                        <StockBadge inStock={row.inStock} />
                         {row.url && (
                           <BuyLink
                             href={row.url}
@@ -475,6 +477,7 @@ export function PricesTable({
                             price={row.priceAud}
                             source="card-detail"
                             printingId={row.printing.id}
+                            className={BUY_BUTTON_CLASS}
                           />
                         )}
                         {row.inStock && (
@@ -494,8 +497,8 @@ export function PricesTable({
                   <col className="w-[180px] sm:w-[220px]" />
                   <col className="w-[110px] sm:w-[140px]" />
                   <col className="w-auto" />
-                  <col className="w-[68px]" />
-                  <col className="w-[52px]" />
+                  <col className="w-[105px]" />
+                  <col className="w-[70px]" />
                   <col className="w-[40px]" />
                 </colgroup>
                 <thead>
@@ -552,15 +555,7 @@ export function PricesTable({
                         </td>
 
                         <td className="px-3 py-2.5 text-center">
-                          <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
-                              row.inStock
-                                ? "bg-green-900/50 text-green-400"
-                                : "bg-red-900/50 text-red-400"
-                            }`}
-                          >
-                            {row.inStock ? "In stock" : "Out"}
-                          </span>
+                          <StockBadge inStock={row.inStock} />
                         </td>
 
                         <td className="px-3 py-2.5 text-right">
@@ -572,6 +567,7 @@ export function PricesTable({
                               price={row.priceAud}
                               source="card-detail"
                               printingId={row.printing.id}
+                              className={BUY_BUTTON_CLASS}
                             />
                           )}
                         </td>

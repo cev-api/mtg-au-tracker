@@ -13,7 +13,7 @@ import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
 import { withSourceScrapeLock } from "../lib/db.js";
-import { recordSourceRun, recordSourceStart } from "../lib/scheduling.js";
+import { recordSourceRun, recordSourceStart, sourceInCooldown } from "../lib/scheduling.js";
 import { logger } from "../lib/logger.js";
 
 const log = logger.child({ component: "run-store" });
@@ -30,7 +30,7 @@ async function main() {
     // A disabled store is registered but deliberately absent from SCRAPERS, so say
     // that rather than "no scraper" — the distinction is the whole point of the gate.
     if (STORE_REGISTRY.some((s) => s.id === storeId)) {
-      log.error({ store: storeId }, "Store has scraperEnabled = false — refusing to scrape it");
+      log.error({ store: storeId }, "Singles scraper is intentionally disabled — refusing to scrape it");
     } else {
       log.error({ store: storeId, available: Object.keys(SCRAPERS) }, "No scraper registered for store");
     }
@@ -41,6 +41,11 @@ async function main() {
   // added to STORE_REGISTRY but never seeded fails on a store_prices FK
   // violation partway through the run.
   await seedStores();
+
+  if (await sourceInCooldown(storeId)) {
+    log.info({ store: storeId }, "Source in cooldown — skipped");
+    return;
+  }
 
   log.info("Building card matcher index");
   const matcher = new CardMatcher();
@@ -55,6 +60,7 @@ async function main() {
     // on the same source. A manual run ignores the schedule itself — the operator
     // asked for it explicitly.
     const ran = await withSourceScrapeLock(storeId, async () => {
+      if (await sourceInCooldown(storeId)) throw new Error(`${storeId} is in cooldown`);
       await recordSourceStart(storeId);
       try {
         result.health = await runStore(storeId, scraper, matcher);
@@ -72,6 +78,7 @@ async function main() {
   // Scoped to the cards that actually changed: every store's price for those cards is
   // still compared, but unrelated card rows are not rewritten.
   const affected = result.health?.affectedCardIds ?? [];
+  if (result.health?.issue === "rate_limited" && affected.length === 0) return;
   await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: [storeId] });
   await publishCardListings(affected, `run-store:${storeId}`);
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
