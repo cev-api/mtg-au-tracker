@@ -21,12 +21,20 @@ services:
     # Deliberately NOT changed: random_page_cost (4 is honest for spinning disks) and
     # effective_io_concurrency (1 is right for a single mirror) — lowering either
     # would push the planner toward more random IO, which is the resource we lack.
+    #
+    # JIT is off. PG 16 turns it on above an estimated cost of 100,000, and the
+    # listing-grained search estimates ~4,000,000 (the planner guesses 17,392 rows for
+    # q=the where 289 exist), so every search compiled 289 LLVM functions before it
+    # ran. Measured on a 1-vCPU VPS: 8.9s of compilation inside a 9.3s query (4.98s
+    # optimizing, 3.76s emitting); with JIT off the same search took 0.36s and the card
+    # page 0.03s. A ~300ms interactive query never earns compilation back, on any CPU.
     command: >
       postgres
       -c shared_buffers=2GB
       -c work_mem=16MB
       -c maintenance_work_mem=256MB
       -c max_wal_size=4GB
+      -c jit=off
     logging:
       driver: json-file
       options:

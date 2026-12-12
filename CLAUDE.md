@@ -1124,6 +1124,17 @@ card detail page was taking 228s on a *correctly indexed* query — `printings_c
 existed and was being used. It was slow purely because tens of thousands of scattered
 blocks each cost a seek. Check `pg_statio_user_tables` cache hit rate before rewriting SQL.
 
+**JIT is off on purpose, and it is not about this hardware.** PG 16 enables JIT above an
+estimated cost of 100,000, and the listing-grained search estimates ~4,000,000 — the
+planner guesses 17,392 rows for `q=the` where 289 exist. So every search compiled 289 LLVM
+functions before it ran a single row. On a 1-vCPU VPS that was **8.9s of compilation
+inside a 9.3s query** (4.98s optimizing, 3.76s emitting); with `jit=off` the same search
+took 0.36s and the card page 0.03s. The cost scales with the query's expression count, not
+with the server's, so a faster box still pays seconds per search for a query that finishes
+in ~300ms. `docker-compose.prod.yml` sets `-c jit=off`; a native install needs the same
+line in its own PostgreSQL config. Only re-enable with a `jit_above_cost` above every
+interactive query's estimate.
+
 **Planned network architecture**:
 - `vmbr0` VLAN 10 (Management): Proxmox UI (8006), SSH — LAN only
 - `vmbr1` VLAN 20 (Services): Docker LXC — internet via Cloudflare tunnel only
