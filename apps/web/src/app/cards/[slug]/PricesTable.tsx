@@ -1,4 +1,5 @@
 "use client";
+import { RetailerName } from "@/app/RetailerName";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import type { PrintingWithPrices } from "@/lib/db";
@@ -8,6 +9,7 @@ import { track } from "@/lib/analytics";
 import { Dropdown, OptionItem, pillClass } from "@/app/Dropdown";
 import { SetSymbol } from "@/app/SetSymbol";
 import { BuyLink, BUY_BUTTON_CLASS } from "@/app/BuyLink";
+import { retailerLabel } from "@/lib/retailer-location";
 import { HeartIcon } from "@/app/HeartIcon";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
 import { getVariantTags, variantBadge, VARIANT_LABELS, VARIANT_ORDER, type VariantTag } from "@/lib/variant-utils";
@@ -43,6 +45,7 @@ interface Row {
   storeName: string;
   /** The marketplace seller holding the offer; null for a direct retailer. */
   sellerName: string | null;
+  sellerId: string | null;
   /** What the shopper is actually buying from: the seller when there is one. */
   displayName: string;
   priceAud: number;
@@ -192,6 +195,16 @@ export function PricesTable({
     for (const p of printings) for (const pr of p.prices) s.add(pr.sellerName ?? pr.storeName);
     return Array.from(s).sort();
   }, [printings]);
+  const storeLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const p of printings) for (const pr of p.prices) {
+      const name = pr.sellerName ?? pr.storeName;
+      const label = retailerLabel(name, pr.storeId, pr.sellerId);
+      const previous = labels.get(name);
+      labels.set(name, previous && previous !== label ? name : label);
+    }
+    return labels;
+  }, [printings]);
 
   const allSets = useMemo(() => {
     const s = new Map<string, string>(); // setName → releasedAt
@@ -243,6 +256,7 @@ export function PricesTable({
           storeId: price.storeId,
           storeName: price.storeName,
           sellerName: price.sellerName ?? null,
+          sellerId: price.sellerId ?? null,
           displayName,
           priceAud: parseFloat(price.priceAud),
           shippingAud: price.shippingAud ? parseFloat(price.shippingAud) : null,
@@ -373,7 +387,7 @@ export function PricesTable({
           >
             <div className="py-1 max-h-48 overflow-y-auto">
               {allStores.map((store) => (
-                <OptionItem key={store} type="check" label={store} checked={selectedStores.has(store)} onClick={() => toggleInSet(setSelectedStores, store)} />
+                <OptionItem key={store} type="check" label={storeLabels.get(store) ?? store} labelNode={<RetailerName label={storeLabels.get(store) ?? store} />} checked={selectedStores.has(store)} onClick={() => toggleInSet(setSelectedStores, store)} />
               ))}
             </div>
           </Dropdown>
@@ -439,7 +453,7 @@ export function PricesTable({
                   >
                     {/* Line 1: Store + Price */}
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-cream font-medium text-sm truncate">{row.displayName}</span>
+                      <span className="text-cream font-medium text-sm truncate">{<RetailerName label={retailerLabel(row.displayName, row.storeId, row.sellerId)} />}</span>
                       {row.sellerName && <span className="text-cream-dark text-[11px] truncate">via {row.storeName}</span>}
                       <span className="text-price font-semibold shrink-0 text-sm">
                         {fmtAUD(row.priceAud)}
@@ -541,7 +555,7 @@ export function PricesTable({
                           </div>
                         </td>
 
-                        <td className="px-3 py-2.5 text-cream font-medium">{row.displayName}
+                        <td className="px-3 py-2.5 text-cream font-medium">{<RetailerName label={retailerLabel(row.displayName, row.storeId, row.sellerId)} />}
                           {row.sellerName && <span className="block text-cream-dark text-[11px] font-normal">via {row.storeName}</span>}
                         </td>
 

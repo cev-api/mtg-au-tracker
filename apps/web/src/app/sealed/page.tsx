@@ -1,5 +1,6 @@
 import { SetSymbol } from "@/app/SetSymbol";
 import sql from "@/lib/db/client";
+import { retailerLabel } from "@/lib/retailer-location";
 import { sealedLabel, sealedSubtypeLabel } from "./labels";
 import { WishlistButton } from "./Wishlist";
 export const dynamic = "force-dynamic";
@@ -49,7 +50,7 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
       <select className={selectClass} name="set" defaultValue={set}><option value="">All sets</option>{sets.map((x) => <option key={x.set_code} value={x.set_code}>{x.set_name}</option>)}</select>
       <select className={selectClass} name="category" defaultValue={category}><option value="">All categories</option>{categories.map((c) => <option key={c.category} value={c.category}>{sealedLabel(c.category) ?? c.category}</option>)}</select>
       <select className={selectClass} name="subtype" defaultValue={subtype}><option value="">All subtypes</option>{subtypes.map((x) => <option key={x.subtype} value={x.subtype}>{sealedLabel(x.subtype) ?? x.subtype}</option>)}</select>
-      <select className={selectClass} name="store" defaultValue={store}><option value="">All retailers</option>{stores.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      <select className={selectClass} name="store" defaultValue={store}><option value="">All retailers</option>{stores.map((x) => <option key={x.id} value={x.id}>{retailerLabel(x.name, x.id)}</option>)}</select>
       <select className={selectClass} name="language" defaultValue={language}><option value="">Any language (including unknown)</option>{["English", "Japanese", "French", "German", "Spanish", "Italian", "Portuguese", "Korean", "Chinese"].map((x) => <option key={x} value={x}>{x} explicitly named</option>)}</select>
       <select className={selectClass} name="edition" defaultValue={edition}><option value="">All editions</option><option value="collectors">Collector&apos;s Edition</option><option value="gift">Gift Bundle</option></select>
       <select className={selectClass} name="available" defaultValue={available}><option value="1">Available</option><option value="0">All products</option></select>

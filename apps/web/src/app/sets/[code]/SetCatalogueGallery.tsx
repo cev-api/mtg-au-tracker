@@ -1,5 +1,7 @@
+import { RetailerName } from "@/app/RetailerName";
 import { CardImage } from "@/app/CardImage";
 import { CardMana } from "@/app/CardMana";
+import { retailerLabel } from "@/lib/retailer-location";
 import { SetSymbol } from "@/app/SetSymbol";
 import type { CardNames } from "@/lib/card-names";
 import type { SetCard } from "@/lib/set-catalog";
@@ -55,7 +57,7 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
               <div className="min-w-0">
                 {price !== null && <div className="text-sm font-semibold text-price tabular-nums">{fmtAUD(price)}</div>}
                 <a href={href} className="block break-words text-xs leading-tight text-cream-dim [overflow-wrap:anywhere] hover:text-accent-light">
-                  {price !== null && storeName ? storeName : filtered ? "Unavailable here" : "No in-stock listing"}
+                  {price !== null && storeName ? <RetailerName label={retailerLabel(storeName, wishlistItem?.storeId)} /> : filtered ? "Unavailable here" : "No in-stock listing"}
                 </a>
                 {otherStores > 0 && (
                   <div className="text-[10px] text-cream-dim/60">

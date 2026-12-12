@@ -35,6 +35,7 @@ export type SearchTile = {
   condition: string | null;
   url: string | null;
   store_id: string;
+  seller_id?: string | null;
   store_name: string;
   /** Other stores with a matching listing for this tile's group. Null in listings view. */
   other_stores: number | null;

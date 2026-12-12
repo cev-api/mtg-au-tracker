@@ -1,4 +1,5 @@
 "use client";
+import { RetailerName } from "@/app/RetailerName";
 
 import { Dropdown, OptionItem, pillClass } from "@/app/Dropdown";
 import { Sheet } from "@/app/Sheet";
@@ -9,6 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { SetFamily } from "@/lib/set-families";
 import type { StoreSummary } from "@/lib/store-shipping";
 import { MAX_STORES_CAP } from "@/lib/config";
+import { retailerLabel } from "@/lib/retailer-location";
 
 type Condition = SavedPrefs["conditions"][number];
 type OnChange = (patch: Partial<SavedPrefs>, pref: string) => void;
@@ -150,8 +152,7 @@ const SETS_NOTE = "Ticked sets, and their commander, promo and token sets, are n
 function usePrefsControls(prefs: SavedPrefs, stores: StoreSummary[], onChange: OnChange) {
   const chosen = new Set(prefs.conditions);
   const excluded = new Set(prefs.excludeStores);
-  // Per-item stores (eBay) last: a marketplace, not one shop.
-  const storeList = [...stores.filter((s) => !s.perItem), ...stores.filter((s) => s.perItem)];
+  const storeList = [...stores].sort((a, b) => a.name.localeCompare(b.name, "en-AU", { sensitivity: "base", numeric: true }));
   const unticked = storeList.filter((s) => excluded.has(s.id)).length;
   const available = Math.min(storeList.filter((s) => !s.perItem && !excluded.has(s.id)).length, MAX_STORES_CAP);
   const max = prefs.maxStores;
@@ -219,7 +220,7 @@ function StoreOptions({ c, scroll }: { c: Controls; scroll: boolean }) {
       </div>
       <div className={scroll ? "max-h-72 overflow-y-auto" : ""}>
         {c.storeList.map((s) => (
-          <OptionItem key={s.id} type="check" label={s.name} checked={!c.excluded.has(s.id)} onClick={() => c.toggleStore(s.id)} />
+          <OptionItem key={s.id} type="check" label={retailerLabel(s.name, s.id)} labelNode={<RetailerName label={retailerLabel(s.name, s.id)} />} checked={!c.excluded.has(s.id)} onClick={() => c.toggleStore(s.id)} />
         ))}
       </div>
     </>

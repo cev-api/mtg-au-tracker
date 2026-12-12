@@ -1,4 +1,5 @@
 "use client";
+import { RetailerName } from "@/app/RetailerName";
 
 import { BuyLink } from "@/app/BuyLink";
 import { SetSymbol } from "@/app/SetSymbol";
@@ -13,6 +14,7 @@ import { findWantedItem } from "@/lib/want-list-item";
 import { CardImage } from "@/app/CardImage";
 import { HeartIcon } from "@/app/HeartIcon";
 import { CardMana } from "@/app/CardMana";
+import { retailerLabel } from "@/lib/retailer-location";
 import type { ReactNode } from "react";
 
 /**
@@ -147,9 +149,9 @@ export function ListingTile({ tile, view, query, priority = false, children }: {
                   printingId={tile.printing_id}
                   className="inline-block py-1.5 sm:py-0 hover:text-accent transition-colors"
                 >
-                  {tile.store_name} ↗
+                  {<RetailerName label={retailerLabel(tile.store_name, tile.store_id, tile.seller_id)} />} ↗
                 </BuyLink>
-              ) : tile.store_name}
+              ) : <RetailerName label={retailerLabel(tile.store_name, tile.store_id, tile.seller_id)} />}
             </div>
             {tile.other_stores ? (
               <div className="text-[10px] text-cream-dim/60">

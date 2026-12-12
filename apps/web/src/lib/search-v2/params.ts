@@ -18,7 +18,7 @@ export const SEARCH_SORTS = ["price_asc", "price_desc", "name", "set"] as const;
 export type SearchSort = (typeof SEARCH_SORTS)[number];
 export const DEFAULT_SORT: SearchSort = "price_asc";
 
-export const FACET_KEYS = ["store", "set", "condition", "finish", "treatment", "language"] as const;
+export const FACET_KEYS = ["store", "location", "set", "condition", "finish", "treatment", "language"] as const;
 export type FacetKey = (typeof FACET_KEYS)[number];
 
 export type SearchFilters = Record<FacetKey, string[]>;
@@ -82,7 +82,7 @@ export const LAST_QUERY_COOKIE = "search_last_q";
  * Facets that carry across searches. Set is left out: it describes the card that was
  * searched, so carried into a different name it would mostly empty the results.
  */
-const STICKY_KEYS: FacetKey[] = ["store", "condition", "finish", "treatment"];
+const STICKY_KEYS: FacetKey[] = ["store", "location", "condition", "finish", "treatment"];
 const FILTER_PARAMS = [...FACET_KEYS, "min", "max", "stock"];
 
 type RawParams = Record<string, string | string[] | undefined>;
@@ -224,6 +224,7 @@ export function describeRefinement(prev: SearchState, next: SearchState): Search
 
 export const FACET_TITLES: Record<FacetKey, string> = {
   store: "Store",
+  location: "Store location",
   set: "Set",
   condition: "Condition",
   finish: "Finish",
