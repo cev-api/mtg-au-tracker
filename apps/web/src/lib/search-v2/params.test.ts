@@ -93,6 +93,16 @@ describe("price range", () => {
 
 });
 
+describe("store location", () => {
+  it("round trips, carries and clears state filters", () => {
+    const s = parseSearchParams({ q: "bolt", location: "QLD,NSW" });
+    expect(s.filters.location).toEqual(["QLD", "NSW"]);
+    expect(toQueryString(s)).toContain("location=QLD%2CNSW");
+    expect(stickyFilters(s)).toContain("location=QLD%2CNSW");
+    expect(clearFilters(s).filters.location).toEqual([]);
+  });
+});
+
 describe("treatment", () => {
   it("drops the default treatment from the URL", () => {
     expect(parseSearchParams({ treatment: "normal,borderless" }).filters.treatment).toEqual(["borderless"]);

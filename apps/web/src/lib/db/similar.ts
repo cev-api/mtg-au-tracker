@@ -169,7 +169,7 @@ export const findSimilar = derivedCache(
         c.id AS card_id, c.slug, c.name, p.id AS printing_id, p.flavor_name,
         p.set_code, p.set_name, p.collector_number, p.rarity, p.language, p.is_foil, p.finish, p.treatment,
         p.border_color, p.frame_effects, p.promo_types, p.image_uri, cl.price_aud::numeric AS price, cl.shipping_aud,
-        cl.condition, cl.url, cl.store_id, COALESCE(cl.seller_name, s.name) AS store_name,
+        cl.condition, cl.url, cl.store_id, cl.seller_id, COALESCE(cl.seller_name, s.name) AS store_name,
         NULL::int AS other_stores, NULL::numeric AS other_min
       FROM cards c JOIN printings p ON p.card_id = c.id
       JOIN card_listings cl ON cl.card_id = c.id AND cl.printing_id = p.id JOIN stores s ON s.id = cl.store_id

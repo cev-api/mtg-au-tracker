@@ -1,4 +1,6 @@
 import { sql } from "../db/client.js";
+import locations from "../retailer-locations.json";
+import { marketplaceSellers } from "../retailer-location.js";
 import { logger } from "../utils.js";
 import { MAX_SEARCH_OFFSET, SEARCH_MIN_QUERY_LENGTH, SEARCH_FUZZY_MIN_SIMILARITY } from "../config.js";
 import { DEFAULT_TREATMENT, FACET_KEYS, priceFilterApplies, type FacetKey, type SearchState, type SearchView } from "./params.js";
@@ -37,6 +39,7 @@ const SLOW_SEARCH_MS = 2000;
  */
 const FACET_COLUMNS: Record<FacetKey, { value: string; label: string; omit?: string }> = {
   store: { value: "store_id", label: "store_name" },
+  location: { value: "store_location", label: "store_location" },
   set: { value: "set_code", label: "set_name" },
   condition: { value: "condition_key", label: "condition_key" },
   finish: { value: "finish", label: "finish" },
@@ -131,11 +134,20 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
   // count(*) in listings view: each listing is its own tile, so DISTINCT is wasted work.
   const tileCount = state.view === "listings" ? sql`count(*)` : sql`count(DISTINCT ${groupKey})`;
 
+  const stateConditions = ["ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"].map((state) => {
+    const ids = locations.filter((location) => location.state === state).map((location) => location.id);
+    const sellers = Object.entries(marketplaceSellers).filter(([, id]) => ids.includes(id)).map(([id]) => id);
+    return sql`WHEN (sp.store_id <> 'game_locker' AND sp.store_id <> 'ebay_au' AND sp.store_id = ANY(${ids}))
+      OR (sp.store_id = 'game_locker' AND sp.seller_id::text = ANY(${sellers})) THEN ${state}`;
+  });
+  const stateCase = stateConditions.reduce((acc, item) => sql`${acc} ${item}`, sql``);
+
   const facetQueries = FACET_KEYS.map((k) => sql`
     SELECT ${k}::text AS facet, ${sql(FACET_COLUMNS[k].value)}::text AS value,
            max(${sql(FACET_COLUMNS[k].label)})::text AS label, ${tileCount}::int AS count
     FROM listings
     WHERE ${filterPredicate(state, k)}
+      ${k === "location" ? sql`AND store_location IS NOT NULL` : sql``}
       ${FACET_COLUMNS[k].omit ? sql`AND ${sql(FACET_COLUMNS[k].value)} <> ${FACET_COLUMNS[k].omit}` : sql``}
     GROUP BY 2
   `);
@@ -196,6 +208,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
         p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
         sp.in_stock, sp.scraped_at, sp.price_aud::numeric AS price, sp.shipping_aud, sp.condition, sp.url,
         sp.store_id, sp.seller_id, sp.seller_name, sp.retailer_key,
+        CASE ${stateCase} ELSE NULL END AS store_location,
         -- A marketplace seller is the shop a buyer deals with, so it is the label;
         -- the marketplace is named as provenance rather than as the retailer.
         CASE WHEN sp.seller_name IS NOT NULL
@@ -257,7 +270,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
           'in_stock', in_stock, 'scraped_at', scraped_at, 'language', language, 'finish', finish, 'treatment', treatment, 'border_color', border_color,
           'frame_effects', frame_effects, 'promo_types', promo_types, 'image_uri', image_uri, 'price', price,
           'shipping_aud', shipping_aud, 'condition', condition,
-          'url', url, 'store_id', store_id, 'store_name', store_name,
+          'url', url, 'store_id', store_id, 'seller_id', seller_id, 'store_name', store_name,
           'other_stores', other_stores, 'other_min', other_min
         ) ORDER BY ord) FROM tiles) AS tiles,
       (SELECT json_agg(f ORDER BY f.facet, f.count DESC, f.label) FROM (${facetUnion}) f) AS facets,

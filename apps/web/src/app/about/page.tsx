@@ -1,6 +1,8 @@
+import { RetailerName } from "@/app/RetailerName";
 import type { Metadata } from "next";
 import { getStores } from "@/lib/db";
 import { applyAffiliateParams, getAffiliateConfig } from "@/lib/affiliate";
+import { retailerLabel } from "@/lib/retailer-location";
 
 export const metadata: Metadata = {
   title: "About — Scrymarket",
@@ -100,7 +102,7 @@ export default async function AboutPage() {
                   className="rounded object-contain w-10 h-10"
                 />
                 <span className="text-xs text-cream-dim group-hover:text-cream transition-colors leading-tight">
-                  {store.name}
+                  {<RetailerName label={retailerLabel(store.name, store.id)} />}
                 </span>
               </a>
             );

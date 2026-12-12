@@ -1,4 +1,8 @@
 "use client";
+import { RetailerName } from "@/app/RetailerName";
+import { retailerLabel } from "@/lib/retailer-location";
+import { StoreIcon } from "@/app/sealed/StoreIcon";
+import { SetSymbol } from "@/app/SetSymbol";
 
 import { useState } from "react";
 import { OptionItem, pillClass } from "@/app/Dropdown";
@@ -11,13 +15,13 @@ import { useSearchNav } from "./SearchNav";
 import { FILTER_CLEAR_CLASS, FilterGroup, selectionSummary } from "@/app/FilterGroup";
 
 /** Group order in the sidebar — most-used first. */
-const GROUP_ORDER: FacetKey[] = ["store", "set", "condition", "finish", "treatment", "language"];
+const GROUP_ORDER: FacetKey[] = ["store", "location", "set", "condition", "finish", "treatment", "language"];
 
 /**
- * Enum facets read best in their natural order; the rest (stores, sets) sort by
- * count as the query returns them.
+ * Enum facets read best in their natural order; stores sort alphabetically.
  */
 const FIXED_ORDER: Partial<Record<FacetKey, string[]>> = {
+  location: ["ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"],
   condition: ["NM", "LP", "MP", "HP", "DMG", "unknown"],
   finish: ["nonfoil", "foil", "etched"],
   treatment: ["borderless", "showcase", "extendedart", "retro", "fullart", "serialized"],
@@ -41,6 +45,8 @@ function orderedOptions(key: FacetKey, options: FacetCount[], selected: string[]
     .filter((v) => !options.some((o) => o.value === v))
     .map((value) => ({ value, label: value, count: 0 }));
   const all = [...options, ...missing];
+
+  if (key === "store") return all.sort((a, b) => a.label.localeCompare(b.label, "en-AU", { sensitivity: "base", numeric: true }) || a.value.localeCompare(b.value));
 
   const order = FIXED_ORDER[key];
   if (!order) return [...all].sort((a, b) => Number(pinned.includes(b.value)) - Number(pinned.includes(a.value)));
@@ -122,7 +128,9 @@ function FacetGroup({ facetKey, options, folded }: { facetKey: FacetKey; options
         facetValueLabel(facetKey, o.value, o.label).toLowerCase().includes(needle) ||
         o.value.toLowerCase().includes(needle))
     : all;
-  const visible = needle || expanded ? matches : matches.slice(0, COLLAPSED_LIMIT);
+  const visible = needle || expanded ? matches : facetKey === "store"
+    ? matches.filter((o, index) => index < COLLAPSED_LIMIT || selected.includes(o.value))
+    : matches.slice(0, COLLAPSED_LIMIT);
 
   return (
     <FilterGroup
@@ -149,7 +157,12 @@ function FacetGroup({ facetKey, options, folded }: { facetKey: FacetKey; options
             <OptionItem
               key={o.value}
               type="check"
-              label={facetValueLabel(facetKey, o.value, o.label)}
+              label={facetKey === "store" ? retailerLabel(o.label, o.value) : facetValueLabel(facetKey, o.value, o.label)}
+              labelNode={facetKey === "store" ? (
+                <span className="flex min-w-0 items-center gap-2"><StoreIcon storeId={o.value} name={o.label} size={16} /><span><RetailerName label={retailerLabel(o.label, o.value)} /></span></span>
+              ) : facetKey === "set" ? (
+                <span className="flex min-w-0 items-center gap-2"><SetSymbol setCode={o.value} setName={o.label} rarity="common" size={16} /><span>{facetValueLabel(facetKey, o.value, o.label)}</span></span>
+              ) : undefined}
               checked={selected.includes(o.value)}
               onClick={() => navigate(toggleFilter(state, facetKey, o.value))}
               trailing={<span className="text-xs tabular-nums text-cream-dim/50">{o.count.toLocaleString()}</span>}
@@ -160,9 +173,9 @@ function FacetGroup({ facetKey, options, folded }: { facetKey: FacetKey; options
             <p className="px-3 py-1 text-xs text-cream-dim/50">No matches</p>
           )}
 
-          {!needle && all.length > COLLAPSED_LIMIT && (
+          {!needle && all.length > COLLAPSED_LIMIT && (expanded || visible.length < all.length) && (
             <button onClick={() => setExpanded(!expanded)} className="px-3 pt-1 text-xs text-accent-light hover:text-cream transition-colors">
-              {expanded ? "Show less" : `Show ${all.length - COLLAPSED_LIMIT} more`}
+              {expanded ? "Show less" : `Show ${all.length - visible.length} more`}
             </button>
           )}
     </FilterGroup>

@@ -1,4 +1,5 @@
 "use client";
+import { RetailerName } from "@/app/RetailerName";
 
 import { useState } from "react";
 import { BuyLink, BUY_BUTTON_CLASS } from "@/app/BuyLink";
@@ -15,6 +16,7 @@ import { useCardHover } from "@/app/CardPreview";
 import { PrintingPicker } from "./PrintingPicker";
 import { CardMana } from "@/app/CardMana";
 import type { PrintingDetail } from "./usePrintingNames";
+import { retailerLabel } from "@/lib/retailer-location";
 
 /** What the last optimise changed about a card, as small warning chips. */
 function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags }) {
@@ -151,7 +153,7 @@ export function StoreSection({
           collapsed ? "rounded-lg" : "rounded-t-lg border-b border-subtle"
         }`}
       >
-        <h3 className="font-semibold text-cream">{store.storeName}</h3>
+        <h3 className="font-semibold text-cream">{<RetailerName label={retailerLabel(store.storeName, store.storeId)} />}</h3>
         <span className="shrink-0 text-sm text-cream-dim">
           {plural(copies, "card")}
           {" · "}<span className="font-semibold text-price">{store.postageUnknown ? "≥" : store.estimated ? "~" : ""}{store.storeId ? fmtCents(store.subtotalCents + store.postageCents) : "Unpriced"}</span>

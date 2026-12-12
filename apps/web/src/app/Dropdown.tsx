@@ -137,8 +137,10 @@ export function OptionItem({
   onClick,
   type = "radio",
   trailing,
+  labelNode,
 }: {
   label: string;
+  labelNode?: ReactNode;
   checked: boolean;
   onClick: () => void;
   type?: "radio" | "check";
@@ -158,7 +160,7 @@ export function OptionItem({
           checked ? "border-accent bg-accent" : "border-subtle"
         }`}
       />
-      <span className="flex-1">{label}</span>
+      <span className="flex-1">{labelNode ?? label}</span>
       {trailing}
     </button>
   );

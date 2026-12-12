@@ -1,3 +1,4 @@
+import { RetailerName } from "@/app/RetailerName";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AffiliateDisclosure } from "@/app/AffiliateDisclosure";
@@ -7,6 +8,7 @@ import { CatalogueWishlistButton } from "./CatalogueWishlistButton";
 import { BuyLink } from "@/app/BuyLink";
 import { CardPreviewProvider } from "@/app/CardPreview";
 import { ColorSymbols } from "@/app/ColorSymbols";
+import { retailerLabel } from "@/lib/retailer-location";
 import { SetSymbol } from "@/app/SetSymbol";
 import { EBAY_STORE_ID } from "@/lib/affiliate";
 import { getSetCatalogueFinishes, getSetCardOffers, getSetCatalog, getSetChecklist, getSetMarket } from "@/lib/set-catalog";
@@ -107,7 +109,7 @@ export default async function SetPage({
     verified && store.inStock === total && store.id !== EBAY_STORE_ID;
   const complete = stores.filter(fullSet);
   const fullOnly = verified && query.coverage === "full";
-  const visibleStores = fullOnly ? complete : stores;
+  const visibleStores = [...(fullOnly ? complete : stores)].sort((a, b) => a.name.localeCompare(b.name, "en-AU", { sensitivity: "base", numeric: true }));
   const selectedStore = visibleStores.find((store) => store.id === query.store);
   const storeId = selectedStore?.id ?? null;
   const finishes = await getSetCatalogueFinishes(set.code, matches.map((card) => card.collectorNumber), storeId);
@@ -230,7 +232,7 @@ export default async function SetPage({
                     className={`block h-full rounded-md border px-3 py-2 transition-colors ${selected
                       ? "border-accent bg-accent/10" : "border-subtle bg-muted/40 hover:border-accent-border"}`}>
                     <span className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 text-sm font-medium text-cream">{store.name}</span>
+                      <span className="min-w-0 text-sm font-medium text-cream">{<RetailerName label={retailerLabel(store.name, store.id)} />}</span>
                       <span className="shrink-0 text-xs text-accent-light tabular-nums">{store.inStock.toLocaleString()} / {total.toLocaleString()}</span>
                     </span>
                     <span className="mt-1.5 flex items-center gap-2">
@@ -338,9 +340,9 @@ export default async function SetPage({
                                   {offer.url ? (
                                     <BuyLink href={offer.url} card={names.primary} price={price} source="set-browser"
                                       storeId={offer.storeId} printingId={offer.printingId} className="hover:text-accent-light">
-                                      {offer.storeName} ↗
+                                      {<RetailerName label={retailerLabel(offer.storeName ?? "", offer.storeId)} />} ↗
                                     </BuyLink>
-                                  ) : offer.storeName}
+                                  ) : <RetailerName label={retailerLabel(offer.storeName ?? "", offer.storeId)} />}
                                 </span>
                                 {offer.otherStores > 0 && (
                                   <span className="block text-[10px] text-cream-dim/60">
