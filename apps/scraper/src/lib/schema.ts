@@ -39,6 +39,16 @@ import { sql } from "drizzle-orm";
 // (printing_id, store_id, price_type, recorded_at).
 
 // ─── Sets ─────────────────────────────────────────────────────────────────────
+export const australianHighlanderSnapshot = pgTable("australian_highlander_snapshot", {
+  id: integer("id").primaryKey(),
+  points: jsonb("points").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  sourceDate: date("source_date").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  matched: integer("matched").notNull(),
+  unmatched: jsonb("unmatched").notNull().default([]),
+});
+
 // One row per Scryfall set, populated by the Sets API during bulk import.
 // parent_set_code links child releases (Commander decks, Secret Lairs, promos)
 // back to their parent expansion. NULL = root set.

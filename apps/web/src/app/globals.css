@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+.legality-legal { color: #a8e4b3; background: #26944825; }
+.legality-banned { color: #ffb4b4; background: #d42d2d25; }
+.legality-restricted { color: #aacdff; background: #3976cf25; }
+html[data-theme="light"] .legality-legal { color: #155d2b; }
+html[data-theme="light"] .legality-banned { color: #982727; }
+html[data-theme="light"] .legality-restricted { color: #1b4f95; }
+.legality-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; }
+.legality-dot-legal { color: #39a657; }
+.legality-dot-banned { color: #dc5656; }
+.legality-dot-restricted { color: #5d93e4; }
+.legality-dot-not_legal { color: #888; }
+.legality-dot-unknown { border: 1px solid currentColor; background: transparent; }
+
 @font-face {
   font-family: "Planewalker";
   src: url("/fonts/Planewalker.ttf") format("truetype");

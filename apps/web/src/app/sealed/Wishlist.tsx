@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { HeartIcon } from "@/app/HeartIcon";
 
 const KEY = "scrymarket-sealed-wishlist-v1";
 type Item = { id: string; name: string; quantity: number; savedPrice?: number | null };
@@ -13,10 +14,11 @@ function useItems() {
   useEffect(() => { const update = () => setItems(read()); update(); window.addEventListener("sealed-wishlist-change", update); window.addEventListener("storage", update); return () => { window.removeEventListener("sealed-wishlist-change", update); window.removeEventListener("storage", update); }; }, []);
   return items;
 }
-export function WishlistButton({ id, name, price }: { id: string; name: string; price?: number | null }) {
+export function WishlistButton({ id, name, price, detail = false }: { id: string; name: string; price?: number | null; detail?: boolean }) {
   const items = useItems();
   const selected = items.some((x) => x.id === id);
-  return <button type="button" aria-label={`${selected ? "Remove from" : "Add to"} sealed wishlist`} className="rounded border border-subtle px-2 py-1" onClick={() => { const current = read(); save(current.some((x) => x.id === id) ? current.filter((x) => x.id !== id) : [...current, { id, name, quantity: 1, savedPrice: price ?? null }]); }}>{selected ? "♥" : "♡"}</button>;
+  const label = `${selected ? "Remove from" : "Add to"} Sealed Want List`;
+  return <button type="button" aria-label={label} title={label} aria-pressed={selected} className={detail ? "w-11 h-11 shrink-0 rounded-full border border-subtle bg-surface text-cream shadow-lg flex items-center justify-center hover:text-price focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" : "rounded border border-subtle px-2 py-1"} onClick={() => { const current = read(); save(current.some((x) => x.id === id) ? current.filter((x) => x.id !== id) : [...current, { id, name, quantity: 1, savedPrice: price ?? null }]); }}><HeartIcon filled={selected} size={detail ? 24 : 18} /></button>;
 }
 export function WishlistView() {
   const items = useItems();
@@ -32,7 +34,7 @@ export function WishlistView() {
     return () => controller.abort();
   }, [ids]);
   const subtotal = items.reduce((sum, item) => sum + (Number(prices[item.id]?.cheapest) || 0) * item.quantity, 0);
-  return <div className="space-y-3">{items.length === 0 ? <p>Your sealed wishlist is empty.</p> : items.map((item) => {
+  return <div className="space-y-3">{items.length === 0 ? <p>Your Sealed Want List is empty.</p> : items.map((item) => {
     const row = prices[item.id];
     const current = row?.cheapest == null ? null : Number(row.cheapest);
     const baseline = typeof item.savedPrice === "number" && Number.isFinite(item.savedPrice) ? item.savedPrice : null;

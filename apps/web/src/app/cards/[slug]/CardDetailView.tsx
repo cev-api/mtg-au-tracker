@@ -19,6 +19,7 @@ import { cardNames } from "@/lib/card-names";
 import { defaultPrinting as pickDefaultPrinting } from "@/lib/card-image";
 import { pillClass } from "@/app/Dropdown";
 import { PrintingPriceHistory } from "./PrintingPriceHistory";
+import { FormatLegality } from "./FormatLegality";
 import { variantBadgeWithFoil, VARIANT_LABELS } from "@/lib/variant-utils";
 
 type CardParams = { printing: string | null };
@@ -204,6 +205,7 @@ export function CardDetailView({
                 {` · #${displayPrinting.collectorNumber} · ${variantBadgeWithFoil(displayPrinting) ?? "Standard"}`}
               </p>
             )}
+            <FormatLegality legalities={card.legalities} highlanderPoints={card.highlander_points} highlanderUpdatedAt={card.highlander_updated_at} />
           </div>
 
           <div className="flex flex-wrap w-full shrink-0 items-center gap-3 sm:w-auto sm:flex-col sm:items-end sm:self-start">

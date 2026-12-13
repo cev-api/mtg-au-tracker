@@ -10,6 +10,7 @@ import { CardPreviewProvider } from "@/app/CardPreview";
 import { ColorSymbols } from "@/app/ColorSymbols";
 import { retailerLabel } from "@/lib/retailer-location";
 import { SetSymbol } from "@/app/SetSymbol";
+import { CardImage } from "@/app/CardImage";
 import { EBAY_STORE_ID } from "@/lib/affiliate";
 import { getSetCatalogueFinishes, getSetCardOffers, getSetCatalog, getSetChecklist, getSetMarket } from "@/lib/set-catalog";
 import { coveragePercent, DEFAULT_GALLERY_DENSITY, filterCatalogue, GALLERY_DENSITIES, summarizeSetMarket, type GalleryDensity } from "@/lib/set-catalogue-view";
@@ -317,7 +318,9 @@ export default async function SetPage({
                       {entries.map(({ card, entryKey, offer, names, href: link, price, imageUri, wishlistItem }) => (
                         <tr key={entryKey} className="hover:bg-muted/40 focus-within:bg-muted/40">
                           <td className="px-3 py-2">
-                            <ChecklistCardName href={link} name={names.primary}
+                            <div className="flex items-start gap-2">
+                              <a href={link} aria-label={`View ${names.primary}`} className="shrink-0">{imageUri ? <CardImage uri={imageUri} alt="" sizes="36px" className="h-[50px] w-9 rounded object-cover" /> : <span className="block h-[50px] w-9 rounded bg-muted" />}</a>
+                              <div className="min-w-0"><ChecklistCardName href={link} name={names.primary}
                               secondaryName={names.secondary}
                               collectorNumber={card.collectorNumber} imageUri={imageUri} manaCost={card.manaCost} />
                             {wishlistItem && <span className="mt-1 block text-xs text-accent-light">{variantBadgeWithFoil(wishlistItem) ?? VARIANT_LABELS.standard}</span>}
@@ -325,6 +328,8 @@ export default async function SetPage({
                               <CardRarity code={set.code} setName={set.name} rarity={card.rarity} />
                               <CardColours colours={card.colours} />
                               <span className="basis-full">{card.typeLine}</span>
+                            </div>
+                              </div>
                             </div>
                           </td>
                           <td className="hidden px-3 py-2 text-xs text-cream-dim md:table-cell">

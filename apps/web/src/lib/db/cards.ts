@@ -54,6 +54,9 @@ export type CardRow = {
   type_line: string;
   oracle_text: string | null;
   colors: string[];
+  legalities: Record<string, string>;
+  highlander_points: { points: number; companionOnly: boolean } | null;
+  highlander_updated_at: string | null;
 };
 
 export type PrintingRow = {
@@ -290,9 +293,10 @@ export async function getCardTrend(cardId: string): Promise<"up" | "down" | "neu
 
 export async function getCard(slug: string): Promise<CardRow | null> {
   const rows = await sql<CardRow[]>`
-    SELECT id, slug, name, mana_cost, type_line, oracle_text, colors
-    FROM cards
-    WHERE slug = ${slug} OR id = ${slug}
+    SELECT c.id, c.slug, c.name, c.mana_cost, c.type_line, c.oracle_text, c.colors, c.legalities,
+      h.points -> c.id AS highlander_points, h.updated_at::text AS highlander_updated_at
+    FROM cards c LEFT JOIN australian_highlander_snapshot h ON h.id = 1
+    WHERE c.slug = ${slug} OR c.id = ${slug}
   `;
   return rows[0] ?? null;
 }
@@ -368,15 +372,16 @@ export async function getAvailableCardCount(): Promise<number> {
 // Both hero components share this query. Cache the inventory scan across visits
 // and deduplicate it within a render; published scrape changes appear within five minutes.
 export const getAvailableInventory = cache(unstable_cache(async () => {
-  const [row] = await sql<{ offer_count: number; retailer_count: number }[]>`
-    SELECT COUNT(*)::int AS offer_count,
-           COUNT(DISTINCT l.retailer_key)::int AS retailer_count
-    FROM card_listings l
-    JOIN stores s ON s.id = l.store_id
-    WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
-      AND s.scraper_enabled
-  `;
-  return { offerCount: row?.offer_count ?? 0, retailerCount: row?.retailer_count ?? 0 };
+  const [[row], [recorded]] = await Promise.all([
+    sql<{ offer_count: number; retailer_count: number }[]>`
+      SELECT COUNT(*)::int AS offer_count, COUNT(DISTINCT l.retailer_key)::int AS retailer_count
+      FROM card_listings l JOIN stores s ON s.id = l.store_id
+      WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
+        AND s.scraper_enabled
+    `,
+    sql<{ count: number }[]>`SELECT COUNT(*)::int AS count FROM card_listings WHERE in_stock`,
+  ]);
+  return { offerCount: row?.offer_count ?? 0, retailerCount: row?.retailer_count ?? 0, recordedInStockCount: recorded?.count ?? 0 };
 }, ["available-inventory"], { revalidate: 300 }));
 
 export async function getCardSlugsForSitemap(): Promise<{ slug: string; updated_at: Date }[]> {
