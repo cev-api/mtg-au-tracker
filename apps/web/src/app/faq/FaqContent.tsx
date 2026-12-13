@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { EmailButton } from "@/app/contact/EmailButton";
 
 type FaqItem = { q: string; a: React.ReactNode };
 
@@ -73,7 +74,7 @@ const faqs: FaqItem[] = [
         >
           Scryfall
         </a>
-        , EDHREC, or most MTG sites, you can drag a card image directly onto any Scrymarket page
+        , EDHREC, or most MTG sites, you can drag a card image directly onto any MTGMarket page
         and it will automatically search for that card. The card name is read from the image and
         you&apos;re taken straight to the results.
       </>
@@ -81,13 +82,13 @@ const faqs: FaqItem[] = [
   },
   {
     q: "How often are prices updated?",
-    a: "Store prices and eBay data are refreshed once daily, early morning AEST. The Scryfall card database is also refreshed daily to pick up newly released cards and printings.",
+    a: "Prices are refreshed on a schedule, though timing varies by source and a store may be delayed or unavailable. Check the retailer for the current price and stock before purchasing.",
   },
   {
     q: "Which stores are tracked?",
     a: (
       <>
-        Over 30 Australian retailers plus eBay AU — see the full list on the{" "}
+        See the current number of enabled retailers and the full list on the{" "}
         <a href="/about" className="text-accent hover:underline">About page</a>.
         If a store you buy from isn&apos;t listed,{" "}
         <a href="/contact" className="text-accent hover:underline">let me know</a> and
@@ -115,10 +116,10 @@ const faqs: FaqItem[] = [
     a: "Card data comes from Scryfall's daily bulk export. Very recently released cards may not appear until the next daily refresh. Tokens, digital-only cards, and promo emblems are intentionally excluded.",
   },
   {
-    q: "Does Scrymarket make money from these links?",
+    q: "Does MTGMarket make money from these links?",
     a: (
       <>
-        A little, from eBay only. Scrymarket is a participant in the eBay Partner Network, so
+        A little, from eBay only. MTGMarket is a participant in the eBay Partner Network, so
         links to eBay listings are affiliate links and I may earn a commission on qualifying
         purchases — at no extra cost to you. Links to the Australian retailers are plain links
         and earn nothing. Either way it has no bearing on which prices are shown or how
@@ -137,6 +138,14 @@ const faqs: FaqItem[] = [
     ),
   },
   {
+    q: "What is MTGMarket?",
+    a: <>MTGMarket is a fork of <a href="https://github.com/luperr/mtg-au-tracker" className="text-accent hover:underline">Scrymarket</a>, developed to add improvements, features and stores. A love of Star Trek and its arrival in Magic: The Gathering inspired the project.</>,
+  },
+  {
+    q: "Will MTGMarket cover other trading card games?",
+    a: "Possibly! Pokémon and other trading card games may be added in the future, but there is no confirmed release date.",
+  },
+  {
     q: "Is there an account or login required?",
     a: "No. The Want List is saved in your browser's local storage — no account needed. That said, it means your list won't carry over between devices.",
   },
@@ -144,9 +153,8 @@ const faqs: FaqItem[] = [
     q: "I found a bug or wrong price. How do I report it?",
     a: (
       <>
-        <a href="/contact" className="text-accent hover:underline">Contact page</a> — there&apos;s
-        a specific form for wrong prices that lets you pick the card and store. Takes about
-        30 seconds.
+        <EmailButton variant="link" label="Email us" />. For a wrong price, please include the
+        card, printing, store and a link if possible.
       </>
     ),
   },

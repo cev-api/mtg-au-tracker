@@ -9,6 +9,8 @@ export type NavLink = {
   label: string;
   /** The footer's, where space is short. Defaults to `label`. */
   shortLabel?: string;
+  /** `false` keeps the page out of the phone menu while leaving it in the footer. Defaults to shown. */
+  menu?: boolean;
 };
 
 /** Menu only — the header already covers these on desktop. */
@@ -17,13 +19,13 @@ export const APP_PAGES: NavLink[] = [
   { href: "/sealed", label: "Sealed" },
   { href: "/sets", label: "Browse Sets" },
   { href: "/stats", label: "Stats" },
-  { href: "/want-list", label: "Want list" },
+  { href: "/want-list", label: "Want List" },
 ];
 
 /** In the menu, and in the footer from sm up. */
 export const INFO_PAGES: NavLink[] = [
-  { href: "/changelog", label: "What's new", shortLabel: "Changelog" },
-  { href: "/about", label: "About & stores", shortLabel: "About" },
+  { href: "https://github.com/cev-api/mtg-au-tracker/commits", label: "What's new", shortLabel: "Changelog", menu: false },
+  { href: "/about", label: "About" },
   { href: "/faq", label: "FAQ" },
   { href: "/contact", label: "Contact" },
 ];

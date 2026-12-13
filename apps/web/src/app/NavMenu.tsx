@@ -7,13 +7,13 @@ import { ThemeToggle } from "./ThemeToggle";
 import { useWantList } from "./WantListContext";
 import { APP_PAGES, INFO_PAGES, LEGAL_PAGES } from "@/lib/nav";
 
-const PAGES = [...APP_PAGES, ...INFO_PAGES];
+const PAGES = [...APP_PAGES, ...INFO_PAGES].filter((page) => page.menu !== false);
 
 /**
  * The phone menu: below sm every page except search and the want list used to be reachable
  * only from the footer. Desktop keeps its header as it was and gets no ☰.
  *
- * `extra` is rendered at the bottom of the sheet — the layout passes the Buy Me a Coffee link,
+ * `extra` is rendered at the bottom of the sheet — the layout passes the Patreon link,
  * a server component, through it.
  */
 export function NavMenu({ extra }: { extra?: React.ReactNode }) {
@@ -27,9 +27,10 @@ export function NavMenu({ extra }: { extra?: React.ReactNode }) {
         onClick={() => setOpen(true)}
         aria-label="Open menu"
         aria-expanded={open}
-        className="sm:hidden -ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl text-cream-dim active:bg-muted"
+        className="sm:hidden -ml-2 inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-subtle bg-muted px-2.5 text-sm font-medium text-cream transition-colors hover:border-accent-border hover:text-accent active:border-accent-border active:text-accent"
       >
-        ☰
+        <span aria-hidden className="text-lg leading-none">☰</span>
+        <span className="hidden min-[380px]:inline">Menu</span>
       </button>
       <Sheet open={open} onClose={() => setOpen(false)} side="left" title="Menu" className="sm:hidden">
         <nav aria-label="Main">

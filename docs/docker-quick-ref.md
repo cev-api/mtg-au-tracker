@@ -1,4 +1,4 @@
-# Scrymarket — Ops Reference
+# MTGMarket — Ops Reference
 
 ## Starting services
 

@@ -78,7 +78,7 @@ function CatalogueViewToggle({ view, listHref, galleryHref }: { view: CatalogueV
 export async function generateMetadata({ params }: Route): Promise<Metadata> {
   const { code } = await params;
   const set = (await getSetCatalog()).find((entry) => entry.code === code.toLowerCase());
-  return { title: set ? `${set.name} set listings — Scrymarket` : "Browse Sets — Scrymarket" };
+  return { title: set ? `${set.name} set listings — MTGMarket` : "Browse Sets — MTGMarket" };
 }
 
 export default async function SetPage({

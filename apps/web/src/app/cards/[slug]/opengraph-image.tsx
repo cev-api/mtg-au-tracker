@@ -92,7 +92,7 @@ export default async function CardOgImage({
             }}
           />
 
-          {/* Scrymarket label */}
+          {/* MTGMarket label */}
           <div
             style={{
               display: "flex",
@@ -103,7 +103,7 @@ export default async function CardOgImage({
               marginBottom: 20,
             }}
           >
-            SCRYMARKET · AU Price Tracker
+            MTGMARKET · AU Price Tracker
           </div>
 
           {/* Card name */}

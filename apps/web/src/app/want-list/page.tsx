@@ -9,7 +9,7 @@ import { getEnabledStores, getStoreShippingRates } from "@/lib/store-shipping";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Want List — Scrymarket",
+  title: "Want List — MTGMarket",
   description: "Your MTG card want list, and the cheapest way to buy it across Australian stores",
 };
 

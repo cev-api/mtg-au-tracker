@@ -4,7 +4,7 @@ import { ListingTile, UnlistedTile } from "@/app/search-v2/ListingTile";
 import { ManaText } from "@/app/ManaText";
 import type { SimilarityMode } from "@mtg-au/shared";
 
-export const metadata = { title: "Find Similar | Scrymarket" };
+export const metadata = { title: "Find Similar | MTGMarket" };
 const modes: [SimilarityMode, string][] = [
   ["all", "All similar cards"],
   ["closest", "Closest mechanical matches"],

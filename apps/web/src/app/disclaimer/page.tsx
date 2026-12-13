@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Disclaimer — Scrymarket",
-  description: "Price data disclaimer and limitations of Scrymarket.",
+  title: "Disclaimer — MTGMarket",
+  description: "Price data disclaimer and limitations of MTGMarket.",
 };
 
 export default function DisclaimerPage() {
@@ -16,9 +16,9 @@ export default function DisclaimerPage() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">Prices are informational only</h2>
         <p className="text-cream-dim leading-relaxed">
-          All prices displayed on Scrymarket are collected from publicly accessible sources and
+          All prices displayed on MTGMarket are collected from publicly accessible sources and
           are provided for informational comparison purposes only. Prices may be outdated,
-          incomplete, or inaccurate. Scrymarket makes no guarantee that any price shown reflects
+          incomplete, or inaccurate. MTGMarket makes no guarantee that any price shown reflects
           the actual current price at a store or on eBay at the time you are reading it.
         </p>
         <p className="text-cream-dim leading-relaxed">
@@ -30,7 +30,7 @@ export default function DisclaimerPage() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">No affiliation with retailers or WotC</h2>
         <p className="text-cream-dim leading-relaxed">
-          Scrymarket is an independent, unofficial tool. It is not affiliated with, endorsed by,
+          MTGMarket is an independent, unofficial tool. It is not affiliated with, endorsed by,
           or in any way connected to Wizards of the Coast LLC, any Australian MTG retailer, or
           eBay Inc. All trademarks remain the property of their respective owners. Participation
           in the eBay Partner Network (see below) is a commercial referral arrangement only and
@@ -41,8 +41,8 @@ export default function DisclaimerPage() {
       <section className="space-y-3">
         <h2 id="affiliate-links" className="text-xl font-semibold text-cream scroll-mt-20">Affiliate links</h2>
         <p className="text-cream-dim leading-relaxed">
-          Scrymarket is a participant in the eBay Partner Network. Links to eBay listings are
-          affiliate links, and Scrymarket may earn a commission on qualifying purchases made
+          MTGMarket is a participant in the eBay Partner Network. Links to eBay listings are
+          affiliate links, and MTGMarket may earn a commission on qualifying purchases made
           through them, at no additional cost to you. Links to Australian retailers are not
           affiliate links.
         </p>
@@ -56,7 +56,7 @@ export default function DisclaimerPage() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">No purchase facilitation</h2>
         <p className="text-cream-dim leading-relaxed">
-          Scrymarket does not sell cards, process payments, or act as an intermediary in any
+          MTGMarket does not sell cards, process payments, or act as an intermediary in any
           transaction. Links to store product pages are provided as a convenience only. Any
           purchase you make is solely between you and the relevant retailer or eBay seller.
         </p>
@@ -65,7 +65,7 @@ export default function DisclaimerPage() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">Limitation of liability</h2>
         <p className="text-cream-dim leading-relaxed">
-          To the fullest extent permitted by law, Scrymarket and its operators accept no
+          To the fullest extent permitted by law, MTGMarket and its operators accept no
           liability for any loss or damage arising from reliance on price data displayed on this
           site. Use of this site is at your own risk.
         </p>

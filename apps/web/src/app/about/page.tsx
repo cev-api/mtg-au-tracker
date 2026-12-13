@@ -1,75 +1,39 @@
 import { RetailerName } from "@/app/RetailerName";
 import type { Metadata } from "next";
-import { getStores } from "@/lib/db";
+import { getStores, getAvailableInventory } from "@/lib/db";
 import { applyAffiliateParams, getAffiliateConfig } from "@/lib/affiliate";
 import { retailerLabel } from "@/lib/retailer-location";
 
 export const metadata: Metadata = {
-  title: "About — Scrymarket",
-  description: "What Scrymarket is, how it works, and who built it.",
+  title: "About — MTGMarket",
+  description: "What MTGMarket is, how it works, and who built it.",
 };
 
 export const dynamic = "force-dynamic";
 
 export default async function AboutPage() {
-  const stores = await getStores();
+  const [stores, inventory] = await Promise.all([getStores(), getAvailableInventory()]);
   const retailCount = stores.filter((s) => s.id !== "ebay_au").length;
   const affiliate = getAffiliateConfig();
 
   return (
     <div className="max-w-2xl mx-auto py-8 space-y-10">
       <header className="space-y-4">
-        <h1 className="text-3xl font-bold text-cream">About Scrymarket</h1>
+        <h1 className="text-3xl font-bold text-cream">About MTGMarket</h1>
         <p className="text-cream-dim leading-relaxed">
-          Buying MTG singles in Australia can really suck. Dozens of store websites you check
-          one by one, and then if you&apos;re paying shipping across three stores and half a dozen
-          eBay sellers, your budget gets burnt on postage before you&apos;ve even sleeved up.
+          MTGMarket is developed as a fork of <a href="https://github.com/luperr/mtg-au-tracker" className="text-accent hover:underline">Scrymarket</a>,
+          with improvements, new features and more stores for Australian players.
         </p>
         <p className="text-cream-dim leading-relaxed">
-          Scrymarket exists because I got sick of doing it all manually. (And I might be a
-          little cheap.)
+          My love of Star Trek brought me to Magic: The Gathering. Once Star Trek arrived in
+          Magic, I was hooked and bought as many boosters and boxes as I could. I later found
+          Scrymarket and decided to improve it because it&apos;s something I enjoy doing.
         </p>
         <p className="text-cream-dim leading-relaxed">
-          I&apos;m a Melbourne-based engineer and MTG player. I built this to solve my own
-          problem — compare prices across Australian stores in one search — and figured if
-          it&apos;s useful to me, it&apos;s probably useful to others.
-        </p>
-        <p className="text-cream-dim leading-relaxed">
-          It currently tracks ~{retailCount} Australian stores daily, including eBay AU. The
-          Want List optimiser works out the cheapest way to buy a list of cards across multiple
-          stores, factoring in each store&apos;s flat-rate postage. No need for a million tabs
-          and a calculator when trying to build a deck.
-        </p>
-        <p className="text-cream-dim leading-relaxed">
-          Scrymarket is free for players. No paywalls, no premium tiers, no account required.
-          That&apos;s never changing.
-        </p>
-        <p className="text-cream-dim leading-relaxed">
-          To help cover the hosting bill, Scrymarket is a participant in the eBay Partner
-          Network. Links to eBay listings are affiliate links, and I may earn a commission on
-          qualifying purchases made through them — at no extra cost to you. It never affects
-          which prices are shown or how they&apos;re ranked; the cheapest listing is always the
-          cheapest listing.
-        </p>
-        <p className="text-cream-dim leading-relaxed">
-          For the tech nerds — the whole thing is open source. The code&apos;s on{" "}
-          <a
-            href="https://github.com/cev-api/mtg-au-tracker"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent hover:underline"
-          >
-            GitHub
-          </a>
-          {" "}if you want to poke around or verify I&apos;m not doing anything dodgy with your
-          data. You can even spin up your own instance if you feel like it.
-        </p>
-        <p className="text-cream-dim leading-relaxed">
-          This is a one-person side project and I build based on what people tell me. Wrong
-          price? Missing store? Feature that would actually save you time?{" "}
-          <a href="/contact" className="text-accent hover:underline">
-            Let me know, I&apos;ll probably add it.
-          </a>
+          We have {retailCount} enabled retailer sources{stores.some((s) => s.id === "ebay_au") ? " plus eBay AU" : ""}.
+          Currently, {inventory.retailerCount} distinct retailers have fresh, in-stock singles listings shown on the site.
+          The counts differ because some enabled sources have no qualifying listings at the moment, and marketplace sellers may be counted separately.
+          In the future, the site may cover other trading card games such as Pokémon too.
         </p>
       </header>
 

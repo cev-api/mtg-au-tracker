@@ -12,7 +12,7 @@ import { cardHref, fmtAUD } from "@/lib/utils";
 import { getSearchActivity } from "@/lib/db/stats-searches";
 
 export const metadata = {
-  title: "Market statistics | Scrymarket",
+  title: "Market statistics | MTGMarket",
   description:
     "Explore Australian MTG asking prices, retailer availability, collector variants and affordable sets.",
 };
@@ -826,7 +826,7 @@ async function SearchRankings({ query }: { query: Query }) {
   const rows = await getSearchActivity(mode);
   return (
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold">Scrymarket search activity</h2>
+      <h2 className="text-xl font-semibold">MTGMarket search activity</h2>
       <form className="flex flex-wrap items-end gap-2">
         <input type="hidden" name="tab" value="searches" />
         <label>

@@ -61,7 +61,7 @@ export default async function SealedProductPage({ params, searchParams }: { para
       <div className="min-w-0 flex-1 space-y-3">
         <div className="flex items-start gap-3"><h1 className="flex-1 text-2xl font-bold">{product.name}</h1><WishlistButton id={product.id} name={product.name} price={cheapest ? Number(cheapest.price_aud) : null} /></div>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-cream-dim">
-          {product.set_code ? <a href={`/sets/${product.set_code}`} className="inline-flex items-center gap-2 hover:text-accent" title={`Browse ${setName ?? "this set"} on Scrymarket`}><span aria-hidden="true"><SetSymbol setCode={product.set_code} setName={setName ?? String(product.set_code)} rarity="common" size={16} /></span><span>{setName ?? product.set_code}</span></a> : setName ? <span>{setName}</span> : null}
+          {product.set_code ? <a href={`/sets/${product.set_code}`} className="inline-flex items-center gap-2 hover:text-accent" title={`Browse ${setName ?? "this set"} on MTGMarket`}><span aria-hidden="true"><SetSymbol setCode={product.set_code} setName={setName ?? String(product.set_code)} rarity="common" size={16} /></span><span>{setName ?? product.set_code}</span></a> : setName ? <span>{setName}</span> : null}
           {category && <><span aria-hidden="true">·</span><span>{category}</span></>}
           {subtype && <><span aria-hidden="true">·</span><span>{subtype}</span></>}
         </p>

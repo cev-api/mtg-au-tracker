@@ -66,7 +66,7 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
         <div className="min-w-0 flex-1">
           <a className="font-semibold hover:text-accent" href={`/sealed/${p.id}`}>{p.name}</a>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-cream-dim">
-            {p.set_code ? <a className="inline-flex items-center gap-1.5 hover:text-accent" href={`/sets/${p.set_code}`} title={`Browse ${p.set_name ?? p.set_code} on Scrymarket`}><span aria-hidden="true"><SetSymbol setCode={p.set_code} setName={p.set_name ?? p.set_code} rarity="common" size={13} /></span>{p.set_name ?? p.set_code}</a> : p.set_name}
+            {p.set_code ? <a className="inline-flex items-center gap-1.5 hover:text-accent" href={`/sets/${p.set_code}`} title={`Browse ${p.set_name ?? p.set_code} on MTGMarket`}><span aria-hidden="true"><SetSymbol setCode={p.set_code} setName={p.set_name ?? p.set_code} rarity="common" size={13} /></span>{p.set_name ?? p.set_code}</a> : p.set_name}
             {categoryLabel && <><span aria-hidden="true">·</span><span>{categoryLabel}</span></>}
             {subtypeLabel && <><span aria-hidden="true">·</span><span>{subtypeLabel}</span></>}
           </p>

@@ -14,7 +14,7 @@ describe("proxiedCardSrc", () => {
 
   it("returns null for anything not on cards.scryfall.io, so it's shown unoptimised instead of failing", () => {
     expect(proxiedCardSrc("https://errors.scryfall.com/soon.jpg")).toBeNull();
-    expect(proxiedCardSrc("/bmc-logo.svg")).toBeNull();
+    expect(proxiedCardSrc("/patreon-logo.svg")).toBeNull();
   });
 });
 

@@ -34,7 +34,7 @@ import { scrapeAllSealed } from "./sealed/scrape.js";
 const log = logger.child({ component: "scheduler" });
 
 async function main(): Promise<void> {
-  log.info("Scrymarket scraper service starting");
+  log.info("MTGMarket scraper service starting");
 
   // Bootstrap: run Scryfall import if DB is empty
   const [{ value: cardCount }] = await db

@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { getSetCatalog } from "@/lib/set-catalog";
 import { SetCatalog } from "./SetCatalog";
 
-export const metadata: Metadata = { title: "Browse Sets — Scrymarket" };
+export const metadata: Metadata = { title: "Browse Sets — MTGMarket" };
 
 export default async function SetsPage() {
   await connection();

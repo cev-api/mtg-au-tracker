@@ -105,11 +105,11 @@
   },
   {
     "date": "2026-08-29",
-    "text": "Added a Buy Me a Coffee link in the footer, if you'd like to help cover hosting."
+    "text": "Added a Patreon link in the footer, if you'd like to help cover hosting."
   },
   {
     "date": "2026-08-26",
-    "text": "Added Aether Wyvern Games. Fixed matching for Spellroo, Cherry Collectables and Chromatic listings. eBay links now go through the eBay Partner Network — Scrymarket may earn a small commission at no extra cost to you. The Sets pages have been removed: they were slowing down the whole site. Card price history charts are unaffected."
+    "text": "Added Aether Wyvern Games. Fixed matching for Spellroo, Cherry Collectables and Chromatic listings. eBay links now go through the eBay Partner Network — MTGMarket may earn a small commission at no extra cost to you. The Sets pages have been removed: they were slowing down the whole site. Card price history charts are unaffected."
   },
   {
     "date": "2026-08-25",
@@ -177,6 +177,6 @@
   },
   {
     "date": "2026-03-01",
-    "text": "Launched Scrymarket in public beta. Tracks Australian dollar prices across 30+ local stores and eBay AU, updated daily. Includes a Want List with an optimiser that finds the cheapest store combination factoring in flat-rate postage."
+    "text": "Launched MTGMarket in public beta. Tracks Australian dollar prices across 30+ local stores and eBay AU, updated daily. Includes a Want List with an optimiser that finds the cheapest store combination factoring in flat-rate postage."
   }
 ]

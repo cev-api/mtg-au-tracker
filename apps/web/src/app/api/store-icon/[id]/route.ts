@@ -7,7 +7,7 @@ const PAGE_MAX_BYTES = 300 * 1024;
 const ICON_TTL_MS = 24 * 60 * 60 * 1000;
 const MISS_TTL_MS = 60 * 60 * 1000;
 const STORE_ID = /^[a-z0-9_]{1,64}$/;
-const USER_AGENT = "Scrymarket/1.0 (+https://scrymarket.au)";
+const USER_AGENT = "MTGMarket/1.0 (+https://mtgmarket.net)";
 
 type Icon = { type: string; body: ArrayBuffer };
 const icons = new Map<string, { until: number; icon: Icon | null }>();

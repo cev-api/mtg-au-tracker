@@ -7,7 +7,7 @@ import { WantListProvider } from "./WantListContext";
 import { AffiliateProvider } from "./AffiliateContext";
 import { WantListBadge } from "./WantListBadge";
 import { HeaderSearch } from "./HeaderSearch";
-import { BuyMeACoffee } from "./BuyMeACoffee";
+import { Patreon } from "./Patreon";
 import { NavMenu } from "./NavMenu";
 import { INFO_PAGES, LEGAL_PAGES } from "@/lib/nav";
 import { SITE_URL, THEME_ATTRIBUTE, THEME_STORAGE_KEY } from "@/lib/config";
@@ -16,21 +16,21 @@ import { getAffiliateConfig } from "@/lib/affiliate";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Scrymarket",
+  title: "MTGMarket",
   description: "Compare Australian MTG card prices across stores and eBay",
   icons: {
     icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🃏</text></svg>",
   },
   openGraph: {
-    title: "Scrymarket",
+    title: "MTGMarket",
     description: "Compare Australian MTG card prices across stores and eBay",
     url: SITE_URL,
-    siteName: "Scrymarket",
+    siteName: "MTGMarket",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Scrymarket",
+    title: "MTGMarket",
     description: "Compare Australian MTG card prices across stores and eBay",
   },
 };
@@ -57,7 +57,7 @@ export default function RootLayout({
               <div className="mx-auto max-w-5xl w-full flex items-center gap-2 sm:gap-4">
                 {/* Left: menu (phones only) + logo + beta badge */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <NavMenu extra={<BuyMeACoffee />} />
+                  <NavMenu extra={<Patreon />} />
                   {/* Desktop: MTGMarket + beta beside */}
                   <div className="hidden sm:flex items-center gap-2">
                     <a href="/" className="brand-font text-2xl logo-gradient">
@@ -67,10 +67,10 @@ export default function RootLayout({
                       beta
                     </span>
                   </div>
-                  {/* Mobile: MM with beta overlapping slightly below */}
+                  {/* Mobile: wordmark with beta overlapping slightly below */}
                   <div className="sm:hidden inline-flex flex-col items-center leading-none">
-                    <a href="/" className="brand-font text-2xl logo-gradient">
-                      MM
+                    <a href="/" className="brand-font text-base logo-gradient">
+                      MTGMarket
                     </a>
                     <span className="text-[9px] font-bold px-1.5 py-px bg-price text-bg uppercase rounded -mt-1" style={{ fontFamily: "sans-serif", letterSpacing: "0.1em" }}>
                       beta
@@ -85,11 +85,8 @@ export default function RootLayout({
                 </div>
                 {/* Right: controls */}
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  <a href="/sealed" aria-label="Sealed" className="inline-flex h-11 items-center justify-center sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Sealed</a>
-                  <a href="/sets" aria-label="Browse Sets" className="inline-flex h-11 items-center justify-center sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">
-                    <span className="sm:hidden">Sets</span>
-                    <span className="hidden sm:inline">Browse Sets</span>
-                  </a>
+                  <a href="/sealed" aria-label="Sealed" className="hidden sm:inline-flex items-center justify-center rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Sealed</a>
+                  <a href="/sets" aria-label="Browse Sets" className="hidden sm:inline-flex items-center justify-center rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Browse Sets</a>
                   <a href="/stats" aria-label="Stats" className="hidden h-11 items-center justify-center sm:inline-flex sm:h-auto rounded-lg border border-subtle bg-muted px-2.5 py-1.5 text-xs font-medium text-cream-dim transition-colors hover:border-accent-border hover:text-cream">Stats</a>
                   <WantListBadge />
                   <ThemeToggle />
@@ -101,10 +98,10 @@ export default function RootLayout({
                 menu already carries everything else. svh, so it stays hidden with the browser bars out. */}
             <main className="mx-auto max-w-5xl w-full px-4 py-4 sm:py-6 flex-1 min-h-[100svh] sm:min-h-0">{children}</main>
             <footer className="border-t border-subtle px-4 py-2 text-cream-dim">
-              {/* Phones: one row of © + legal links (coffee and the page links live in the menu). */}
+              {/* Phones: one row of © + legal links (Patreon and page links live in the menu). */}
               <div className="mx-auto max-w-5xl flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs">
-                <div className="hidden sm:block"><BuyMeACoffee /></div>
-                <p className="text-cream-dim/60">© {new Date().getFullYear()} Scrymarket</p>
+                <div className="hidden sm:block"><Patreon /></div>
+                <p className="text-cream-dim/60">© {new Date().getFullYear()} MTGMarket</p>
                 <nav className="flex flex-wrap gap-x-3 gap-y-1">
                   {INFO_PAGES.map(({ href, label, shortLabel }) => (
                     <a key={href} href={href} className="hidden sm:inline hover:text-accent transition-colors">{shortLabel ?? label}</a>
@@ -114,9 +111,6 @@ export default function RootLayout({
                   ))}
                 </nav>
               </div>
-              <p className="mx-auto max-w-5xl mt-1 text-xs text-cream-dim/60">
-                <a href="/disclaimer#affiliate-links" className="hover:text-accent transition-colors">Scrymarket contains eBay affiliate links which may earn Scrymarket a commission.</a>
-              </p>
             </footer>
           </WantListProvider>
         </AffiliateProvider>

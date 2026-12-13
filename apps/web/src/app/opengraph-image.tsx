@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "Scrymarket — Australian MTG Price Tracker";
+export const alt = "MTGMarket — Australian MTG Price Tracker";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -45,7 +45,7 @@ export default function OgImage() {
             marginBottom: 16,
           }}
         >
-          SCRYMARKET
+          MTGMARKET
         </div>
 
         {/* Tagline */}
@@ -68,7 +68,7 @@ export default function OgImage() {
             color: "#257180",
           }}
         >
-          scrymarket.au
+          mtgmarket.net
         </div>
       </div>
     ),

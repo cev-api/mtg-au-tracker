@@ -1,4 +1,4 @@
-# Scrymarket
+# MTGMarket
 
 Self-hosted AUD price tracker for Magic: The Gathering singles — scrapes 36 Australian stores plus eBay AU daily, served through a Next.js web UI.
 

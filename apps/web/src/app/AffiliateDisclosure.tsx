@@ -6,7 +6,7 @@
 export function AffiliateDisclosure({ className = "" }: { className?: string }) {
   return (
     <p className={`text-xs text-cream-dim ${className}`}>
-      Scrymarket contains eBay affiliate links which may earn Scrymarket a commission.{" "}
+      MTGMarket contains eBay affiliate links which may earn MTGMarket a commission.{" "}
       <a href="/disclaimer#affiliate-links" className="underline hover:text-accent transition-colors">
         Learn more
       </a>

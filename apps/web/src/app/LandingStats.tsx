@@ -27,7 +27,7 @@ export async function LandingStats() {
 
   return (
     <p className="mt-4 text-center text-xs text-cream-dim">
-      Last comparison found{" "}
+      Last market scan found{" "}
       <span className="text-cream">{cardCount.toLocaleString("en-AU")}</span> unique cards
       {" · "}next scan in{" "}
       <span className="text-cream">

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { ContactForm } from "./ContactForm";
+import { EmailButton } from "./EmailButton";
 
 export const metadata: Metadata = {
-  title: "Contact — Scrymarket",
-  description: "Report bugs, missing stores, or wrong prices on Scrymarket.",
+  title: "Contact — MTGMarket",
+  description: "Report bugs, missing stores, or wrong prices on MTGMarket.",
 };
 
 export default function ContactPage() {
@@ -12,12 +12,16 @@ export default function ContactPage() {
       <header>
         <h1 className="text-3xl font-bold text-cream mb-3">Contact & Feedback</h1>
         <p className="text-cream-dim leading-relaxed">
-          Found a wrong price, want a store added, or have a suggestion? Use the form below —
-          no account needed.
+          Found a wrong price, want a store added, or have a suggestion? Send me an email.
         </p>
       </header>
 
-      <ContactForm />
+      <div className="space-y-3">
+        <EmailButton />
+        <p className="text-cream-dim leading-relaxed">
+          For price reports, please include the card, printing, store and a link if possible.
+        </p>
+      </div>
 
       <p className="text-cream-dim text-sm">
         Response times vary — this is a solo side project. If you have a GitHub account you can

@@ -43,7 +43,7 @@ export async function cardPageMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const meta = await getCardMetadata(slug);
-  if (!meta) return { title: "Card not found | Scrymarket" };
+  if (!meta) return { title: "Card not found | MTGMarket" };
 
   const priceStr = meta.cheapest_price
     ? `$${parseFloat(meta.cheapest_price).toFixed(2)} AUD`
@@ -56,8 +56,8 @@ export async function cardPageMetadata({
     : meta.name;
 
   const title = priceStr
-    ? `${displayName} — From ${priceStr} | Scrymarket`
-    : `${displayName} — AU Price Tracker | Scrymarket`;
+    ? `${displayName} — From ${priceStr} | MTGMarket`
+    : `${displayName} — AU Price Tracker | MTGMarket`;
 
   const description = meta.store_count > 0
     ? `Compare ${meta.name} prices across ${meta.store_count} Australian MTG stores. Currently from ${priceStr} at ${meta.cheapest_store}. Price history & eBay AU data.`

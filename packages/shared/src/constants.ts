@@ -7,4 +7,4 @@ export const TREND_DOWN_THRESHOLD = 0.99;
  * Sent on every request to Scryfall (API, bulk data, card images). Scryfall rejects default
  * library User-Agents ("generic_user_agent") and asks apps to name themselves.
  */
-export const SCRYFALL_USER_AGENT = "Scrymarket/1.0 (+https://scrymarket.au)";
+export const SCRYFALL_USER_AGENT = "MTGMarket/1.0 (+https://mtgmarket.net)";

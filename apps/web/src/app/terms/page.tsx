@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Terms of Use — Scrymarket",
-  description: "Terms governing use of the Scrymarket website.",
+  title: "Terms of Use — MTGMarket",
+  description: "Terms governing use of the MTGMarket website.",
 };
 
 export default function TermsPage() {
@@ -14,14 +14,14 @@ export default function TermsPage() {
       </header>
 
       <p className="text-cream-dim leading-relaxed">
-        By using Scrymarket (&ldquo;the site&rdquo;, &ldquo;the service&rdquo;), you agree to these terms. If you
+        By using MTGMarket (&ldquo;the site&rdquo;, &ldquo;the service&rdquo;), you agree to these terms. If you
         do not agree, please do not use the site.
       </p>
 
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">1. Nature of the service</h2>
         <p className="text-cream-dim leading-relaxed">
-          Scrymarket is a free, informational price-comparison tool for Magic: The Gathering
+        MTGMarket is a free, informational price-comparison tool for Magic: The Gathering
           cards in the Australian market. It is not a retailer, marketplace, or broker. It does
           not sell cards, process payments, or facilitate transactions between buyers and sellers.
         </p>
@@ -65,10 +65,11 @@ export default function TermsPage() {
           >
             Scryfall
           </a>{" "}
-          under their terms. Scrymarket claims no ownership over any MTG intellectual property.
+          under their terms. MTGMarket claims no ownership over any MTG intellectual property.
         </p>
         <p className="text-cream-dim leading-relaxed">
-          The Scrymarket source code and site design are the work of its author. You may use
+          The MTGMarket source code and site design are an independent fork of the Scrymarket
+          project. You may use
           the code under its open-source licence terms if one is published in the repository.
         </p>
       </section>
@@ -77,7 +78,7 @@ export default function TermsPage() {
         <h2 className="text-xl font-semibold text-cream">5. Third-party links</h2>
         <p className="text-cream-dim leading-relaxed">
           The site contains links to retailer product pages and eBay listings. These are
-          third-party sites with their own terms of service and privacy policies. Scrymarket
+          third-party sites with their own terms of service and privacy policies. MTGMarket
           has no control over their content and accepts no responsibility for them.
         </p>
       </section>
@@ -85,7 +86,7 @@ export default function TermsPage() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-cream">6. Limitation of liability</h2>
         <p className="text-cream-dim leading-relaxed">
-          To the maximum extent permitted by law, Scrymarket and its operators shall not be
+          To the maximum extent permitted by law, MTGMarket and its operators shall not be
           liable for any direct, indirect, incidental, or consequential loss arising from your
           use of, or inability to use, this site or any data it displays.
         </p>

@@ -1,4 +1,7 @@
-# Scrymarket — Production Release Guide
+# MTGMarket — Docker Release Guide
+
+This guide describes the reusable Docker Compose deployment, independent of any
+maintainer-specific hosting setup.
 
 ## Pre-release checklist
 
