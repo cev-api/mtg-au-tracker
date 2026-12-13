@@ -4,6 +4,7 @@ import { withApiGuard } from "@/lib/api-helpers";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { RATE_LIMIT_READ_PER_MINUTE } from "@/lib/config";
 import { mapListingRow, type StoreListingRow } from "@/lib/store-listing";
+import { freshListing } from "@/lib/db/freshness";
 
 const checkRateLimit = createRateLimiter(RATE_LIMIT_READ_PER_MINUTE, 60 * 1000);
 
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
         sp.store_id,
         s.name AS store_name
       FROM printings p
-      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
+      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
       -- Disabled stores' last scrape lingers in the listings; don't offer it.
       JOIN stores s ON s.id = sp.store_id AND s.scraper_enabled = true
       WHERE p.card_id = ${cardId}

@@ -8,6 +8,7 @@ import {
   RATE_LIMIT_OPTIMIZE_PER_MINUTE, OPTIMIZE_DEADLINE_MS, OPTIMIZE_EXACT_MAX_STORES, OPTIMIZE_ALTERNATIVES_MS,
 } from "@/lib/config";
 import { parseOptimiseRequest } from "@/lib/optimiser/request";
+import { freshListing } from "@/lib/db/freshness";
 import { buildProblem, offerFromRow, type OfferRow } from "@/lib/optimiser/problem";
 import { alternatives, solve } from "@/lib/optimiser/search";
 import { buildResponse } from "@/lib/optimiser/plan";
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
           NULL::int AS stock_qty,
           NULL::text AS variant_id
         FROM printings p
-        JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
+        JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
           AND sp.in_stock = true
           AND sp.price_type = 'sell'
         JOIN stores s ON s.id = sp.store_id AND s.scraper_enabled = true

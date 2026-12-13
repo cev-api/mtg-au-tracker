@@ -192,7 +192,7 @@ export class CardMatcher {
 
   // Same key without the language, so a listing whose store labels the language
   // wrongly can still be identified by set + collector + finish.
-  private setCollectorFinishIndex = new Map<string, { entry: IndexEntry; nameKey: string }[]>();
+  private setCollectorFinishIndex = new Map<string, { entry: IndexEntry; nameKey: string; frontKey: string | null }[]>();
 
   // Fallback index: normalizedName → list of matching printings
   // Used when a store doesn't provide a collector number.
@@ -208,6 +208,10 @@ export class CardMatcher {
   // Allows stores that provide a human-readable set name (Good Games) to benefit
   // from set-based matching without a static alias table.
   private setNameIndex = new Map<string, string | null>(); // null when more than one set uses the name
+
+  // Scryfall id → printing language. A source that references a printing by id
+  // identifies the language through that id, so it need not label it.
+  private scryfallLanguage = new Map<string, string>();
 
   /**
    * Load all printings from the DB and build both lookup indexes.
@@ -308,6 +312,7 @@ export class CardMatcher {
     const resolvedFinish = finish ?? (isFoil ? "foil" : "nonfoil");
     const nameKey = normalizeName(cardName);
     const frontKey = cardName.includes(" // ") ? normalizeName(cardName.split(" // ")[0]) : null;
+    this.scryfallLanguage.set(id.split("_")[0]!, language);
 
     // Set name → code (e.g. "FINAL FANTASY" → "fin")
     const setNameIndexKey = setNameKey(setName);
@@ -337,7 +342,7 @@ export class CardMatcher {
 
     const scfKey = `${setCode}:${collectorNumber}:${resolvedFinish}`;
     const scf = this.setCollectorFinishIndex.get(scfKey) ?? [];
-    scf.push({ entry, nameKey });
+    scf.push({ entry, nameKey, frontKey });
     this.setCollectorFinishIndex.set(scfKey, scf);
 
     const byName = this.nameIndex.get(nameKey) ?? [];
@@ -400,7 +405,42 @@ export class CardMatcher {
    */
   match(card: ScrapedCard, exactPrinting = false): MatchResult {
     if (card.unmatchedReason) return { printingId: null, matchType: "unmatched", confidence: 0 };
-    if (!exactPrinting && (card.language ?? "en") === "en" && !card.scryfallId) return this.matchLegacy(card);
+    if (card.finishFromExactPrinting) {
+      // The retailer does not state a finish. Set + collector can still identify the
+      // printing, but only when that printing exists in exactly one finish; anything
+      // else stays unmatched rather than guessing which version is being sold.
+      const resolvedSet = card.setCode ?? this.resolveSetLabel(card.setName) ?? null;
+      if (!resolvedSet || !card.collectorNumber) return { printingId: null, matchType: "unmatched", confidence: 0 };
+      const collector = card.collectorNumber;
+      const unpadded = unpaddedCollector(collector);
+      const finishes = new Set<string>();
+      for (const finish of ["nonfoil", "foil", "etched"] as const) {
+        for (const key of [`${resolvedSet}:${collector}:${finish}`, `${resolvedSet}:${unpadded}:${finish}`]) {
+          for (const row of this.setCollectorFinishIndex.get(key) ?? []) finishes.add(row.entry.finish);
+        }
+      }
+      if (finishes.size !== 1) return { printingId: null, matchType: "unmatched", confidence: 0 };
+      const finish = [...finishes][0] as "nonfoil" | "foil" | "etched";
+      card = { ...card, finish, isFoil: finish !== "nonfoil" };
+    }
+    if (card.languageFromScryfallId) {
+      // The source identifies the printing but not its language. The id is the
+      // printing identity, so its language is evidence — not an English default.
+      if (!card.scryfallId) return { printingId: null, matchType: "unmatched", confidence: 0 };
+      const language = this.scryfallLanguage.get(card.scryfallId);
+      // Unresolved evidence is not permission to guess a language.
+      if (!language) return { printingId: null, matchType: "unmatched", confidence: 0 };
+      // A source that states a language too is cross-checked: two authorities that
+      // disagree identify nothing, so the listing stays unmatched.
+      if (card.language && card.language !== language) return { printingId: null, matchType: "unmatched", confidence: 0 };
+      card = { ...card, language, requireExactLanguage: true };
+    }
+    // The legacy pipeline relaxes a store's own Language label when set + collector
+    // + finish resolve uniquely. That is a deliberate tolerance for mislabelled
+    // English stock — but a listing whose language the source actually declares must
+    // never take this shortcut, or the tolerance would silently override the
+    // declaration. Strict sources therefore go straight to the exact pipeline.
+    if (!exactPrinting && !card.requireExactLanguage && (card.language ?? "en") === "en" && !card.scryfallId && !card.requiredPromoType) return this.matchLegacy(card);
     if (isArtCard(card)) return { printingId: null, matchType: "unmatched", confidence: 0 };
 
     const namedSetCode = this.resolveSetLabel(card.setName);
@@ -419,6 +459,7 @@ export class CardMatcher {
       entry.language === language && entry.finish === finish && matchesFoilTreatment(entry, card) &&
       (!resolvedSetCode || entry.setCode === resolvedSetCode) &&
       (!card.scryfallId || entry.printingId.split("_")[0] === card.scryfallId) &&
+      (!card.requiredPromoType || entry.promoTypes.includes(card.requiredPromoType)) &&
       treatmentMatches(entry);
     const unmatched: MatchResult = { printingId: null, matchType: "unmatched", confidence: 0 };
     const requireExactName = exactPrinting || language !== "en" || !!card.scryfallId;
@@ -447,8 +488,18 @@ export class CardMatcher {
       let hit: { entry: IndexEntry; nameKey: string; frontKey?: string | null } | undefined =
         this.setCollectorIndex.get(`${resolvedSetCode}:${collector}:${finish}:${language}`)
         ?? this.setCollectorIndex.get(`${resolvedSetCode}:${unpadded}:${finish}:${language}`);
+      if (card.scryfallId) {
+        // Several records can share set/collector/finish/language. The ordinary
+        // index keeps only one of them; use the supplied UUID to select from all
+        // candidates before applying the usual identity and treatment checks.
+        const candidates = [
+          ...(this.setCollectorFinishIndex.get(`${resolvedSetCode}:${collector}:${finish}`) ?? []),
+          ...(collector === unpadded ? [] : this.setCollectorFinishIndex.get(`${resolvedSetCode}:${unpadded}:${finish}`) ?? []),
+        ].filter((row) => row.entry.language === language && row.entry.printingId.split("_")[0] === card.scryfallId);
+        hit = candidates.length === 1 ? candidates[0] : undefined;
+      }
       let relaxed = false;
-      if ((!hit || !compatible(hit.entry)) && language === "en") {
+      if ((!hit || !compatible(hit.entry)) && language === "en" && !card.requireExactLanguage) {
         // Only an English listing may fall back this way. A listing the store declares
         // as another language must keep matching on that language, or a Japanese
         // printing would silently resolve to the English one.
@@ -457,7 +508,8 @@ export class CardMatcher {
         // guessed from the title.
         if (alt && matchesFoilTreatment(alt.entry, card) && alt.entry.finish === finish
           && (!resolvedSetCode || alt.entry.setCode === resolvedSetCode)
-          && (!card.scryfallId || alt.entry.printingId.split("_")[0] === card.scryfallId)) {
+          && (!card.scryfallId || alt.entry.printingId.split("_")[0] === card.scryfallId)
+          && (!card.requiredPromoType || alt.entry.promoTypes.includes(card.requiredPromoType))) {
           hit = alt;
           relaxed = true;
         }
@@ -621,14 +673,13 @@ export class CardMatcher {
     if (resolvedSetCode && card.collectorNumber) {
       const cardFinish = card.finish ?? (card.isFoil ? "foil" : "nonfoil");
       const unpadded = card.collectorNumber.replace(/^0+(?=\d)/, "");
-      // Set + collector + finish already identify one printing, so a store's own
-      // Language label is not allowed to hide it: Crit Hit files the Phyrexian-script
-      // Swamp as "English", which used to leave only the other Swamps in the set and
-      // price a ~$100 card at the common one's cost. The language-free index is only
-      // consulted when the exact lookup misses, and only when it resolves uniquely.
+      // A store's own Language option can disagree with the printing it is selling
+      // (Crit Hit labels the Phyrexian-script Swamp "English"). The language-free
+      // index is only consulted when the exact lookup misses, only for a listing that
+      // did not declare its language, and only when it resolves uniquely.
       let hit = this.setCollectorIndex.get(`${resolvedSetCode}:${card.collectorNumber}:${cardFinish}:en`)
         ?? this.setCollectorIndex.get(`${resolvedSetCode}:${unpadded}:${cardFinish}:en`);
-      if (!hit) {
+      if (!hit && !card.requireExactLanguage) {
         for (const key of [`${resolvedSetCode}:${card.collectorNumber}:${cardFinish}`, `${resolvedSetCode}:${unpadded}:${cardFinish}`]) {
           const rows = this.setCollectorFinishIndex.get(key);
           if (rows?.length === 1) {

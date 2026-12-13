@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Planewalker";
+  src: url("/fonts/Planewalker.ttf") format("truetype");
+  font-display: swap;
+  font-weight: 400;
+  font-style: normal;
+}
+
 /*
  * Design token system — Tailwind 4 @theme block
  *
@@ -65,10 +73,15 @@
 
 /* ── Logo gradient text ──────────────────────────────────────────────── */
 .logo-gradient {
-  background: linear-gradient(180deg, #257180 0%, #FD8B51 100%);
+  background: linear-gradient(180deg, #ef4444 0%, #8b5cf6 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
+}
+
+.brand-font {
+  font-family: "Planewalker", sans-serif;
+  letter-spacing: 0.02em;
 }
 
 /* ── Header gradient ─────────────────────────────────────────────────── */

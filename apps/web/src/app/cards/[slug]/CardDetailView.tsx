@@ -89,7 +89,7 @@ export function CardDetailView({
   function toggleWanted() {
     if (wanted) { removeItem(wanted.id); return; }
     const candidates = scope;
-    const offers = candidates.flatMap((printing) => printing.prices.filter((price) => price.inStock)
+    const offers = candidates.flatMap((printing) => printing.prices.filter((price) => price.inStock && price.fresh)
       .map((price) => ({ printing, price }))).sort((a, b) => Number(a.price.priceAud) - Number(b.price.priceAud));
     const printing = offers[0]?.printing ?? candidates[0];
     if (!printing) return;
@@ -114,7 +114,7 @@ export function CardDetailView({
     const selected = scope;
     const inStockPrices = selected
       .flatMap((p) => p.prices)
-      .filter((p) => p.inStock)
+      .filter((p) => p.inStock && p.fresh)
       .map((p) => parseFloat(p.priceAud))
       .filter((n) => !isNaN(n));
     if (inStockPrices.length === 0) return null;

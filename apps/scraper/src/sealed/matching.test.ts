@@ -82,6 +82,48 @@ describe("sealed product matching", () => {
     expect(matcher.match("Example Commander Deck Danc of the Elemnts", "Default Title")).toBeNull();
   });
 
+  it("applies Vault's verified aliases only to Vault", () => {
+    const vault = buildSealedMatcher(catalogue, { storeId: "vault_games" });
+    expect(vault.match("Magic x Example Commander Deck Dance of the Elements", "Default Title")).toBe("commander");
+    expect(vault.match("Example Commmander Deck Dance of the Elements", "Default Title")).toBe("commander");
+    expect(matcher.match("Magic x Example Commander Deck Dance of the Elements", "Default Title")).toBeNull();
+  });
+
+  it("strips Crystal Collectables' verified set suffix before matching", () => {
+    const crystalCatalogue = [
+      { id: "st-beam", name: "Star Trek Beam Me Up Bundle" },
+      { id: "st-bundle", name: "Star Trek Bundle" },
+      { id: "st-play", name: "Star Trek Play Booster Box" },
+      { id: "st-trc-case", name: "Star Trek Commander Deck Case" },
+      { id: "st-borg", name: "Star Trek Commander Deck We Are the Borg" },
+      { id: "sos-draft-night", name: "Secrets of Strixhaven Draft Night" },
+      { id: "sos-bundle", name: "Secrets of Strixhaven Bundle" },
+      { id: "sos-commander", name: "Secrets of Strixhaven Commander Deck Silverquill Influence" },
+      { id: "fdn-commander", name: "Foundations Commander Deck Keen Engineering" },
+      { id: "fra-bundle", name: "Reality Fracture Bundle" },
+      { id: "msh-deck", name: "Marvel Super Heroes Commander Deck Avengers Assemble" },
+      { id: "msh-case", name: "Marvel Super Heroes Commander Deck Case" },
+    ] as const;
+    const crystal = buildSealedMatcher(crystalCatalogue, { storeId: "crystal_collectables_tcg" });
+    const cases: [string, string][] = [
+      ["Star Trek - Beam Me Up Bundle Star Trek TRK Magic: The Gathering", "st-beam"],
+      ["Star Trek - Bundle Star Trek TRK Magic: The Gathering", "st-bundle"],
+      ["Star Trek - Play Booster Display Star Trek TRK Magic: The Gathering", "st-play"],
+      ["Star Trek Commander Deck Case Commander: Star Trek TRC Magic: The Gathering", "st-trc-case"],
+      ["Secrets of Strixhaven - Draft Night Secrets of Strixhaven SOS Magic: The Gathering", "sos-draft-night"],
+      ["Secrets of Strixhaven - Bundle Secrets of Strixhaven SOS Magic: The Gathering", "sos-bundle"],
+      ["Secrets of Strixhaven Commander Deck - Silverquill Influence Commander: Secrets of Strixhaven SOC Magic: The Gathering", "sos-commander"],
+      ["Foundations Commander Deck - Keen Engineering Commander: Foundations FDC Magic: The Gathering", "fdn-commander"],
+      ["Reality Fracture - Bundle Reality Fracture FRA Magic: The Gathering", "fra-bundle"],
+      ["Marvel Super Heroes Commander Deck - Avengers Assemble Commander: Marvel Super Heroes MSC Magic: The Gathering", "msh-deck"],
+      ["Marvel Super Heroes Commander Deck Case Commander: Marvel Super Heroes MSC Magic: The Gathering", "msh-case"],
+    ];
+    for (const [title, expected] of cases) expect(crystal.match(title, "Default Title")).toBe(expected);
+    // An unrecognised suffix is not removed, so it cannot silently match a different product.
+    expect(crystal.match("Star Trek - Bundle Wrong Label XYZ Magic: The Gathering", "Default Title")).toBeNull();
+    expect(matcher.match("Star Trek - Bundle Star Trek TRK Magic: The Gathering", "Default Title")).toBeNull();
+  });
+
   it("matches Secret Lair drops without confusing foil and non-foil", () => {
     expect(matcher.match("Secret Lair x Example Drop (Non-Foil Edition)", "New")).toBe("sl-base");
     expect(matcher.match("Secret Lair x Example Drop (Foil Edition)", "New")).toBe("sl-foil");

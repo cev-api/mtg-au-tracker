@@ -6,6 +6,27 @@ import type { ShopifyStoreConfig } from "../stores.config.js";
 
 export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStoreConfig["titleFormat"], multipleTreatments = false): DialectTitleResult | null {
   const title = product.title.trim();
+  if (format === "crystal-collectables") {
+    // The site's stock condition and language are product tags, not variant
+    // options. Only the documented English/NM single-variant shape is safe.
+    if (!product.tags.includes("English") || !product.tags.includes("Near Mint") ||
+        product.tags.some((tag) => /^(?:Lightly Played|Moderately Played|Heavily Played|Damaged|Japanese)$/i.test(tag)) ||
+        product.variants.length !== 1 || product.variants[0].title !== "Default Title") return null;
+    const match = /^(.+?)\s+\[([a-z0-9]{2,6})\/(\d+[a-z]?)\](?:\s+\d{4})?\s+Magic: The Gathering$/i.exec(title);
+    if (!match) return null;
+    // Some foil-only printings omit a finish entirely, so absence of "foil" is not
+    // evidence of a nonfoil copy. When the title states no finish, the exact
+    // printing's supported finishes decide: one finish resolves, more stay unmatched.
+    if (!/\b(?:non[ -]?)?foil\b/i.test(match[1])) {
+      return { cardName: stripVariant(match[1].replace(/\s*\(\d+\)/g, "")), setCode: match[2].toLowerCase(), setName: null,
+        collectorNumber: match[3].replace(/^0+(?=\d)/, ""), titleFoil: null, titleFinish: null,
+        treatment: extractTreatment(title) ?? null, finishFromExactPrinting: true };
+    }
+    const finish = /\bnon[ -]?foil\b/i.test(match[1]) ? "nonfoil" : /\betched\s+foil\b/i.test(match[1]) ? "etched" : "foil";
+    return { cardName: stripVariant(match[1].replace(/\s*\(\d+\)/g, "")), setCode: match[2].toLowerCase(), setName: null,
+      collectorNumber: match[3].replace(/^0+(?=\d)/, ""), titleFoil: finish !== "nonfoil", titleFinish: finish,
+      treatment: extractTreatment(title) ?? null };
+  }
   if (format === "sku-printing") {
     // Stores like Hololuck carry set and collector only in the SKU
     // (MTG-SIN-TLA-77) while the title wraps the name in emoji and set prose.
@@ -33,6 +54,41 @@ export function parseCatalogueTitle(product: ShopifyProduct, format: ShopifyStor
     return { cardName: stripVariant(match[1]), collectorNumber: match[2].replace(/^0+(?=\d)/, ""),
       setCode: /Eternal Legal/i.test(match[3]) ? "hoc" : "hob", setName: null,
       titleFoil: finish === "foil", titleFinish: finish, treatment: extractTreatment(title) ?? null };
+  }
+  if (format === "description-printing") {
+    // The title carries the name, collector and rarity; the product description
+    // repeats them and adds the set name and stated condition. Non-English stock
+    // is explicitly labelled as such and is never resolved as an English printing.
+    if (!product.description || /\bnon[-\s]?english\b|\b(?:japanese|korean|german|french|italian|spanish|portuguese|russian|chinese)\b/i.test(`${title} ${product.description}`)) return null;
+    const clean = title.replace(/\s+magic:\s*the\s+gathering\b/gi, " ").replace(/\s+/g, " ").trim();
+    // The finish is a structured field at the end of the title (after the rarity) and
+    // immediately before the rarity in the description. It is never inferred from a
+    // name: "Foil" is a Mercadian Masques rare, and the word appears in ordinary prose.
+    const finishToken = (value: string | undefined): "nonfoil" | "foil" | "etched" | null => {
+      if (!value) return null;
+      if (/non[\s-]?foil/i.test(value)) return "nonfoil";
+      if (/etched\s+foil/i.test(value)) return "etched";
+      return /\bfoil\b/i.test(value) ? "foil" : null;
+    };
+    const FINISH = String.raw`(?:Non[\s-]?Foil|Etched\s+Foil|Surge\s+Foil|Foil)`;
+    const match = new RegExp(String.raw`^(.+?)\s+(\d{1,4}[a-z]?)\s+(?:Mythic|Rare|Uncommon|Common|Land|Special|Promo)(?:\s+(${FINISH}))?$`, "i").exec(clean);
+    if (!match) return null;
+    const name = stripVariant(match[1].replace(/\s*\(\d+\)$/, "").trim());
+    const collectorNumber = match[2].replace(/^0+(?=\d)/, "").toLowerCase();
+    const body = product.description.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ")
+      .replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"')
+      .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    // Reading the description as text; it is never rendered.
+    const text = body.replace(/\s+/g, " ").split(/Please view images/i)[0]!.trim();
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const printed = new RegExp(
+      `^(${escape(name)})(?:\\s*\\([^()]*\\))*\\s+${escape(match[2])}\\s+(.+?)\\s+(${FINISH}\\s+)?(?:Mythic|Rare|Uncommon|Common|Land|Special|Promo)\\b(?:\\s+(NM|LP|MP|HP|DMG))`,
+      "i",
+    ).exec(text);
+    const finish = finishToken(match[3]) ?? finishToken(printed?.[3]?.trim()) ?? "nonfoil";
+    if (!printed || !printed[4]) return null;
+    return { cardName: stripVariant(printed[1].trim()), setCode: null, setName: printed[2].trim(), collectorNumber,
+      condition: printed[4].toUpperCase(), titleFoil: finish !== "nonfoil", titleFinish: finish, treatment: extractTreatment(title) ?? null };
   }
   if (format === "retailer-catalogue") {
     if (/\b(?:LP|MP|HP|Damaged)\b/i.test(title)) return null;

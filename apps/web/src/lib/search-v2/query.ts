@@ -1,4 +1,5 @@
 import { sql } from "../db/client.js";
+import { freshListing } from "../db/freshness.js";
 import locations from "../retailer-locations.json";
 import { marketplaceSellers } from "../retailer-location.js";
 import { logger } from "../utils.js";
@@ -220,7 +221,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
         CASE sp.condition WHEN 'NM' THEN 0 WHEN 'LP' THEN 1 WHEN 'MP' THEN 2 WHEN 'HP' THEN 3 WHEN 'DMG' THEN 4 ELSE 5 END AS condition_rank
       FROM cand c
       JOIN printings p ON p.card_id = c.id
-      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell' AND NOT sp.suppressed
+      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
       JOIN stores s ON s.id = sp.store_id
       WHERE c.rnk <= ${SEARCH_V2_CARD_CAP}
     ),

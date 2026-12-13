@@ -111,6 +111,15 @@ export const DELISTED_LISTING_RETENTION_DAYS = positiveIntEnv("DELISTED_LISTING_
 export const PRINTING_DAILY_RETENTION_DAYS = positiveIntEnv("PRINTING_DAILY_RETENTION_DAYS", 90);
 
 /**
+ * How long an observation counts as current stock.
+ *
+ * Shared with the web app through the same environment variable, because the two
+ * must agree: a market rollup that counted offers the site already treats as stale
+ * would publish a price no shopper can see.
+ */
+export const LISTING_FRESHNESS_HOURS = positiveIntEnv("LISTING_FRESHNESS_HOURS", 72);
+
+/**
  * How many days of raw price_history to keep.
  *
  * This is the only table that grows without bound. Every in-stock offer writes one
@@ -416,6 +425,8 @@ export function parserRevisionFor(storeId: string): number {
  * via BaseScraper — this bounds the worst-case number of live browsers.
  */
 export const STORE_CONCURRENCY = positiveIntEnv("STORE_CONCURRENCY", 3);
+/** Refresh website listings as each store completes; false publishes after each lane. */
+export const STORE_PUBLISH_PER_STORE = boolEnv("STORE_PUBLISH_PER_STORE", true);
 
 // ── Independent source scheduling ────────────────────────────────────────────
 

@@ -1,6 +1,7 @@
 import { unstable_cache } from "next/cache";
 import { CACHE_REVALIDATE_HOUR, CACHE_STALE_WHILE_REVALIDATE_DAY, SCRYFALL_USER_AGENT } from "./config";
 import { sql } from "./db/client";
+import { freshListing } from "./db/freshness.js";
 import { cardHref, logger } from "./utils";
 
 export type CatalogSet = {
@@ -136,11 +137,14 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
       coverage.price, coverage."sellerCount"
     FROM (
       SELECT l.store_id, p.collector_number, COUNT(DISTINCT p.collector_number)::int AS "inStock",
-        MIN(l.price_aud::numeric) AS price, COUNT(DISTINCT l.store_id)::int AS "sellerCount"
+        MIN(l.price_aud::numeric) AS price,
+        -- Retailers, not scrape sources: a marketplace seller linked to a store it is
+        -- also scraped from is one shop, and must not be counted twice.
+        COUNT(DISTINCT l.retailer_key)::int AS "sellerCount"
       FROM printings p
-      JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed
+      JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed AND ${freshListing("l")}
       WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
-        AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+        AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
       GROUP BY GROUPING SETS ((l.store_id), (p.collector_number))
     ) coverage
     LEFT JOIN stores s ON s.id = coverage.store_id
@@ -157,7 +161,7 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
     LEFT JOIN LATERAL (
       SELECT l.price_aud
       FROM card_listings l
-      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
       ORDER BY l.price_aud::numeric, l.store_id, l.id
       LIMIT 1
     ) offer ON TRUE
@@ -214,7 +218,7 @@ export async function getSetCatalogueFinishes(code: string, collectorNumbers: st
   return sql<SetCatalogueFinish[]>`
     SELECT p.collector_number AS "collectorNumber", p.finish, MIN(l.price_aud::numeric)::text AS price
     FROM printings p
-    LEFT JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed
+    LEFT JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed AND ${freshListing("l")}
       AND l.in_stock AND l.price_type = 'sell'
       ${storeId ? sql`AND l.store_id = ${storeId}` : sql``}
     WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
@@ -236,12 +240,12 @@ export async function getSetCardOffers(code: string, collectorNumbers: string[],
       -- Same "+N more stores" the search tiles show, for the printing this row displays.
       (SELECT count(DISTINCT l2.retailer_key)::int FROM card_listings l2
         WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
-          AND NOT l2.suppressed
+          AND NOT l2.suppressed AND ${freshListing("l2")}
           ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
           AND l2.retailer_key IS DISTINCT FROM offer.retailer_key) AS "otherStores",
       (SELECT MIN(l2.price_aud::numeric) FROM card_listings l2
         WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
-          AND NOT l2.suppressed
+          AND NOT l2.suppressed AND ${freshListing("l2")}
           ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
           AND l2.retailer_key IS DISTINCT FROM offer.retailer_key) AS "otherMin"
     FROM printings p
@@ -249,7 +253,7 @@ export async function getSetCardOffers(code: string, collectorNumbers: string[],
     LEFT JOIN LATERAL (
       SELECT l.id, l.store_id, l.retailer_key, l.seller_name, l.price_aud, l.url, l.condition, l.shipping_aud
       FROM card_listings l
-      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
         ${storeId ? sql`AND l.store_id = ${storeId}` : sql``}
       ORDER BY l.price_aud::numeric, l.store_id, l.id
       LIMIT 1

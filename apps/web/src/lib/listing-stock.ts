@@ -13,12 +13,17 @@ export function initialListingStock(hasPrinting: boolean): ListingStock | null {
 /**
  * Keep available offers above unavailable ones while preserving the caller's
  * chosen price order inside each group. Only used when every stock state is shown.
+ *
+ * Three ranks, not two: an offer the source has not re-confirmed inside the
+ * freshness window (`stale`) is not current stock, but it is also not a delisting,
+ * so it sits between the two rather than claiming either.
  */
-export function compareListings<T extends { inStock: boolean }>(
+export function compareListings<T extends { inStock: boolean; stale?: boolean }>(
   a: T,
   b: T,
   compare: (a: T, b: T) => number,
 ): number {
-  if (a.inStock !== b.inStock) return a.inStock ? -1 : 1;
+  const rank = (row: T) => row.inStock ? (row.stale ? 1 : 0) : 2;
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
   return compare(a, b);
 }

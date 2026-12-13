@@ -5,8 +5,23 @@
  * Import from this module instead of hardcoding values inline.
  */
 
-// ── Rate limits ──────────────────────────────────────────────────────────────
+// ── Listing freshness ────────────────────────────────────────────────────────
 
+/**
+ * How long a store observation counts as current stock. A source that stops or
+ * slows must not keep quoting prices forever: past this window its rows are
+ * excluded from search, cheapest-price claims and Optimise.
+ *
+ * Read on the server only. The scraper reads the same variable
+ * (`apps/scraper/src/lib/config.ts`) for its market rollup, and every query that
+ * needs the answer returns a `fresh` flag rather than letting a client component
+ * recompute the window from its own environment or clock.
+ */
+export const LISTING_FRESHNESS_HOURS = Math.max(1, Number(process.env.LISTING_FRESHNESS_HOURS ?? 72) || 72);
+/** Sealed product offers are refreshed less often; a two-day window is already generous. */
+export const SEALED_FRESHNESS_HOURS = Math.max(1, Number(process.env.SEALED_FRESHNESS_HOURS ?? 48) || 48);
+
+// ── Rate limits ──────────────────────────────────────────────────────────────
 export const RATE_LIMIT_SEARCH_PER_MINUTE = 60;
 export const RATE_LIMIT_CONTACT_PER_HOUR = 3;
 export const RATE_LIMIT_BULK_LOOKUP_PER_MINUTE = 10;

@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { db } from "../lib/db.js";
 import { logger } from "../lib/logger.js";
+import { LISTING_FRESHNESS_HOURS } from "../lib/config.js";
 
 /** Prospective, bounded rollups. No access to raw price_history and no implicit backfill. */
 export async function refreshMarket(): Promise<void> {
@@ -17,7 +18,7 @@ export async function refreshMarket(): Promise<void> {
       SELECT id, store_id FROM (SELECT DISTINCT ON(store_id) * FROM scrape_runs
         ORDER BY store_id, started_at DESC) r
       WHERE status = 'success' AND reliable AND published AND crawl_complete
-        AND completed_at >= now() - INTERVAL '3 days'
+        AND completed_at >= now() - ${LISTING_FRESHNESS_HOURS} * interval '1 hour'
     `);
     await tx.execute(sql`
       CREATE TEMP TABLE market_cohort ON COMMIT DROP AS
@@ -50,7 +51,7 @@ export async function refreshMarket(): Promise<void> {
       FROM card_listings cl JOIN stores st ON st.id=cl.store_id
       LEFT JOIN marketplace_sellers ms ON ms.marketplace_store_id=cl.store_id AND ms.seller_id=cl.seller_id
       WHERE cl.in_stock AND cl.condition IS NOT NULL AND cl.store_id <> 'ebay_au'
-        AND cl.scraped_at >= now()-INTERVAL '3 days'
+        AND cl.scraped_at >= now() - ${LISTING_FRESHNESS_HOURS} * interval '1 hour'
         AND NOT EXISTS(SELECT 1 FROM scrape_runs r WHERE r.store_id=cl.store_id)
 
     `);
@@ -60,7 +61,7 @@ export async function refreshMarket(): Promise<void> {
         store_id,printing_id,seller_id,condition,price_type,price,retailer_key,original_price,postage
       FROM comparable_offers
       WHERE in_stock AND availability = 'in_stock'
-      ORDER BY printing_id, condition, price_type, retailer_key, (seller_id IS NULL) DESC, price, store_id
+      ORDER BY printing_id, condition, price_type, retailer_key, price, (seller_id IS NULL) DESC, store_id
     `);
     await tx.execute(sql`ANALYZE retailer_prices`);
     // Exact numeric median, including the average of the central two for even samples.

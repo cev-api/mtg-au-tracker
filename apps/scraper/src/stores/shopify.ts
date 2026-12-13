@@ -204,6 +204,8 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
   let titleFoil: boolean | null = null; // non-null overrides variant foil detection
   let titleFinish: DialectTitleResult["titleFinish"] = null;
   let dialectTreatment: string | null = null;
+  let dialectCondition: string | null = null;
+  let finishFromExactPrinting = false;
   let skuFoil: boolean | null = null;
 
   const parseDialect = config.titleFormat ? DIALECT_PARSERS[config.titleFormat] : undefined;
@@ -212,10 +214,12 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
     ? { ...product, title: product.title.replace(/^Magic\s+/i, "").replace(/\s+Near Mint$/i, " NM") }
     : product;
   const catalogue = parseCatalogueTitle(parsingProduct, config.titleFormat, config.id === "urban_empire");
-  if (!catalogue && (config.titleFormat === "retailer-catalogue" || config.titleFormat === "pipe-printing" || config.titleFormat === "variant-code" || config.titleFormat === "bracket-code" || config.titleFormat === "out-of-action" || config.titleFormat === "sku-printing")) return [];
+  if (!catalogue && (config.titleFormat === "retailer-catalogue" || config.titleFormat === "pipe-printing" || config.titleFormat === "variant-code" || config.titleFormat === "bracket-code" || config.titleFormat === "out-of-action" || config.titleFormat === "sku-printing" || config.titleFormat === "crystal-collectables" || config.titleFormat === "description-printing")) return [];
   if (catalogue) {
     ({ cardName, setCode, setName, collectorNumber, titleFoil, titleFinish } = catalogue);
     dialectTreatment = catalogue.treatment;
+    dialectCondition = catalogue.condition ?? null;
+    finishFromExactPrinting = catalogue.finishFromExactPrinting === true;
   } else if (parseDialect) {
     // A null result means the listing isn't a single and is skipped.
     const dialect = parseDialect(product);
@@ -419,9 +423,10 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       collectorNumber: config.strictMatching ? variantSku.collectorNumber ?? collectorNumber : collectorNumber ?? variantSku.collectorNumber,
       price: priceNum.toFixed(2),
       priceType: "sell",
-      condition,
-      isFoil: finish !== "nonfoil",
-      finish,
+      condition: dialectCondition ?? condition,
+      isFoil: finishFromExactPrinting ? false : finish !== "nonfoil",
+      finish: finishFromExactPrinting ? undefined : finish,
+      ...(finishFromExactPrinting ? { finishFromExactPrinting: true as const } : {}),
       treatment,
       sourceProductId: String(product.id),
       sourceVariantId: String(variant.id),
@@ -489,10 +494,18 @@ export class ShopifyScraper extends BaseScraper {
     this.log = logger.child({ component: "shopify", store: config.id });
   }
 
+  /**
+   * Stores whose printing identity lives in product metadata need the extra
+   * `description`/image-alt fields. Requesting them for every store would inflate
+   * every catalogue walk, so the query is opt-in per integration.
+   */
+  private get needsMetadata(): boolean {
+    return this.config.id === "urban_empire" || this.config.titleFormat === "description-printing";
+  }
+
   // Running totals for one scrapeAll(), reset at the start of each run so a
   // reused instance doesn't report the previous run's figures.
-  private totalProducts = 0;
-  private totalCards = 0;
+  private totalProducts = 0;  private totalCards = 0;
   private truncatedVariants = 0;
   private requests = 0;
   /** Creation date of the last product seen, for resuming past the limit. */
@@ -527,7 +540,7 @@ export class ShopifyScraper extends BaseScraper {
   /** Fetch one cursor page. Throws — see shopify-graphql.ts on why not null. */
   private async fetchProducts(query: string, cursor: string | null): Promise<GraphQLProductsPage> {
     const response = await this.postJson<StorefrontResponse>(storefrontUrl(this.config.baseUrl), {
-      query: this.config.id === "urban_empire" ? METADATA_PRODUCTS_QUERY : PRODUCTS_QUERY,
+      query: this.needsMetadata ? METADATA_PRODUCTS_QUERY : PRODUCTS_QUERY,
       variables: { query, cursor, pageSize: GRAPHQL_PAGE_SIZE, variantLimit: GRAPHQL_VARIANT_LIMIT },
     }, inspectStorefrontThrottle);
     this.requests++;
@@ -662,7 +675,7 @@ export class ShopifyScraper extends BaseScraper {
     while (true) {
       if (++page > PAGINATION_LIMIT) throw new Error(`${this.config.id}: pagination safety limit reached`);
       const response = await this.postJson<CollectionResponse>(storefrontUrl(this.config.baseUrl), {
-        query: this.config.id === "urban_empire" ? METADATA_COLLECTION_QUERY : COLLECTION_QUERY,
+        query: this.needsMetadata ? METADATA_COLLECTION_QUERY : COLLECTION_QUERY,
         variables: {
           handle,
           cursor,

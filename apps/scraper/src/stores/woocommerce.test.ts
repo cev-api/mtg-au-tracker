@@ -38,6 +38,11 @@ describe("WooCommerce title parsing", () => {
     expect(parseWooTitle("Card [Set] (#12a)").collectorNumber).toBe("12a");
   });
 
+  it("reads set code and collector from a trailing parenthesised code", () => {
+    expect(parseWooTitle("Summon: Bahamut (FIN 1)")).toMatchObject({ cardName: "Summon: Bahamut", collectorNumber: "1", setName: null });
+    expect(parseWooTitle("Aerith Gainsborough (FIN 098)")).toMatchObject({ cardName: "Aerith Gainsborough", collectorNumber: "98" });
+  });
+
   it("returns no collector when the title has none", () => {
     expect(parseWooTitle("Some Sealed Bundle").collectorNumber).toBeNull();
   });
@@ -127,8 +132,7 @@ describe("WooCommerce variation page parsing", () => {
 });
 
 
-it("retains unseen inventory when a WooCommerce variation page fails", async () => {
-  const scraper = new WooCommerceScraper({ id: "test", baseUrl: "https://x.test", categoryId: 1 });
+it("retains unseen inventory when a WooCommerce variation page fails", async () => {  const scraper = new WooCommerceScraper({ id: "test", baseUrl: "https://x.test", categoryId: 1 });
   const fetchProducts = vi.spyOn(scraper as any, "fetchProductPage").mockResolvedValue([
     product({ variations: [{ id: 1 }, { id: 2 }] }),
   ]);
@@ -141,4 +145,36 @@ it("retains unseen inventory when a WooCommerce variation page fails", async () 
     fetchHtml.mockRestore();
     await scraper.close();
   }
+});
+
+describe("XOTIK-style single-variation products", () => {
+  const xotik = (overrides: Record<string, unknown> = {}) => ({
+    id: 10925, name: "Summon: Bahamut (FIN 1)", permalink: "https://xotiktcg.com/product/summon-bahamut-fin-1/",
+    sku: "MTG-FIN-1", is_in_stock: true, attributes: [],
+    variations: [{ id: 11, attributes: [{ name: "Condition", value: "Near Mint" }, { name: "Finish", value: "Normal" }, { name: "Language", value: "English" }] }],
+    prices: { price: "2061", currency_code: "AUD", currency_minor_unit: 2 }, ...overrides,
+  }) as Parameters<typeof toOffers>[0];
+
+  it("publishes the declared language, condition, finish and printing", () => {
+    expect(toOffers(xotik(), null, "https://xotiktcg.com/product/summon-bahamut-fin-1/")).toMatchObject([{
+      rawName: "Summon: Bahamut", setCode: "fin", collectorNumber: "1", condition: "NM", finish: "nonfoil", language: "en", price: "20.61",
+    }]);
+  });
+
+  it("maps a declared non-English language and refuses an unknown one", () => {
+    const japanese = { variations: [{ id: 12, attributes: [{ name: "Language", value: "Japanese" }, { name: "Condition", value: "Near Mint" }, { name: "Finish", value: "Normal" }] }] };
+    expect(toOffers(xotik(japanese), null, "x")).toMatchObject([{ language: "ja" }]);
+    const unknown = { variations: [{ id: 13, attributes: [{ name: "Language", value: "Klingon" }] }] };
+    expect(toOffers(xotik(unknown), null, "x")).toEqual([]);
+  });
+
+  it("requires the declared language exactly, and leaves an undeclared one tolerant", () => {
+    // A language the store states is evidence and must not be relaxed by the
+    // matcher's language-free fallback — including when it states English.
+    expect(toOffers(xotik(), null, "x")[0]).toMatchObject({ language: "en", requireExactLanguage: true });
+    const noLanguage = { variations: [{ id: 14, attributes: [{ name: "Condition", value: "Near Mint" }, { name: "Finish", value: "Normal" }] }] };
+    const [undeclared] = toOffers(xotik(noLanguage), null, "x");
+    expect(undeclared).toMatchObject({ language: "en" });
+    expect(undeclared.requireExactLanguage).toBeUndefined();
+  });
 });

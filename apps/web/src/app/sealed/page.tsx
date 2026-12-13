@@ -1,5 +1,6 @@
 import { SetSymbol } from "@/app/SetSymbol";
 import sql from "@/lib/db/client";
+import { freshSealedListing } from "@/lib/db/freshness";
 import { retailerLabel } from "@/lib/retailer-location";
 import { sealedLabel, sealedSubtypeLabel } from "./labels";
 import { WishlistButton } from "./Wishlist";
@@ -14,11 +15,11 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
   const minimum = min.trim() && Number.isFinite(Number(min)) && Number(min) >= 0 ? Number(min) : null;
   const maximum = max.trim() && Number.isFinite(Number(max)) && Number(max) >= 0 ? Number(max) : null;
   const rows = await sql`SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.release_date, p.booster_count,
-    MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') AS cheapest,
-    (SELECT MIN(w.price_aud) FROM sealed_listings w WHERE w.product_id = p.id AND w.in_stock = true AND w.observed_at >= now() - interval '48 hours') AS wishlist_price,
-    (array_agg(l.image_url ORDER BY l.price_aud) FILTER (WHERE l.in_stock = true AND l.image_url IS NOT NULL AND l.observed_at >= now() - interval '48 hours'))[1] AS image_url,
-    COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') AS stores,
-    bool_or(l.preorder IS TRUE AND l.in_stock = true AND l.observed_at >= now() - interval '48 hours') AS has_preorder
+    MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) AS cheapest,
+    (SELECT MIN(w.price_aud) FROM sealed_listings w WHERE w.product_id = p.id AND w.in_stock = true AND (${freshSealedListing("w")})) AS wishlist_price,
+    (array_agg(l.image_url ORDER BY l.price_aud) FILTER (WHERE l.in_stock = true AND l.image_url IS NOT NULL AND (${freshSealedListing("l")})))[1] AS image_url,
+    COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) AS stores,
+    bool_or(l.preorder IS TRUE AND l.in_stock = true AND (${freshSealedListing("l")})) AS has_preorder
     FROM sealed_products p LEFT JOIN sealed_listings l ON l.product_id = p.id
       AND (${store} = '' OR l.store_id = ${store} OR EXISTS (SELECT 1 FROM marketplace_sellers m WHERE m.marketplace_store_id = l.store_id AND m.seller_id = l.seller_id AND m.linked_store_id = ${store}))
       AND (${preorder} <> 'exclude' OR l.preorder IS NOT TRUE)
@@ -26,14 +27,14 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
     WHERE p.name ILIKE ${`%${q}%`} AND (${category} = '' OR p.category = ${category})
       AND (${subtype} = '' OR p.subtype = ${subtype}) AND (${set} = '' OR p.set_code = ${set})
       AND (${languagePattern} = '' OR p.name ~* ${languagePattern}) AND (${editionPattern} = '' OR p.name ~* ${editionPattern})
-    GROUP BY p.id HAVING (${available} <> '1' OR COUNT(*) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') > 0)
-      AND (${minimum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') >= ${minimum}::numeric)
-      AND (${maximum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') <= ${maximum}::numeric)
-    ORDER BY CASE WHEN ${sort} = 'highest' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') END DESC NULLS LAST,
-      CASE WHEN ${sort} = 'per_pack' AND p.booster_count > 0 THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') / p.booster_count END ASC NULLS LAST,
+    GROUP BY p.id HAVING (${available} <> '1' OR COUNT(*) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) > 0)
+      AND (${minimum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) >= ${minimum}::numeric)
+      AND (${maximum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) <= ${maximum}::numeric)
+    ORDER BY CASE WHEN ${sort} = 'highest' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END DESC NULLS LAST,
+      CASE WHEN ${sort} = 'per_pack' AND p.booster_count > 0 THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) / p.booster_count END ASC NULLS LAST,
       CASE WHEN ${sort} = 'release' THEN p.release_date END DESC NULLS LAST,
-      CASE WHEN ${sort} = 'offers' THEN COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') END DESC,
-      CASE WHEN ${sort} = 'price' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND l.observed_at >= now() - interval '48 hours') END ASC NULLS LAST,
+      CASE WHEN ${sort} = 'offers' THEN COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END DESC,
+      CASE WHEN ${sort} = 'price' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END ASC NULLS LAST,
       p.name LIMIT 101 OFFSET ${(pageNumber - 1) * 100}`;
   const hasMore = rows.length > 100;
   const pageRows = rows.slice(0, 100);

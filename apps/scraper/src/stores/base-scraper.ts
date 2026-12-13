@@ -177,6 +177,8 @@ export abstract class BaseScraper implements StoreScraper {
    * advance the refresh cursor past a publication that might still roll back.
    */
   pageObservations: PageObservation[] = [];
+  /** Incremental sources can retain a page's old offers when any new offer is unmatched. */
+  preservePagesWithUnmatched = false;
   /**
    * Set by adapters that reconcile page by page (Game Locker). Its presence is
    * what tells runStore that untouched rows are untouched, not out of stock.
@@ -204,6 +206,8 @@ export abstract class BaseScraper implements StoreScraper {
    */
   readonly crawlStats = {
     httpRequests: 0,
+    /** Decoded response bytes, for the run report; not a wire-size measurement. */
+    downloadedBytes: 0,
     requestsSkipped: 0,
     targetsDiscovered: 0,
     targetsVerified: 0,
@@ -351,7 +355,9 @@ export abstract class BaseScraper implements StoreScraper {
         this.assertBrowserResponseOk(response, url);
       }
       // Rendered DOM, not the raw body: callers parse the page after hydration.
-      return await page.content();
+      const content = await page.content();
+      this.crawlStats.downloadedBytes += Buffer.byteLength(content, "utf8");
+      return content;
     } finally {
       await page.close().catch(() => {});
       await this.countBrowserRequest();
@@ -382,6 +388,7 @@ export abstract class BaseScraper implements StoreScraper {
         log.warn({ url, selector }, "Selector not found after page load");
       });
       const content = await page.content();
+      this.crawlStats.downloadedBytes += Buffer.byteLength(content, "utf8");
       this.lastRequestAt = Date.now();
       return content;
     } finally {
@@ -471,6 +478,17 @@ export abstract class BaseScraper implements StoreScraper {
     return JSON.parse(text) as T;
   }
 
+  /** Rate-limited, retry-aware JSON fetch retaining pagination headers, without browser fallback. */
+  protected async fetchJsonWithHeaders<T>(url: string): Promise<{ data: T; headers: Headers }> {
+    await this.rateLimit();
+    try {
+      return await this.withRetry(url, async () => {
+        const result = await this.fetchTextResponsePlain(url, "application/json");
+        return { data: JSON.parse(result.text) as T, headers: result.headers };
+      });
+    } finally { this.lastRequestAt = Date.now(); }
+  }
+
   /**
    * POST a JSON body and parse the JSON response.
    *
@@ -503,6 +521,10 @@ export abstract class BaseScraper implements StoreScraper {
   }
 
   protected async fetchTextPlain(url: string, accept: string, postBody?: string, userAgent = USER_AGENT): Promise<string> {
+    return (await this.fetchTextResponsePlain(url, accept, postBody, userAgent)).text;
+  }
+
+  private async fetchTextResponsePlain(url: string, accept: string, postBody?: string, userAgent = USER_AGENT): Promise<{ text: string; headers: Headers }> {
     this.crawlStats.httpRequests++;
     // Node's fetch() has no default timeout: a server that accepts the
     // connection and then never responds hangs the whole scrape forever.
@@ -522,11 +544,25 @@ export abstract class BaseScraper implements StoreScraper {
     });
 
     const text = await response.text();
+    const classified = this.classifyPlainResponse(response.status, (name) => response.headers.get(name), text, url, response.headers);
+    this.crawlStats.downloadedBytes += Buffer.byteLength(classified.text, "utf8");
+    return classified;
+  }
 
+  /**
+   * Classify the response while retaining headers for callers that need them.
+   */
+  private classifyPlainResponse(
+    status: number,
+    getHeader: (name: string) => string | null,
+    text: string,
+    url: string,
+    headers: Headers = new Headers(),
+  ): { text: string; headers: Headers } {
     // Some rate limiters return an HTML challenge body with status 429. Preserve
     // the status and Retry-After for sources that use a persistent cooldown.
-    if (this.stopOnRateLimit && response.status === 429) {
-      const after = response.headers.get("Retry-After");
+    if (this.stopOnRateLimit && status === 429) {
+      const after = getHeader("Retry-After");
       const ms = after && /^\d+$/.test(after) ? Number(after) * 1000 : after ? Date.parse(after) - Date.now() : NaN;
       throw new RetryableHttpError(429, url, Number.isFinite(ms) ? Math.max(0, ms) : undefined);
     }
@@ -534,21 +570,20 @@ export abstract class BaseScraper implements StoreScraper {
     if (isChallengeBody(text)) {
       throw new ChallengeDetectedError("Cloudflare interstitial body");
     }
-    if (response.status === 403) {
+    if (status === 403) {
       throw new ChallengeDetectedError(`HTTP 403 — likely bot challenge`);
     }
-    if (RETRYABLE_STATUSES.has(response.status)) {
-      const after = response.headers.get("Retry-After");
+    if (RETRYABLE_STATUSES.has(status)) {
+      const after = getHeader("Retry-After");
       const milliseconds = after && /^\d+$/.test(after)
         ? Number(after) * 1000
         : after ? Date.parse(after) - Date.now() : NaN;
-      throw new RetryableHttpError(response.status, url, Number.isNaN(milliseconds) ? undefined : Math.max(0, milliseconds));
+      throw new RetryableHttpError(status, url, Number.isNaN(milliseconds) ? undefined : Math.max(0, milliseconds));
     }
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} fetching ${url}`);
+    if (status < 200 || status >= 300) {
+      throw new Error(`HTTP ${status} fetching ${url}`);
     }
-
-    return text;
+    return { text, headers };
   }
 
   // Fetch a JSON endpoint by navigating a real browser page (handles Referer/cookies/CF).
@@ -567,6 +602,7 @@ export abstract class BaseScraper implements StoreScraper {
         throw new Error(`HTTP ${response?.status() ?? "?"} fetching JSON from ${url}`);
       }
       delivered = true;
+      this.crawlStats.downloadedBytes += Buffer.byteLength(text, "utf8");
       return JSON.parse(text) as T;
     } finally {
       await page.close().catch(() => {});

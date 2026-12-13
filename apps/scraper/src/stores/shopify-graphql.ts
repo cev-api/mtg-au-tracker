@@ -156,6 +156,12 @@ export const SEALED_COLLECTION_QUERY = `
   }
 `;
 
+/** Vault's product descriptions disclose pickup-only preorder restrictions. */
+export const VAULT_SEALED_COLLECTION_QUERY = SEALED_COLLECTION_QUERY.replace(
+  "            productType\n",
+  "            productType\n            description\n",
+);
+
 export const COLLECTION_QUERY = `
   query CollectionProducts($handle: String!, $cursor: String, $pageSize: Int!, $variantLimit: Int!) {
     collection(handle: $handle) {
@@ -196,11 +202,11 @@ export const COLLECTION_QUERY = `
 /** Opt in only for retailers whose printing identifiers appear in product metadata. */
 export const METADATA_COLLECTION_QUERY = COLLECTION_QUERY.replace(
   "            productType\n",
-  "            productType\n            description\n            featuredImage { altText }\n",
+  "            productType\n            descriptionHtml\n            featuredImage { altText }\n",
 );
 export const METADATA_PRODUCTS_QUERY = PRODUCTS_QUERY.replace(
   "          productType\n",
-  "          productType\n          description\n          featuredImage { altText }\n",
+  "          productType\n          descriptionHtml\n          featuredImage { altText }\n",
 );
 
 /**
@@ -245,6 +251,7 @@ interface GqlProductNode {
   productType: string | null;
   featuredImage?: { url?: string; altText?: string | null } | null;
   description?: string | null;
+  descriptionHtml?: string | null;
   /** Source provenance from the existing collection/product requests. */
   createdAt?: string;
   updatedAt?: string;
@@ -414,7 +421,8 @@ export function toShopifyProduct(node: GqlProductNode): ShopifyProduct {
     product_type: node.productType ?? "",
     ...(node.featuredImage?.url ? { imageUrl: node.featuredImage.url } : {}),
     ...(node.featuredImage?.altText ? { imageAlt: node.featuredImage.altText } : {}),
-    ...(node.description ? { description: node.description } : {}),
+    ...(node.descriptionHtml || node.description
+      ? { description: node.descriptionHtml ?? node.description ?? null } : {}),
     ...(node.createdAt ? { createdAt: node.createdAt } : {}),
     ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
     tags: node.tags,

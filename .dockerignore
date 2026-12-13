@@ -18,3 +18,6 @@ LICENSE.md
 
 # Private local tooling and deployment configuration
 .local-tools/
+
+# Private local configuration
+.private/

@@ -376,9 +376,14 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
         WITH merged AS (
           INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
             price_type, condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata)
-          SELECT printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
-            price_type, condition, in_stock, url, now(), inventory_quantity, original_price, source_metadata
-          FROM scraped_public_offers
+          SELECT s.printing_id, s.store_id, s.seller_id, s.seller_name, s.price_aud, s.shipping_aud,
+            s.price_type, s.condition, s.in_stock, s.url, now(), s.inventory_quantity, s.original_price,
+            -- The finish belongs to the printing, not to what the source said. Recording
+            -- it here makes the resolved finish auditable even when the adapter withheld
+            -- one and the matcher inferred it, and on cache hits where no inference ran.
+            COALESCE(s.source_metadata, '{}'::jsonb) || jsonb_build_object('finish', p.finish)
+          FROM scraped_public_offers s
+          JOIN printings p ON p.id = s.printing_id
           ON CONFLICT(printing_id, store_id, price_type, (COALESCE(condition, '')), (COALESCE(seller_id, '')))
           DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock,
             seller_name = excluded.seller_name, shipping_aud = excluded.shipping_aud, url = excluded.url,
@@ -460,6 +465,7 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
         DELETE FROM store_prices sp
         USING unmatched_cards u
         WHERE sp.store_id = ${storeId} AND u.store_id = ${storeId} AND u.source_url = sp.url
+          ${incremental ? sql`AND EXISTS (SELECT 1 FROM verified_pages v WHERE v.url = sp.url)` : sql``}
           AND NOT EXISTS (
             SELECT 1 FROM scraped_public_offers s
             WHERE s.printing_id = sp.printing_id AND s.price_type = sp.price_type
@@ -499,7 +505,7 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
       `);
       const changed = moved?.changed ?? 0;
       const unchanged = Math.max(0, reverified - changed);
-      const verifiedUntil = pages > 0 ? new Date() : null;
+      const verifiedUntil = pages > 0 ? new Date().toISOString() : null;
       await tx.execute(sql`
         UPDATE scrape_runs SET status = ${reliable ? "success" : "partial"}, published = true,
           offers_inserted = ${inserted}, offers_updated = ${reverified}, offers_removed = ${removedCount},

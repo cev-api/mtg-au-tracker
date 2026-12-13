@@ -33,7 +33,7 @@ describe("verified marketplace seller links", () => {
     // name both is a guess and does not belong in this file.
     for (const link of VERIFIED_SELLER_LINKS) {
       expect(link.evidence).toMatch(/name match/i);
-      expect(link.evidence).toMatch(/\.(com\.au|co|au|com)/i);
+      expect(link.evidence).toMatch(/\.(com\.au|co\.nz|co|au|com|cc)/i);
     }
   });
 

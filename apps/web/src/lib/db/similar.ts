@@ -8,6 +8,7 @@ import {
   type SimilarityMode,
 } from "@mtg-au/shared";
 import sql from "./client";
+import { freshListing } from "./freshness";
 import type { SearchTile } from "../search-v2/types";
 
 export type SimilarFilters = {
@@ -175,8 +176,8 @@ export const findSimilar = derivedCache(
       JOIN card_listings cl ON cl.card_id = c.id AND cl.printing_id = p.id JOIN stores s ON s.id = cl.store_id
       JOIN eligible_sources h ON h.store_id=cl.store_id
       WHERE c.id = ANY(${results.map((c) => c.id)}::text[]) AND cl.in_stock
-        AND cl.price_type = 'sell' AND cl.condition = 'NM' AND p.language = 'en' AND cl.scraped_at >= now() - INTERVAL '3 days'
-      ORDER BY c.id,p.id,cl.retailer_key,(cl.seller_id IS NULL) DESC,cl.price_aud::numeric,cl.id
+        AND cl.price_type = 'sell' AND cl.condition = 'NM' AND p.language = 'en' AND ${freshListing("cl")}
+      ORDER BY c.id,p.id,cl.retailer_key,cl.price_aud::numeric,(cl.seller_id IS NULL) DESC,cl.id
     ) SELECT DISTINCT ON(card_id) * FROM retailer_offers ORDER BY card_id,price,printing_id,store_id
   `
       : [];

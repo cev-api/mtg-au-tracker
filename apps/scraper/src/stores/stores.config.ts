@@ -51,7 +51,7 @@ export interface ShopifyStoreConfig {
   //                        e.g. "Zenos yae Galvus (Borderless) 384 Rare FINAL FANTASY Foil NM/M"
   //   "flag-prefix"        "[FOIL] Mountain (Chocobo Track Foil) #481 - LAND FIC - Commander: FINAL FANTASY"
   //   "set-slash-collector" "Haru-Onna PLST/SOK-132" — Scryfall set + collector after the name
-  titleFormat?: "retailer-catalogue" | "all-in-title" | "flag-prefix" | "set-slash-collector" | "pipe-printing" | "bracket-code" | "variant-code" | "collector-set-title" | "out-of-action" | "sku-printing";
+  titleFormat?: "retailer-catalogue" | "all-in-title" | "flag-prefix" | "set-slash-collector" | "pipe-printing" | "bracket-code" | "variant-code" | "collector-set-title" | "out-of-action" | "sku-printing" | "crystal-collectables" | "description-printing";
   // true: variants represent physical store locations (e.g. "Bendigo", "Geelong"),
   // not condition/foil. Collapse per-foil-type; condition implied NM; foil from SKU;
   // inStock = true if any location variant is available. (GUF-style stores.)
@@ -86,7 +86,9 @@ export interface WooCommerceStoreConfig {
   id: string;              // matches stores.id in DB (e.g. "mana_reserve")
   baseUrl: string;         // e.g. "https://manareserve.com.au"
   /** WooCommerce product_cat term id for MTG singles, from /wp-json/wc/store/v1/products/categories. */
-  categoryId: number;
+  categoryId?: number;
+  /** Several categories that together hold the singles catalogue (duplicates are absorbed). */
+  categoryIds?: number[];
   /** Product pages fetched in parallel for per-variation prices. Default 4. */
   concurrency?: number;
 }
@@ -117,8 +119,18 @@ export interface StoreConfig {
   // carry a seller_id and the site presents the seller, not the marketplace.
   // Links to independently scraped retailers live in marketplace-sellers.config.ts.
   marketplace?: boolean;
+  /** Pause a sealed source without deleting its configuration or existing observations. */
+  sealedScrapingDisabled?: boolean;
   /** Independently verified sealed collection, separate from singles capability. */
-  sealedShopify?: { collectionHandle: string; collectionHandles?: string[]; baseUrl?: string };
+  sealedShopify?: { collectionHandle: string; collectionHandles?: string[]; baseUrl?: string; requireMtgEvidence?: boolean };
+  /** Verified WooCommerce Store API categories containing MTG sealed products. */
+  sealedWooCommerce?: { categoryIds: number[]; baseUrl?: string };
+  /** Rendered Odoo category; online availability requires independent verification. */
+  sealedOdoo?: { categoryPath: string };
+  /** Verified rendered Neto product category. */
+  sealedNeto?: { categoryPath: string };
+  /** Verified e-retailer ASP.NET category. */
+  sealedAspNet?: { categoryUrl: string };
   sealedMagento?: { categoryPath: string };
   sealedMarketplace?: "game_locker";
   /** Flat sealed-order postage from the store's published shipping policy, AUD. */
@@ -160,6 +172,21 @@ export const STORE_REGISTRY: StoreConfig[] = [
     id: "game_locker", name: "Game Locker", baseUrl: "https://gamelocker.co", scraperEnabled: true, sealedMarketplace: "game_locker",
     logoUrl: null, flatShippingAud: null, marketplace: true,
   },
+  {
+    // A full supported-finish crawl and page-scoped publication were verified
+    // in a disposable database; listing pages are fetched sequentially.
+    id: "bzaar", name: "Bzaar", baseUrl: "https://www.bzaar.com.au", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null, marketplace: true,
+  },
+  { id: "ryft", name: "Ryft", baseUrl: "https://www.ryft.com.au", scraperEnabled: false, sealedScrapingDisabled: true,
+    logoUrl: null, flatShippingAud: 9.95, sealedShippingAud: 9.95, sealedFreeShippingThresholdAud: 150,
+    sealedOdoo: { categoryPath: "/shop/category/trading-cards-magic-the-gathering-386" } },
+  { id: "milsims", name: "Milsims Games", baseUrl: "https://www.milsims.com.au", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null, sealedFreeShippingThresholdAud: 200,
+    sealedNeto: { categoryPath: "/collectable-and-trading-card-games/magic-the-gathering/" } },
+  { id: "the_games_shop", name: "The Games Shop", baseUrl: "https://www.thegamesshop.com.au", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null,
+    sealedAspNet: { categoryUrl: "https://www.thegamesshop.com.au/estore/category/trading%20card%20games/magic%20the%20gathering.aspx" } },
   {
     // Titles carry set and collector number ("(TMT-302)") and the SKU repeats
     // them with the finish ("MTG-TMT-302-F-…"), so it matches on identifiers
@@ -387,6 +414,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
     id: "out_of_action", name: "Out of Action", baseUrl: "https://outofaction.com.au", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
     shopify: { collectionHandles: ["mtg-the-hobbit"], productTypes: ["Trading Card"], strictMatching: true, titleFormat: "out-of-action" },
+    sealedShopify: { collectionHandle: "sealed-product", requireMtgEvidence: true }, sealedShippingAud: 10.95, sealedFreeShippingThresholdAud: 150,
   },
   {
     // Verified independent stock from Modbury on shared printings. Exact type and
@@ -422,7 +450,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["MTG Single"] },
   },
   {
-    id: "one_place_tcs", sealedShopify: { collectionHandle: "all-sealed" }, name: "One Place Trading Card Shop", baseUrl: "https://oneplacetcs.com.au", scraperEnabled: true,
+    id: "one_place_tcs", sealedShopify: { collectionHandle: "magic-the-gathering-singles-copy" }, name: "One Place Trading Card Shop", baseUrl: "https://oneplacetcs.com.au", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["MTG Single"] },
   },
@@ -552,6 +580,8 @@ export const STORE_REGISTRY: StoreConfig[] = [
     id: "frenly_bricks", name: "Frenly Bricks", baseUrl: "https://frenlybricks.store", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, titleFormat: "retailer-catalogue", productTypes: ["Trading Cards"] },
+    sealedShopify: { collectionHandle: "magic-the-gathering-sealed", collectionHandles: ["magic-the-gathering-sealed", "magic-the-gathering-booster-boxes", "mtg-sealed"] },
+    sealedShippingAud: 9.95, sealedFreeShippingThresholdAud: 100,
   },
   {
     id: "turtle_tcg", sealedShopify: { collectionHandle: "magic-the-gathering" }, sealedShippingAud: 10, name: "Turtle TCG", baseUrl: "https://turtletcg.com.au", scraperEnabled: true,
@@ -632,9 +662,54 @@ export const STORE_REGISTRY: StoreConfig[] = [
     shopify: { collectionHandle: null, strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue", setAliases: CATALOGUE_SET_ALIASES },
   },
   // Sealed-only integrations: the singles gate stays off until independently validated.
+  { id: "arkhaven", name: "Arkhaven Games & Hobbies", baseUrl: "https://arkhaven.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" } },
+  { id: "franks_collectable_cards", name: "Frank's Collectable Cards", baseUrl: "https://frankscollectablecards.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" } },
+  { id: "dorky_desires", name: "Dorky Desires", baseUrl: "https://dorkydesires.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" } },
+  { id: "online_coins_collectables", name: "Online Coins and Collectables", baseUrl: "https://onlinecoinsandcollectables.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" } },
+  { id: "games_world", name: "Games World", baseUrl: "https://www.gamesworld.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedWooCommerce: { categoryIds: [1886, 2476, 2477, 2475, 2481, 2482] } },
+  { id: "mind_games", name: "Mind Games", baseUrl: "https://www.m-g.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedWooCommerce: { categoryIds: [158] } },
+  { id: "dark_wolf_collectibles", name: "Dark Wolf Collectibles", baseUrl: "https://darkwolfcollectibles.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedWooCommerce: { categoryIds: [77] } },
+  { id: "tcg_overvault", name: "TCG Overvault", baseUrl: "https://tcgovervault.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedWooCommerce: { categoryIds: [1144] } },
+  {
+    // Titles carry name + (SET collector) and the SKU repeats it (MTG-FIN-1);
+    // attributes declare condition, finish and language explicitly. Prices are
+    // integer minor units (2061 = $20.61); the store's generated SEO description
+    // prints the raw value as dollars, so it is not a price source.
+    id: "xotiktcg", name: "XOTIK TCG", baseUrl: "https://xotiktcg.com", scraperEnabled: true, logoUrl: null, flatShippingAud: null,
+    wooCommerce: { categoryIds: [87, 98, 111] },
+    sealedWooCommerce: { categoryIds: [110] },
+  },
+  // Five sealed products, currently all out of stock; the source is configured so
+  // restocks publish without another code change.
+  { id: "the_collectors_syndicate", name: "The Collectors Syndicate", baseUrl: "https://tcsyndicate.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedWooCommerce: { categoryIds: [28] } },
+  { id: "cards_and_combat", name: "Cards and Combat", baseUrl: "https://cardsandcombat.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", collectionHandles: ["magic-the-gathering", "mtg", "mtg-the-hobbit-1"] } },
+  { id: "awno_games", name: "AWNO Games", baseUrl: "https://awnogames.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" },
+    // Titles carry name, collector and rarity; the product description adds the
+    // set name and stated condition. Non-English stock is explicitly labelled.
+    shopify: { collectionHandle: "mtg-singles", productTypes: ["Magic: The Gathering Singles"], strictMatching: true, titleFormat: "description-printing", setAliases: CATALOGUE_SET_ALIASES } },
+  { id: "dragons_of_the_coast", name: "Dragons of the Coast", baseUrl: "https://dragonsofthecoast.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering" } },
+  // Server-rendered bespoke storefront (Shopify variants behind it). Its own
+  // Storefront token belongs to the store's widget and is not used.
+  { id: "beskar_forge", name: "Beskar Forge Gaming", baseUrl: "https://beskarforge.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
   { id: "gb_toys", name: "GB Toys", baseUrl: "https://gbtoys.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering" } },
   { id: "lootable", name: "Lootable", baseUrl: "https://lootable.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering-sealed" } },
-  { id: "crystal_collectables_tcg", name: "Crystal Collectables TCG", baseUrl: "https://crystalcollectablestcg.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "mtg-sealed" } },
+  { id: "crystal_collectables_tcg", name: "Crystal Collectables TCG", baseUrl: "https://crystalcollectablestcg.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    // Titles append "<set name> <SETCODE> Magic: The Gathering"; the sealed matcher
+    // strips that verified suffix before tokenising.
+    sealedShopify: { collectionHandle: "mtg-sealed" },
+    shopify: { collectionHandle: "magic-the-gathering-singles", productTypes: ["Magic: The Gathering Singles"], strictMatching: true, titleFormat: "crystal-collectables" } },
   { id: "gate_keepers_tcg", sealedFreeShippingThresholdAud: 250, name: "Gate Keepers TCG & Collectables", baseUrl: "https://gatekeeperstcg.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-sealed" } },
   { id: "just_card_stuff", name: "Just Card Stuff", baseUrl: "https://justcardstuff.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "tcg-magic-the-gathering-sealed-product" } },
   { id: "tabletop_commons", sealedShippingAud: 11, sealedFreeShippingThresholdAud: 100, name: "Tabletop Commons", baseUrl: "https://tabletopcommons.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering-sealed" } },
@@ -709,8 +784,14 @@ export function crystalCommerceStores(): CrystalCommerceStoreConfig[] {
 export function wooCommerceStores(): WooCommerceStoreConfig[] {
   return STORE_REGISTRY.filter(
     (s): s is StoreConfig & { wooCommerce: NonNullable<StoreConfig["wooCommerce"]> } =>
-      s.scraperEnabled && s.wooCommerce !== undefined
+      s.scraperEnabled && !s.singlesScrapingDisabled && s.wooCommerce !== undefined
   ).map((s) => ({ id: s.id, baseUrl: s.baseUrl, ...s.wooCommerce }));
+}
+
+/** Sealed scheduling is independent of the singles gate. */
+export function sealedStores(): StoreConfig[] {
+  return STORE_REGISTRY.filter((s) => !s.sealedScrapingDisabled
+    && (s.sealedShopify || s.sealedWooCommerce || s.sealedOdoo || s.sealedNeto || s.sealedAspNet || s.sealedMagento || s.sealedMarketplace));
 }
 
 export function magentoStores(): MagentoStoreConfig[] {

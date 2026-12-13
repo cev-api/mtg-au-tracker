@@ -24,7 +24,7 @@ import type { ScrapedCard } from "@mtg-au/shared";
  * Bumped whenever matching logic changes in a way that could alter a result.
  * Cached mappings from an older revision are ignored rather than trusted.
  */
-export const MATCHER_REVISION = 1;
+export const MATCHER_REVISION = 3;
 
 /** Round-robin 32-bit FNV-1a. Two independent seeds make the pair a 64-bit digest. */
 function hash32(text: string, seed: number): string {
@@ -58,7 +58,7 @@ export function sourceKeyFor(card: ScrapedCard): string {
  */
 export function identityFingerprint(card: ScrapedCard, exactPrinting: boolean): string {
   return digest([
-    "v1",
+    "v2",
     card.rawName,
     card.sourceTitle ?? "",
     card.setCode ?? "",
@@ -70,7 +70,14 @@ export function identityFingerprint(card: ScrapedCard, exactPrinting: boolean): 
     card.scryfallId ?? "",
     card.unmatchedReason ?? "",
     card.alternateName ?? "",
-    card.requiresExactPrinting ? "exact" : "",
+    // Matching semantics, not source data: two listings with identical names,
+    // sets and prices can resolve differently because one adapter withholds a
+    // finish or derives the language from a Scryfall id. A cached mapping made
+    // under one semantic must never be reused under the other.
+    card.languageFromScryfallId ? "language-from-id" : "",
+    card.finishFromExactPrinting ? "finish-from-printing" : "",
+    (card.requiresExactPrinting ? (card.requireExactLanguage ? "exact+language" : "exact") : (card.requireExactLanguage ? "language" : "")) +
+      (card.requiredPromoType ? `+promo:${card.requiredPromoType}` : ""),
     card.sourceNameCleanup ? "clean" : "",
     card.resolveSetFromCollector ? "collector-set" : "",
     exactPrinting ? "strict" : "legacy",

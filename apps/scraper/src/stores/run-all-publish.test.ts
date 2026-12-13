@@ -86,13 +86,13 @@ beforeEach(() => {
   state.medium = [];
 });
 
-describe("publishing completed groups", () => {
+describe("publishing completed groups when per-store publication is disabled", () => {
   it("makes a finished store visible while a heavy store is still scraping", async () => {
     const slow = deferred();
     state.stores = [{ id: "fast" }, { id: "slow" }];
     register("fast");
     register("slow", () => slow.promise);
-    const run = runAllStores();
+    const run = runAllStores({ publishPerStore: false });
     try {
       await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:fast"));
       expect(state.rebuild).not.toHaveBeenCalledWith(expect.any(Array), "group:heavy");
@@ -110,7 +110,7 @@ describe("publishing completed groups", () => {
     register("fast");
     register("slow", async () => { slowFinished.resolve(); });
     state.refresh.mockImplementationOnce(() => firstRefresh.promise);
-    const run = runAllStores();
+    const run = runAllStores({ publishPerStore: false });
     try {
       await slowFinished.promise;
       await vi.waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
@@ -127,20 +127,20 @@ describe("publishing completed groups", () => {
     state.stores = [{ id: "fast" }, { id: "failed" }];
     register("fast");
     register("failed", async () => { throw new Error("upstream unavailable"); });
-    await runAllStores();
+    await runAllStores({ publishPerStore: false });
     expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast"]);
   });
   it("rebuilds only once for several stores in the same group", async () => {
     state.stores = [{ id: "one" }, { id: "two" }, { id: "three" }];
     for (const store of state.stores) register(store.id);
-    await runAllStores();
+    await runAllStores({ publishPerStore: false });
     expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast"]);
   });
 
   it("does not rebuild an entirely failed group", async () => {
     state.stores = [{ id: "failed" }];
     register("failed", async () => { throw new Error("unavailable"); });
-    await runAllStores();
+    await runAllStores({ publishPerStore: false });
     expect(state.rebuild).not.toHaveBeenCalled();
   });
 
@@ -154,7 +154,7 @@ describe("publishing completed groups", () => {
     register("shopify_one");
     register("shopify_two");
     register("woo", () => medium.promise);
-    const run = runAllStores();
+    const run = runAllStores({ publishPerStore: false });
     try {
       await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:fast"));
       // Both fast stores are done and published while the medium store is still going.
@@ -164,5 +164,48 @@ describe("publishing completed groups", () => {
       await run;
     }
     expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "group:medium");
+  });
+});
+
+
+describe("per-store publication", () => {
+  it("publishes a finished store before another store in the same lane completes", async () => {
+    const slow = deferred();
+    state.stores = [{ id: "one" }, { id: "two" }];
+    register("one");
+    register("two", () => slow.promise);
+    const run = runAllStores();
+    try {
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "store:one"));
+      expect(state.rebuild).not.toHaveBeenCalledWith(expect.any(Array), "store:two");
+    } finally {
+      slow.resolve();
+      await run;
+    }
+    expect(state.rebuild).toHaveBeenCalledWith(expect.any(Array), "store:two");
+  });
+
+  it("serializes store publications and continues after a failed refresh", async () => {
+    const first = deferred();
+    state.stores = [{ id: "one" }, { id: "two" }];
+    register("one");
+    register("two");
+    state.rebuild.mockImplementationOnce(async () => { await first.promise; throw new Error("refresh failed"); });
+    const run = runAllStores();
+    try {
+      await vi.waitFor(() => expect(state.rebuild).toHaveBeenCalledTimes(1));
+      expect(state.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      first.resolve();
+      await run;
+    }
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["store:one", "store:two"]);
+  });
+
+  it("does not publish a failed store", async () => {
+    state.stores = [{ id: "failed" }];
+    register("failed", async () => { throw new Error("unavailable"); });
+    await runAllStores();
+    expect(state.rebuild).not.toHaveBeenCalled();
   });
 });

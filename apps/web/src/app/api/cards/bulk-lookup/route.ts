@@ -3,6 +3,7 @@ import sql from "@/lib/db";
 import { withApiGuard } from "@/lib/api-helpers";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { MAX_BULK_CARDS, MAX_CARD_QTY, RATE_LIMIT_BULK_LOOKUP_PER_MINUTE } from "@/lib/config";
+import { freshListing } from "@/lib/db/freshness";
 
 const checkRateLimit = createRateLimiter(RATE_LIMIT_BULK_LOOKUP_PER_MINUTE, 60 * 1000);
 
@@ -114,7 +115,7 @@ async function lookupBySetCollector(
       sp.url
     FROM printings p
     JOIN cards c ON c.id = p.card_id
-    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
+    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
       AND sp.in_stock = true
       AND sp.price_type = 'sell'
     JOIN stores s ON s.id = sp.store_id
@@ -155,7 +156,7 @@ async function lookupByName(inputName: string, qty: number): Promise<BulkLookupR
       sp.url
     FROM cards c
     JOIN printings p ON p.card_id = c.id
-    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
+    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
       AND sp.in_stock = true
       AND sp.price_type = 'sell'
     JOIN stores s ON s.id = sp.store_id

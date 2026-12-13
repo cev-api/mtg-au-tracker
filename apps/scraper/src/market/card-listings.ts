@@ -18,10 +18,8 @@
  * card's rows are contiguous, so Postgres reuses the space the delete just freed rather than
  * scattering them. A full rebuild remains the way to undo scatter from any other cause.
  *
- * `suppressed` is computed here rather than by each reader: a marketplace seller that is the same
- * retailer we already scrape directly would otherwise appear twice on every card page and in every
- * "N stores from $X". Computing it once means the precedence rule lives in one place and every
- * consumer only needs `WHERE NOT suppressed`.
+ * Linked marketplace and direct offers remain visible as separate purchase channels.
+ * Their shared retailer_key keeps distinct-retailer counts from counting the same seller twice.
  */
 
 import { sql, type SQL } from "drizzle-orm";
@@ -49,23 +47,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const listingSelect = (predicate: SQL) => sql`
   SELECT p.card_id, sp.id, sp.printing_id, sp.store_id,
          sp.seller_id, sp.seller_name,
-         -- A marketplace seller that is the same retailer we already scrape
-         -- directly must not be counted twice. The direct row wins; the
-         -- marketplace copy is suppressed only for printings the direct
-         -- scrape actually has in stock, so it still supplements a gap.
-         EXISTS (
-           SELECT 1
-           FROM store_prices direct
-           JOIN marketplace_sellers ms
-             ON ms.marketplace_store_id = sp.store_id
-            AND ms.seller_id = sp.seller_id
-           WHERE sp.seller_id IS NOT NULL
-             AND direct.store_id = ms.linked_store_id
-             AND direct.printing_id = sp.printing_id
-             AND direct.price_type = sp.price_type
-             AND direct.condition IS NOT DISTINCT FROM sp.condition
-             AND direct.in_stock
-         ) AS suppressed,
+         -- Different sales channels can have different prices, fees, and links.
+         -- Preserve both; retailer_key, below, handles distinct-retailer counts.
+         false AS suppressed,
          -- One identity per retailer, whichever route the offer came from,
          -- so "N stores from $X" counts a retailer once.
          CASE

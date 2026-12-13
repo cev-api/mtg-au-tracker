@@ -54,11 +54,14 @@ interface WooProduct {
   prices: { price: string; regular_price?: string; currency_code: string; currency_minor_unit: number };
 }
 
-interface WooVariation {
+export interface WooVariation {
   variation_id?: number;
   display_price?: number;
   display_regular_price?: number;
   is_in_stock?: boolean;
+  is_purchasable?: boolean;
+  backorders_allowed?: boolean;
+  is_on_backorder?: boolean;
   attributes?: Record<string, string>;
 }
 
@@ -105,6 +108,16 @@ export function parseWooTitle(title: string): {
       treatment: extractTreatment(bare[3] ?? "") ?? null,
     };
   }
+  // "Summon: Bahamut (FIN 1)" — set code and collector inside the parentheses.
+  const coded = /^(.*?)\s*\(([a-z0-9]{2,6})\s+([0-9]+[a-z]?)\)$/i.exec(decoded);
+  if (coded) {
+    return {
+      cardName: stripVariant(coded[1]),
+      setName: null,
+      collectorNumber: coded[3].replace(/^0+(?=\d)/, "").toLowerCase(),
+      treatment: null,
+    };
+  }
   return { cardName: stripVariant(decoded.split(/\s+-\s+/)[0]), setName: null, collectorNumber: null, treatment: null };
 }
 
@@ -115,6 +128,19 @@ function axisOf(attributes: Record<string, string> | undefined, axis: string): s
     if (key.replace(/^attribute_/, "").replace(/^pa_/, "") === axis) return value;
   }
   return null;
+}
+
+const LANGUAGE_CODES: Record<string, string> = {
+  english: "en", japanese: "ja", german: "de", french: "fr", italian: "it",
+  spanish: "es", portuguese: "pt", korean: "ko", russian: "ru", chinese: "zh",
+};
+
+/** A declared language the adapter cannot map is never silently treated as English. */
+function languageOf(value: string | null): string | null {
+  if (!value) return null;
+  const normalised = value.trim().toLowerCase();
+  if (LANGUAGE_CODES[normalised]) return LANGUAGE_CODES[normalised];
+  return /^[a-z]{2}$/.test(normalised) ? normalised : null;
 }
 
 function finishOf(label: string | null): "nonfoil" | "foil" | "etched" {
@@ -176,7 +202,7 @@ export function toOffers(
   if (!collectorNumber) return [];
 
   const out: ScrapedCard[] = [];
-  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched", variantId?: number, originalPrice?: string | null, finishLabel?: string | null) => {
+  const push = (price: string | null, condition: string | null, finish: "nonfoil" | "foil" | "etched", variantId?: number, originalPrice?: string | null, finishLabel?: string | null, language = "en", languageDeclared = false) => {
     if (!price) return;
     out.push({
       sourceProductId: String(product.id), sourceVariantId: variantId == null ? null : String(variantId),
@@ -186,7 +212,11 @@ export function toOffers(
       setCode,
       setName: parsed.setName,
       collectorNumber,
-      language: "en",
+      language,
+      // A language the store states is evidence; a language it omits is not. Only a
+      // declared one forbids the matcher's language-free fallback, so an untagged
+      // catalogue keeps the tolerance it needs for mislabelled English stock.
+      ...(languageDeclared ? { requireExactLanguage: true as const } : {}),
       finish,
       isFoil: finish !== "nonfoil",
       treatment: parsed.treatment ?? undefined,
@@ -203,6 +233,9 @@ export function toOffers(
     for (const variation of variationPrices) {
       if (variation.is_in_stock === false) continue;
       const price = variation.display_price == null ? null : variation.display_price.toFixed(2);
+      const declaredLanguage = axisOf(variation.attributes, "language");
+      const language = languageOf(declaredLanguage);
+      if (declaredLanguage && !language) continue;
       push(
         price,
         conditionOf(axisOf(variation.attributes, "condition")),
@@ -210,6 +243,8 @@ export function toOffers(
         variation.variation_id,
         variation.display_regular_price == null ? null : variation.display_regular_price.toFixed(2),
         axisOf(variation.attributes, "finish"),
+        language ?? "en",
+        declaredLanguage !== null,
       );
     }
     return out;
@@ -220,6 +255,9 @@ export function toOffers(
   const axes = Object.fromEntries(
     (only?.attributes ?? []).map((a) => [`attribute_pa_${a.name.toLowerCase()}`, a.value]),
   );
+  const declaredLanguage = axisOf(axes, "language");
+  const language = languageOf(declaredLanguage);
+  if (declaredLanguage && !language) return out;
   push(
     priceFromMinorUnits(product.prices.price, product.prices.currency_minor_unit ?? 2),
     conditionOf(axisOf(axes, "condition")),
@@ -227,6 +265,8 @@ export function toOffers(
     only?.id,
     product.prices.regular_price ? priceFromMinorUnits(product.prices.regular_price, product.prices.currency_minor_unit ?? 2) : null,
     axisOf(axes, "finish"),
+    language ?? "en",
+    declaredLanguage !== null,
   );
   return out;
 }
@@ -242,6 +282,7 @@ export class WooCommerceScraper extends BaseScraper {
 
   constructor(private readonly config: WooCommerceStoreConfig) {
     super();
+    if (!(config.categoryIds?.length ?? 0) && !config.categoryId) throw new Error(`${config.id}: configure a WooCommerce category`);
     this.log = logger.child({ component: "woocommerce", store: config.id });
   }
 
@@ -249,6 +290,7 @@ export class WooCommerceScraper extends BaseScraper {
     let offers = 0;
     let products = 0;
     const multiVariation: WooProduct[] = [];
+    const seenProducts = new Set<number>();
     // A deliberate truncation for bounded test runs only. Like GL_MAX_CARDS it
     // publishes a partial catalogue, so it warns rather than passing quietly and
     // also marks the crawl incomplete so nothing is inferred about skipped rows.
@@ -257,29 +299,33 @@ export class WooCommerceScraper extends BaseScraper {
       this.crawlComplete = false;
       this.log.warn({ pageCap }, "WOO_MAX_PAGES truncates the crawl — this run publishes a partial catalogue");
     }
+    const categories = this.config.categoryIds?.length ? this.config.categoryIds : [this.config.categoryId!];
 
     // Paged to exhaustion rather than to `X-WP-TotalPages`: the plain fetch helper
     // returns a body, not headers, and a short page is an unambiguous end.
-    for (let page = 1; page <= pageCap; page++) {
-      const batch = await this.fetchProductPage(page);
-      products += batch.length;
-      for (const product of batch) {
-        if (!product.is_in_stock) continue;
-        if ((product.variations?.length ?? 0) > 1) {
-          multiVariation.push(product);
-          continue;
+    for (const category of categories) {
+      for (let page = 1; page <= pageCap; page++) {
+        const batch = await this.fetchProductPage(category, page);
+        products += batch.length;
+        for (const product of batch) {
+          if (!product.is_in_stock || seenProducts.has(product.id)) continue;
+          seenProducts.add(product.id);
+          if ((product.variations?.length ?? 0) > 1) {
+            multiVariation.push(product);
+            continue;
+          }
+          for (const card of toOffers(product, null, product.permalink)) {
+            offers++;
+            yield card;
+          }
         }
-        for (const card of toOffers(product, null, product.permalink)) {
-          offers++;
-          yield card;
+        if (batch.length < PER_PAGE) break;
+        if (page === pageCap) {
+          this.crawlComplete = false;
+          break;
         }
+        if (page % 25 === 0) this.log.info({ category, page, products, offers }, "WooCommerce progress");
       }
-      if (batch.length < PER_PAGE) break;
-      if (page === pageCap) {
-        this.crawlComplete = false;
-        break;
-      }
-      if (page % 25 === 0) this.log.info({ page, products, offers }, "WooCommerce progress");
     }
 
     // Only the products the listing could not price individually need their page.
@@ -307,12 +353,12 @@ export class WooCommerceScraper extends BaseScraper {
     this.log.info({ products, offers }, "WooCommerce catalogue finished");
   }
 
-  private pageUrl(page: number): string {
-    return `${this.config.baseUrl}/wp-json/wc/store/v1/products?per_page=${PER_PAGE}&category=${this.config.categoryId}&page=${page}`;
+  private pageUrl(category: number, page: number): string {
+    return `${this.config.baseUrl}/wp-json/wc/store/v1/products?per_page=${PER_PAGE}&category=${category}&page=${page}`;
   }
 
-  private async fetchProductPage(page: number): Promise<WooProduct[]> {
-    const body = await this.fetchTextPlain(this.pageUrl(page), "application/json");
+  private async fetchProductPage(category: number, page: number): Promise<WooProduct[]> {
+    const body = await this.fetchTextPlain(this.pageUrl(category, page), "application/json");
     return JSON.parse(body) as WooProduct[];
   }
 }

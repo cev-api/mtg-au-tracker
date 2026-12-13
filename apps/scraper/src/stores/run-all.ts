@@ -30,7 +30,7 @@ import { refreshMarket } from "../market/refresh-market.js";
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
 import { db, schema, withSourceScrapeLock } from "../lib/db.js";
-import { STAGE_BATCH_SIZE, STORE_CONCURRENCY } from "../lib/config.js";
+import { STAGE_BATCH_SIZE, STORE_CONCURRENCY, STORE_PUBLISH_PER_STORE } from "../lib/config.js";
 import { matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher, type MatchResult } from "../matching/card-matcher.js";
 import { matchSourceCard } from "../matching/match-source-card.js";
@@ -57,10 +57,12 @@ import { CardCritterScraper } from "./cardcritter.js";
 import { GrandJGamesScraper } from "./grandjgames.js";
 import { GameLockerScraper } from "./gamelocker.js";
 import { WooCommerceScraper } from "./woocommerce.js";
+import { BeskarForgeScraper } from "./beskarforge.js";
+import { BzaarIncrementalScraper } from "./bzaar.js";
 import { MagentoScraper } from "./magento.js";
 import { ShopifyScraper } from "./shopify.js";
 import { CrystalCommerceScraper } from "./crystalcommerce.js";
-import { shopifyStores, crystalCommerceStores, wooCommerceStores, magentoStores } from "./stores.config.js";
+import { STORE_REGISTRY, shopifyStores, crystalCommerceStores, wooCommerceStores, magentoStores } from "./stores.config.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
@@ -68,6 +70,7 @@ import type { BaseScraper } from "./base-scraper.js";
 import { ChallengeDetectedError, isTransientFetchError, RetryableHttpError } from "./base-scraper.js";
 import type { ScrapedCard } from "@mtg-au/shared";
 import { logger } from "../lib/logger.js";
+import { canonicalPageKey } from "../matching/identity.js";
 
 const log = logger.child({ component: "run-all" });
 
@@ -82,7 +85,10 @@ export const SCRAPERS: Record<string, () => BaseScraper> = {
   warhold: () => new SinglesCatalogueScraper("warhold"),
   card_critter: () => new CardCritterScraper(),
   grand_j_games: () => new GrandJGamesScraper(),
+  beskar_forge: () => new BeskarForgeScraper(),
   game_locker: () => new GameLockerScraper(),
+  ...Object.fromEntries(STORE_REGISTRY.filter((s) => s.id === "bzaar" && s.scraperEnabled && !s.singlesScrapingDisabled)
+    .map((s) => [s.id, () => new BzaarIncrementalScraper(s.id)])),
   ...Object.fromEntries(
     wooCommerceStores().map((config) => [config.id, () => new WooCommerceScraper(config)])
   ),
@@ -138,7 +144,7 @@ export async function runStore(
   // Test doubles and hand-built scrapers predate these; a missing counter is zero,
   // not a reason to fail a scrape that otherwise worked.
   const crawlStats = scraper.crawlStats ?? {
-    httpRequests: 0, requestsSkipped: 0, targetsDiscovered: 0,
+    httpRequests: 0, downloadedBytes: 0, requestsSkipped: 0, targetsDiscovered: 0,
     targetsVerified: 0, targetsSkipped: 0, targetsOverdue: 0,
   };
 
@@ -175,6 +181,7 @@ export async function runStore(
 
   let offerBatch: StagedOffer[] = [];
   let pendingObservations: PageObservation[] = [];
+  const unmatchedPages = new Set<string>();
   let unmatchedBatch: {
     rawName: string; rawSetName: string | null; rawPrice: string | null;
     sourceUrl: string; reason: string;
@@ -209,7 +216,10 @@ export async function runStore(
       const observations = pendingObservations;
       pendingObservations = [];
       if (incremental && scraper.pageSchedule) {
-        await stagePageObservations(runId, storeId, observations, scraper.pageSchedule);
+        const safeObservations = scraper.preservePagesWithUnmatched
+          ? observations.map((o) => unmatchedPages.has(o.pageKey) ? { ...o, verified: false, error: "unmatched_offers" } : o)
+          : observations;
+        await stagePageObservations(runId, storeId, safeObservations, scraper.pageSchedule);
       }
     }
     if (unmatchedBatch.length > 0) {
@@ -249,6 +259,7 @@ export async function runStore(
         totalConfidence += result.confidence;
         matched++;
       } else {
+        if (incremental && scraper.preservePagesWithUnmatched) unmatchedPages.add(card.sourcePageKey ?? canonicalPageKey(card.sourceUrl));
         const cause = reason ?? "no_exact_printing";
         unmatchedReasons[cause] = (unmatchedReasons[cause] ?? 0) + 1;
         unmatchedBatch.push(buildUnmatchedRow(storeId, card, cause));
@@ -349,6 +360,9 @@ export async function runStore(
   if (scraper instanceof ShopifyScraper && ["hoko_collectables", "urban_empire", "heretics_haven"].includes(storeId)) {
     await db.execute(sql`UPDATE scrape_runs SET source_diagnostics = ${JSON.stringify(scraper.sourceDiagnostics)}::jsonb WHERE id = ${runId}`);
   }
+  if (scraper instanceof BzaarIncrementalScraper) {
+    await db.execute(sql`UPDATE scrape_runs SET source_diagnostics = ${JSON.stringify({ unsupportedFinishes: scraper.unsupportedFinishes })}::jsonb WHERE id = ${runId}`);
+  }
 
   let summary: PublicationSummary | null = null;
   try {
@@ -402,6 +416,7 @@ export async function runStore(
       reliable,
       mode: incremental ? "incremental" : "full",
       http_requests: crawlStats.httpRequests,
+      downloaded_bytes: crawlStats.downloadedBytes,
       requests_skipped: crawlStats.requestsSkipped,
       targets: incremental ? {
         discovered: crawlStats.targetsDiscovered,
@@ -516,6 +531,8 @@ export interface StoreRunOptions {
   only?: readonly string[];
   /** Ignore the persisted schedule. Used by explicit/manual invocations. */
   force?: boolean;
+  /** Override the configured publication cadence for this run. */
+  publishPerStore?: boolean;
 }
 
 export async function runAllStores(options: StoreRunOptions = {}): Promise<void> {
@@ -570,8 +587,8 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   const matcher = new CardMatcher();
   await matcher.build();
 
-  // Group stores by how many requests their adapter needs, and publish after each
-  // GROUP completes rather than once per run.
+  // Group stores by how many requests their adapter needs. Website publication is
+  // per store by default, or per lane when STORE_PUBLISH_PER_STORE is false.
   //
   // Grouping is by adapter, not by listing count: request count is what decides
   // duration, and the two disagree wildly. Game Locker holds ~430k offers but needs
@@ -583,14 +600,16 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   // requests, so while it runs it owns the box's slow disks. In its own lane it starts
   // immediately and the rest of the catalogue is fresh within minutes.
   const gameLockerIds = new Set(["game_locker"]);
+  const marketplaceIds = new Set(["bzaar"]);
   const heavyIds = new Set(crystalCommerceStores().map((c) => c.id));
   // One page per set (Playwright), one page per product (WooCommerce), or one page per
   // 36 listings (Magento): slow, but not hours.
   const mediumIds = new Set([...wooCommerceStores().map((c) => c.id), ...magentoStores().map((c) => c.id), "mtg_mate"]);
   const gameLockerStores = enabledStores.filter((s) => gameLockerIds.has(s.id));
+  const marketplaceStores = enabledStores.filter((s) => marketplaceIds.has(s.id));
   const heavyStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && heavyIds.has(s.id));
   const mediumStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !heavyIds.has(s.id) && mediumIds.has(s.id));
-  const fastStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !heavyIds.has(s.id) && !mediumIds.has(s.id));
+  const fastStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !marketplaceIds.has(s.id) && !heavyIds.has(s.id) && !mediumIds.has(s.id));
 
   log.info(
     {
@@ -598,49 +617,54 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
       medium: mediumStores.map((s) => s.id),
       heavy: heavyStores.map((s) => s.id),
       gameLocker: gameLockerStores.map((s) => s.id),
+      marketplace: marketplaceStores.map((s) => s.id),
       concurrency: STORE_CONCURRENCY,
     },
     "Starting store scrapes",
   );
 
-  // Publish once per completed group, serialized so two groups finishing together do
-  // not run two publication passes at once.
+  // Serialize listing refreshes so lanes never run competing publication passes.
+  // A failed refresh must not prevent subsequent stores from publishing.
   let refreshChain = Promise.resolve();
-  const publishGroup = async (group: string, health: StoreHealth[]) => {
-    if (health.length > 0) logLaneDone(group, health);
-    // A lane where nothing changed (an incremental run whose pages were all
-    // unchanged) must not rebuild the listing table.
+  const publishStores = async (reason: string, health: StoreHealth[]) => {
     const published = health
       .filter((store) => store.issue !== "error" && (store.changes ?? store.total) > 0)
       .map((store) => store.storeId);
+    if (published.length === 0) return;
     const cards = [...new Set(health.flatMap((store) => store.affectedCardIds ?? []))];
-    if (published.length > 0) {
-      refreshChain = refreshChain.then(() => refreshPrices(`group:${group}`, published, cards));
-      await refreshChain;
-    }
-    return health;
+    refreshChain = refreshChain.then(() => refreshPrices(reason, published, cards))
+      .catch((err) => log.error({ err, reason }, "Store publication failed"));
+    await refreshChain;
   };
+  const publishPerStore = options.publishPerStore ?? STORE_PUBLISH_PER_STORE;
 
-  // All lanes start together and each publishes when it finishes, so a heavy lane
-  // never holds back one that is already done. Concurrency stays limited.
+  // Keep Game Locker and marketplace work behind the completed fast lane, as before.
   let openGameLocker!: () => void;
   const fastGroupPublished = new Promise<void>((resolve) => {
     openGameLocker = resolve;
   });
   const runLane = (group: string, stores: typeof fastStores, concurrency: number) =>
-    mapWithConcurrency(stores, concurrency, (store) => scrapeStore(store.id, matcher))
-      .then((health) => publishGroup(group, health));
+    mapWithConcurrency(stores, concurrency, async (store) => {
+      const health = await scrapeStore(store.id, matcher);
+      if (publishPerStore) await publishStores(`store:${store.id}`, [health]);
+      return health;
+    }).then(async (health) => {
+      if (health.length > 0) logLaneDone(group, health);
+      if (!publishPerStore) await publishStores(`group:${group}`, health);
+      return health;
+    });
 
   const fastLane = runLane("fast", fastStores, STORE_CONCURRENCY).finally(openGameLocker);
   const mediumLane = runLane("medium", mediumStores, 1);
   const heavyLane = runLane("heavy", heavyStores, 1);
   const gameLockerLane = fastGroupPublished.then(() => runLane("game-locker", gameLockerStores, 1));
+  const marketplaceLane = fastGroupPublished.then(() => runLane("marketplace", marketplaceStores, 1));
 
-  const [fastHealth, mediumHealth, heavyHealth, gameLockerHealth] = await Promise.all([
-    fastLane, mediumLane, heavyLane, gameLockerLane,
+  const [fastHealth, mediumHealth, heavyHealth, gameLockerHealth, marketplaceHealth] = await Promise.all([
+    fastLane, mediumLane, heavyLane, gameLockerLane, marketplaceLane,
   ]);
 
-  logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth, ...gameLockerHealth]);
+  logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth, ...gameLockerHealth, ...marketplaceHealth]);
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 

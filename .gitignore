@@ -15,3 +15,6 @@ coverage/
 
 # Local editor settings
 .vscode/
+
+# Private local configuration
+.private/

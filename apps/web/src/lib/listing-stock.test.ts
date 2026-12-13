@@ -20,4 +20,15 @@ describe("listing stock selection", () => {
     rows.sort((a, b) => compareListings(a, b, (x, y) => x.price - y.price));
     expect(rows.map((row) => row.name)).toEqual(["cheap-in", "dear-in", "cheap-out", "dear-out"]);
   });
+
+  it("ranks unverified offers between current stock and delisted offers", () => {
+    const rows = [
+      { name: "out", inStock: false, stale: false, price: 1 },
+      { name: "unverified-dear", inStock: true, stale: true, price: 90 },
+      { name: "current-dear", inStock: true, stale: false, price: 80 },
+      { name: "unverified-cheap", inStock: true, stale: true, price: 2 },
+    ];
+    rows.sort((a, b) => compareListings(a, b, (x, y) => x.price - y.price));
+    expect(rows.map((row) => row.name)).toEqual(["current-dear", "unverified-cheap", "unverified-dear", "out"]);
+  });
 });

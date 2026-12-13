@@ -316,10 +316,10 @@ export async function persistPageObservations(
     const values = batch.map((observation) => {
       const decision = decideRefresh(null, observation, now, config);
       return sql`(${storeId}, ${observation.pageKey}, ${observation.pageUrl}, ${decision.classification},
-        ${now}, ${observation.verified ? now : null}, ${observation.fingerprint},
+        ${now.toISOString()}, ${observation.verified ? now.toISOString() : null}, ${observation.fingerprint},
         ${observation.priceFingerprint ?? null}, ${observation.stockFingerprint ?? null},
         ${observation.verified ? observation.offers : 0}, ${observation.verified ? 0 : 1},
-        ${decision.priority}, ${decision.nextDueAt}, ${observation.error ?? null})`;
+        ${decision.priority}, ${decision.nextDueAt.toISOString()}, ${observation.error ?? null})`;
     });
     await executor.execute(sql`
       INSERT INTO source_page_state(store_id, page_key, page_url, classification,
@@ -345,7 +345,7 @@ export async function persistPageObservations(
             OR excluded.stock_fingerprint IS DISTINCT FROM source_page_state.stock_fingerprint
             THEN 'active'
           ELSE 'stable' END,
-        last_attempted_at = ${now},
+        last_attempted_at = ${now.toISOString()},
         last_verified_at = COALESCE(excluded.last_verified_at, source_page_state.last_verified_at),
         last_changed_at = CASE
           WHEN excluded.last_verified_at IS NOT NULL

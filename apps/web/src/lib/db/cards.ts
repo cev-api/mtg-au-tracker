@@ -1,4 +1,5 @@
 import { sql } from "./client.js";
+import { freshListing } from "./freshness.js";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import {
@@ -82,6 +83,9 @@ export type PrintingRow = {
   shipping_aud: string | null;
   condition: string | null;
   in_stock: boolean | null;
+  scraped_at: string;
+  /** Server-computed: the observation is inside LISTING_FRESHNESS_HOURS. */
+  is_fresh: boolean | null;
   store_url: string | null;
 };
 
@@ -134,6 +138,15 @@ export type PrintingWithPrices = {
     shippingAud: string | null;
     condition: string | null;
     inStock: boolean;
+    /**
+     * Server-computed freshness of this observation. An in-stock row that is not
+     * fresh is *unverified*, not available: it must not set a current price, count
+     * towards availability or enter Optimise, but it stays visible with its link so
+     * the shopper can check the store themselves.
+     */
+    fresh: boolean;
+    /** When the source last confirmed this offer; old rows are history, not stock. */
+    scrapedAt: string;
     url: string | null;
   }[];
 };
@@ -294,14 +307,14 @@ export async function getCardMetadata(slug: string): Promise<CardMetadata | null
       (
         SELECT MIN(sp.price_aud::numeric)::text
         FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
       ) AS cheapest_price,
       (
         -- Distinct retailers, not distinct scraping sources: a marketplace
         -- seller that is also scraped directly is one retailer.
         SELECT COUNT(DISTINCT sp.retailer_key)::int
         FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
       ) AS store_count,
       (
         SELECT CASE WHEN sp.seller_name IS NOT NULL
@@ -309,7 +322,7 @@ export async function getCardMetadata(slug: string): Promise<CardMetadata | null
                     ELSE s.name END
         FROM card_listings sp
         JOIN stores s ON s.id = sp.store_id
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
         ORDER BY sp.price_aud::numeric ASC
         LIMIT 1
       ) AS cheapest_store,
@@ -360,7 +373,7 @@ export const getAvailableInventory = cache(unstable_cache(async () => {
            COUNT(DISTINCT l.retailer_key)::int AS retailer_count
     FROM card_listings l
     JOIN stores s ON s.id = l.store_id
-    WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+    WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
       AND s.scraper_enabled
   `;
   return { offerCount: row?.offer_count ?? 0, retailerCount: row?.retailer_count ?? 0 };
@@ -406,6 +419,8 @@ export async function getPrintingsWithPrices(
       sp.shipping_aud,
       sp.condition,
       sp.in_stock,
+      sp.scraped_at::text AS scraped_at,
+      (${freshListing("sp")}) AS is_fresh,
       sp.url AS store_url
     FROM printings p
     LEFT JOIN card_listings sp
@@ -451,6 +466,8 @@ export async function getPrintingsWithPrices(
         shippingAud: row.shipping_aud ?? null,
         condition: row.condition,
         inStock: row.in_stock ?? false,
+        fresh: row.is_fresh === true,
+        scrapedAt: row.scraped_at,
         url: row.store_url,
       });
     }

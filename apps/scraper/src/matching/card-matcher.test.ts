@@ -148,6 +148,107 @@ describe("Level 0 — set_collector", () => {
   });
   // Raptor listed "Strike It Rich (Retro Frame) 12 Foil Uncommon Modern Horizons 2 NM/M";
   // MH2 #12 is Esper Sentinel. The collector number must not win over the name.
+  describe("printing-referenced language and finish", () => {
+    const AKROMA_EN_NF = {
+      id: "aaa111_en", setCode: "soa", setName: "Secrets of Strixhaven: Mystical Archive",
+      collectorNumber: "131", isFoil: false, finish: "nonfoil" as const, cardName: "Akroma's Will",
+    };
+    const AKROMA_JA_F = {
+      id: "aaa111_ja", setCode: "soa", setName: "Secrets of Strixhaven: Mystical Archive",
+      collectorNumber: "131", isFoil: true, finish: "foil" as const, cardName: "Akroma's Will", language: "ja",
+    };
+    const ONLY_FOIL = {
+      id: "bbb222_en", setCode: "tst", setName: "Test Set",
+      collectorNumber: "7", isFoil: true, finish: "foil" as const, cardName: "Only Foil",
+    };
+    const BOTH_FINISHES_NF = {
+      id: "ccc333_en", setCode: "tst", setName: "Test Set",
+      collectorNumber: "8", isFoil: false, finish: "nonfoil" as const, cardName: "Both Finishes",
+    };
+    const BOTH_FINISHES_F = {
+      id: "ccc333_en_f", setCode: "tst", setName: "Test Set",
+      collectorNumber: "8", isFoil: true, finish: "foil" as const, cardName: "Both Finishes",
+    };
+    const base = {
+      price: "1.00", priceType: "sell" as const, condition: "NM",
+      inStock: true, sourceUrl: "https://example.com", setName: null,
+    };
+    beforeEach(() => matcher.buildForTesting([AKROMA_EN_NF, AKROMA_JA_F, ONLY_FOIL, BOTH_FINISHES_NF, BOTH_FINISHES_F]));
+
+    it("resolves the language from a Scryfall id instead of assuming English", () => {
+      const japanese = matcher.match({ ...base, rawName: "Akroma's Will", setCode: "soa", collectorNumber: "131",
+        scryfallId: "aaa111", languageFromScryfallId: true, finish: "foil", isFoil: true });
+      expect(japanese.printingId).toBe("aaa111_ja");
+      expect(japanese.matchType).toBe("set_collector");
+      expect(matcher.match({ ...base, rawName: "Akroma's Will", setCode: "soa", collectorNumber: "131", isFoil: false, scryfallId: "not-in-catalogue", languageFromScryfallId: true }).printingId).toBeNull();
+    });
+
+    it("uses a printing's only finish, and refuses an ambiguous one", () => {
+      expect(matcher.match({ ...base, rawName: "Only Foil", setCode: "tst", collectorNumber: "7", isFoil: false, finishFromExactPrinting: true }).printingId).toBe("bbb222_en");
+      expect(matcher.match({ ...base, rawName: "Both Finishes", setCode: "tst", collectorNumber: "8", isFoil: false, finishFromExactPrinting: true }).printingId).toBeNull();
+    });
+
+    it("resolves finishFromExactPrinting to the printing's own finish, not the source's default", () => {
+      // The adapter emitted isFoil: false because it had no finish to report. The
+      // resolved printing must be the foil one, and the matcher must not report a
+      // nonfoil printing for it.
+      const onlyFoil = matcher.match({ ...base, rawName: "Only Foil", setCode: "tst", collectorNumber: "7", isFoil: false, finishFromExactPrinting: true });
+      expect(onlyFoil).toMatchObject({ printingId: "bbb222_en", matchType: "set_collector" });
+      // A printing that exists in two finishes cannot be resolved from set+collector.
+      expect(matcher.match({ ...base, rawName: "Both Finishes", setCode: "tst", collectorNumber: "8", isFoil: false, finishFromExactPrinting: true }).printingId).toBeNull();
+    });
+
+    describe("requireExactLanguage", () => {
+      // Real Scryfall UUIDs: ids are allocated per physical language, so a Japanese
+      // printing and its English equivalent are different cards to Scryfall.
+      const SOL_RING_LTC_EN = {
+        id: "5805f64c-dd88-4e94-8f0a-a01dae67e3ba", setCode: "ltc", setName: "Tales of Middle-earth Commander",
+        collectorNumber: "284", isFoil: false, finish: "nonfoil" as const, cardName: "Sol Ring",
+      };
+      // Abrade, Secrets of Strixhaven Mystical Archive #37 — Scryfall reports lang: ja.
+      const ABRADE_SOA_JA = {
+        id: "5426f829-c726-4c57-a33b-dcb5df927519_foil", setCode: "soa", setName: "Secrets of Strixhaven: Mystical Archive",
+        collectorNumber: "37", isFoil: true, finish: "foil" as const, cardName: "Abrade", language: "ja",
+      };
+      const ABRADE_SOA_EN = {
+        id: "11111111-2222-4333-8444-555555555555", setCode: "soa", setName: "Secrets of Strixhaven: Mystical Archive",
+        collectorNumber: "37", isFoil: false, finish: "nonfoil" as const, cardName: "Abrade",
+      };
+      beforeEach(() => matcher.buildForTesting([SOL_RING_LTC_EN, ABRADE_SOA_JA, ABRADE_SOA_EN]));
+
+      it("keeps the language-free legacy tolerance for an unlabelled English listing", () => {
+        // Legacy (non-exact) matching lets set + collector + finish identify the only
+        // printing of that number, even when it is not the English one.
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true }).printingId)
+          .toBe(ABRADE_SOA_JA.id);
+      });
+
+      it("forbids the legacy shortcut when the source declared its language", () => {
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true, requireExactLanguage: true }).printingId)
+          .toBeNull();
+      });
+
+      it("forbids the exact-pipeline language relaxation for a declared language", () => {
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true }, true).printingId)
+          .toBe(ABRADE_SOA_JA.id);
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true, requireExactLanguage: true }, true).printingId)
+          .toBeNull();
+      });
+
+      it("takes the language from the Scryfall id and rejects contradictory or unresolved evidence", () => {
+        const fromId = matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true,
+          scryfallId: "5426f829-c726-4c57-a33b-dcb5df927519", languageFromScryfallId: true });
+        expect(fromId.printingId).toBe(ABRADE_SOA_JA.id);
+        // A stated language that disagrees with the id identifies nothing.
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true,
+          scryfallId: "5426f829-c726-4c57-a33b-dcb5df927519", language: "en", languageFromScryfallId: true }).printingId).toBeNull();
+        // An id the index does not know is unresolved, not English.
+        expect(matcher.match({ ...base, rawName: "Abrade", setCode: "soa", collectorNumber: "37", finish: "foil", isFoil: true,
+          scryfallId: "99999999-8888-4777-8666-555555555555", languageFromScryfallId: true }).printingId).toBeNull();
+      });
+    });
+  });
+
   describe("name cross-check", () => {
     const ESPER_SENTINEL_MH2_F = {
       id: "esper-mh2-f", setCode: "mh2", setName: "Modern Horizons 2",
@@ -729,6 +830,11 @@ describe("language disagreement", () => {
     m.buildForTesting([swamp("367", "ph", "sw-367-ph"), swamp("367", "en", "sw-367-en")]);
     expect(m.match({ ...listing, language: "ja" }).printingId).toBeNull();
   });
+  it("does not relax a source-confirmed language", () => {
+    const m = new CardMatcher();
+    m.buildForTesting([swamp("367", "ph", "sw-367-ph")]);
+    expect(m.match({ ...listing, language: "en", requireExactLanguage: true }, true).printingId).toBeNull();
+  });
   it("keeps a real language match ahead of the language-free fallback", () => {
     const m = new CardMatcher();
     m.buildForTesting([swamp("367", "en", "sw-367-en"), swamp("9", "ph", "sw-9-ph")]);
@@ -778,6 +884,16 @@ describe("Surge Foil identity across all matching paths", () => {
 });
 
 describe("hard finish constraints for every source", () => {
+  it("requires a source-confirmed special finish on the Scryfall printing", () => {
+    const m = new CardMatcher();
+    m.buildForTesting([{ id: "special_foil", cardName: "Cloud, Midgar Mercenary", setCode: "fin", setName: "Final Fantasy",
+      collectorNumber: "564", language: "en", isFoil: true, finish: "foil", promoTypes: ["chocobotrackfoil"] }]);
+    const offer: ScrapedCard = { rawName: "Cloud, Midgar Mercenary", setCode: "fin", setName: "Final Fantasy", collectorNumber: "564",
+      language: "en", finish: "foil", isFoil: true, condition: "NM", price: "6.00", priceType: "sell", inStock: true,
+      requiredPromoType: "chocobotrackfoil", sourceUrl: "https://example.com/card" };
+    expect(m.match(offer, true).printingId).toBe("special_foil");
+    expect(m.match({ ...offer, requiredPromoType: "rainbowfoil" }, true).printingId).toBeNull();
+  });
   it.each([false,true])("never substitutes foil for nonfoil or vice versa, strict = %s", (strict) => {
     const card: ScrapedCard = { rawName: "Rith, the Awakener", setCode: "inv", setName: null, collectorNumber: null,
       isFoil: false, finish: "nonfoil", price: "3.50", priceType: "sell", condition: "NM", inStock: true, sourceUrl: "https://example.com" };
@@ -959,4 +1075,18 @@ describe("diagnose", () => {
   it("reports an unsupported language rather than a missing card", () => {
     expect(matcher.diagnose(card({ language: "ja" }))).toBe("unsupported_language");
   });
+});
+
+it("uses the requested printing id when collector index entries collide", () => {
+  const m = new CardMatcher();
+  const printing = { cardName: "Sol Ring", setCode: "ltc", setName: "Commander", collectorNumber: "284", isFoil: false };
+  m.buildForTesting([
+    { ...printing, id: "5805f64c-dd88-4e94-8f0a-a01dae67e3ba" },
+    { ...printing, id: "synthetic-collision" },
+  ]);
+  const offer: ScrapedCard = { rawName: "Sol Ring", setCode: "ltc", setName: "Commander", sourceUrl: "https://example.test/1", collectorNumber: "284", isFoil: false,
+    condition: "NM", price: "3.36", priceType: "sell", inStock: true,
+    scryfallId: "5805f64c-dd88-4e94-8f0a-a01dae67e3ba", languageFromScryfallId: true, requiresExactPrinting: true };
+  expect(m.match(offer).printingId).toBe("5805f64c-dd88-4e94-8f0a-a01dae67e3ba");
+  expect(m.match({ ...offer, setCode: "other" }).printingId).toBeNull();
 });

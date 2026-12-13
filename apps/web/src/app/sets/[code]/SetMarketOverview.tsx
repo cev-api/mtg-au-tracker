@@ -26,7 +26,7 @@ export function SetMarketOverview({ market, total }: { market: ReturnType<typeof
       label: "Fewest sellers",
       value: fewestSellers?.name ?? "—",
       detail: fewestSellers
-        ? `${plural(fewestSellers.sellerCount, "tracked source")}${fewestSellersTies > 1 ? ` · ${fewestSellersTies} cards tied` : ""}`
+        ? `${plural(fewestSellers.sellerCount, "retailer")}${fewestSellersTies > 1 ? ` · ${fewestSellersTies} cards tied` : ""}`
         : "No in-stock offers",
       href: fewestSellers?.href,
     },

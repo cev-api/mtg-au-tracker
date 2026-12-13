@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { STORE_REGISTRY, shopifyStores, crystalCommerceStores, storeBaseUrl } from "./stores.config.js";
+import { STORE_REGISTRY, shopifyStores, crystalCommerceStores, wooCommerceStores, sealedStores, storeBaseUrl } from "./stores.config.js";
 
 describe("stores.config", () => {
   it("has unique store ids", () => {
@@ -30,6 +30,14 @@ describe("stores.config", () => {
     expect(STORE_REGISTRY.find((s) => s.id === "mayhem_collectables")).toMatchObject({ scraperEnabled: true, singlesScrapingDisabled: true });
     expect(shopifyStores().some((s) => s.id === "mayhem_collectables")).toBe(false);
   });
+
+  it("schedules configured sealed sources independently of the singles gate", () => {
+    expect(STORE_REGISTRY.find((s) => s.id === "vault_games")?.sealedShopify).toBeDefined();
+    expect(sealedStores().some((s) => s.id === "vault_games")).toBe(true);
+    expect(STORE_REGISTRY.find((s) => s.id === "mana_reserve")).toMatchObject({ scraperEnabled: true });
+    expect(wooCommerceStores().some((s) => s.id === "mana_reserve")).toBe(true);
+  });
+
 });
 
 describe("storeBaseUrl", () => {

@@ -28,11 +28,13 @@ vi.mock("../src/lib/db.js", async (original) => ({
     return state.db;
   },
 }));
-vi.mock("../../web/src/lib/db/client", () => ({
-  default: (...args: unknown[]) =>
-    (state.sql as (...args: unknown[]) => unknown)(...args),
-}));
-vi.mock("../../web/node_modules/next/cache.js", () => ({
+vi.mock("../../web/src/lib/db/client", () => {
+  const sql = (...args: unknown[]) => typeof args[0] === "string"
+    ? { strings: [`"${args[0].replaceAll('"', '""')}"`], values: [] }
+    : (state.sql as (...args: unknown[]) => unknown)(...args);
+  return { default: sql, sql };
+});
+vi.mock("next/cache", () => ({
   unstable_cache: (fn: unknown) => fn,
 }));
 const enabled = Boolean(process.env.MARKET_TEST_PGLITE_PATH);
@@ -197,6 +199,17 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
       },
       begin: async (fn: (client: object) => Promise<unknown>) =>
         engine.transaction((tx) => fn(makeClient(tx))),
+      savepoint: async (fn: (client: object) => Promise<unknown>) => {
+        await engine.exec("SAVEPOINT nested_drizzle");
+        try {
+          const result = await fn(makeClient(engine));
+          await engine.exec("RELEASE SAVEPOINT nested_drizzle");
+          return result;
+        } catch (err) {
+          await engine.exec("ROLLBACK TO SAVEPOINT nested_drizzle");
+          throw err;
+        }
+      },
     });
     state.db = drizzle(makeClient(pg) as never);
     await pg.exec(`CREATE TABLE cards(id text PRIMARY KEY, name text, slug text, oracle_text text, type_line text,
@@ -222,6 +235,7 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
       "0025_market_observations.sql",
       "0026_incremental_scraper.sql",
       "0027_durable_staging.sql",
+      "0028_verified_empty.sql",
     ].map((name) => readFileSync(new URL(`../drizzle/${name}`, import.meta.url), "utf8"));
     await (
       state.db as {
@@ -457,6 +471,9 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     expect(run).toMatchObject({ status: "failed", published: false });
   });
   it("supersedes a corrected placement instead of retaining it as out of stock", async () => {
+    await pg.exec(`INSERT INTO printings(id,card_id,set_code,set_name,collector_number,rarity) VALUES
+      ('lgn_foil','c1','lgn','Legions','1','rare'), ('dmr_foil','c1','dmr','Remastered','1','rare'),
+      ('other','c2','tst','Test','2','rare')`);
     await scrape("a", [
       card("lgn_foil", { sourceUrl: "https://example.test/product", sourceVariantId: "v1" }),
       card("other", { sourceUrl: "https://example.test/other", sourceVariantId: "v2" }),
@@ -544,7 +561,7 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
       ),
     ).toHaveLength(1);
   });
-  it("deduplicates linked retailer offers and calculates an exact numeric median", async () => {
+  it("counts linked channels once while using the lowest channel price for the median", async () => {
     await scrape("a", [card("p1", { price: "1.00" })]);
     await scrape("b", [card("p1", { price: "3.00" })]);
     await scrape("c", [card("p1", { price: "9.00" })]);
@@ -558,14 +575,14 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
       "SELECT retailers,min_price::text,median_price::text FROM market_current",
     );
     expect(m.retailers).toBe(3);
-    expect(Number(m.min_price)).toBe(1);
+    expect(Number(m.min_price)).toBe(0.5);
     expect(Number(m.median_price)).toBe(3);
     await refreshMarket();
     expect(await rows("SELECT * FROM market_daily")).toHaveLength(1);
     const sets = await rows<{
       payload: { available: number; total: number; cost: number };
     }>("SELECT payload FROM market_reports WHERE kind='sets'");
-    expect(sets[0].payload).toMatchObject({ available: 1, total: 3, cost: 1 });
+    expect(sets[0].payload).toMatchObject({ available: 1, total: 3, cost: 0.5 });
   });
   it("excludes stale/partial sources and suppresses changed-cohort historical comparisons", async () => {
     await scrape("a", [card()]);
@@ -1037,6 +1054,8 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
   /** Synthetic, in-memory benchmark. Production HDD behaviour must be measured there. */
   it("benchmarks reconciliation against wholesale replacement", async () => {
     const count = 3000;
+    await pg.exec(`INSERT INTO printings(id,card_id,set_code,set_name,collector_number,rarity)
+      SELECT 'p' || n, 'c1', 'tst', 'Test', n::text, 'rare' FROM generate_series(4, 3000) n`);
     const listings = Array.from({ length: count }, (_, index) => card(`p${index + 1}`));
     let started = performance.now();
     await scrape("a", listings);

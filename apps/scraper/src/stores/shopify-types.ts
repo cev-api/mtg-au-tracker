@@ -56,6 +56,10 @@ export interface DialectTitleResult {
   setCode: string | null;
   setName: string | null;
   collectorNumber: string | null;
+  /** Non-null overrides the variant/tag condition (e.g. a stated condition in the description). */
+  condition?: string | null;
+  /** The source does not state a finish; the exact printing's one finish decides. */
+  finishFromExactPrinting?: true;
   /** Non-null overrides variant/SKU/tag foil detection for this store. */
   titleFoil: boolean | null;
   /** Non-null when the title declares the finish outright (e.g. "Etched Foil"). */

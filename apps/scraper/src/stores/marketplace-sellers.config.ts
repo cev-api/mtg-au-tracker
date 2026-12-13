@@ -22,10 +22,8 @@
  *
  * ## What a link does
  *
- * It suppresses the marketplace copy of an offer when the direct retailer already
- * has one for that printing (see market/card-listings.ts), so the site shows the
- * retailer once and prefers its own scrape. The marketplace still supplies the
- * printing when the direct scrape is missing it.
+ * It shares a retailer identity across the seller's sales channels for aggregate
+ * counts, while retaining each channel's separate price, postage and link.
  */
 
 export interface VerifiedSellerLink {

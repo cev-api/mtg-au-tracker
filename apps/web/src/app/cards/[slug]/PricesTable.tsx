@@ -17,8 +17,14 @@ import { compareListings, type ListingStock } from "@/lib/listing-stock";
 
 type SortBy = "price_asc" | "price_desc" | "total_asc" | "total_desc" | "newest" | "oldest";
 
-function StockBadge({ inStock }: { inStock: boolean }) {
-  return <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium ${inStock ? "border-green-700/40 bg-green-900/25 text-green-400" : "border-subtle bg-muted text-cream-dim"}`}>{inStock ? "In stock" : "Out of stock"}</span>;
+function StockBadge({ inStock, stale = false }: { inStock: boolean; stale?: boolean }) {
+  // Three states, not two: current stock, an observation the source has not
+  // re-confirmed inside the freshness window (unverified), and explicit delisting.
+  const label = stale && inStock ? "Unverified" : inStock ? "In stock" : "Out of stock";
+  const palette = stale && inStock
+    ? "border-amber-700/40 bg-amber-900/25 text-amber-400"
+    : inStock ? "border-green-700/40 bg-green-900/25 text-green-400" : "border-subtle bg-muted text-cream-dim";
+  return <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium ${palette}`} title={stale && inStock ? "The store has not re-confirmed this offer inside the current-stock window; check it before relying on the price" : undefined}>{label}</span>;
 }
 
 const STOCK_OPTIONS = [
@@ -52,6 +58,8 @@ interface Row {
   shippingAud: number | null;
   condition: string | null;
   inStock: boolean;
+  /** The source has not re-confirmed this offer inside the freshness window. */
+  stale: boolean;
   url: string | null;
 }
 
@@ -248,7 +256,14 @@ export function PricesTable({
       }
       if (selectedSets.size > 0 && !selectedSets.has(printing.setName)) continue;
       for (const price of printing.prices) {
-        if (stock === "in" && !price.inStock || stock === "out" && price.inStock) continue;
+        // `fresh` is computed by the query from the server's clock and config.
+        // "Out of stock" means explicitly delisted; an offer the source has stopped
+        // re-confirming is unverified, not out of stock, so it only appears under
+        // "All listings" where it is labelled and linked for manual checking.
+        const stale = price.inStock ? !price.fresh : false;
+        const current = price.inStock && price.fresh;
+        if (stock === "in" && !current) continue;
+        if (stock === "out" && price.inStock) continue;
         const displayName = price.sellerName ?? price.storeName;
         if (selectedStores.size > 0 && !selectedStores.has(displayName)) continue;
         flat.push({
@@ -262,6 +277,7 @@ export function PricesTable({
           shippingAud: price.shippingAud ? parseFloat(price.shippingAud) : null,
           condition: price.condition,
           inStock: price.inStock,
+          stale,
           url: price.url,
         });
       }
@@ -309,7 +325,7 @@ export function PricesTable({
   const totalPages = Math.ceil(rows.length / PAGE_SIZE);
   const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const storeCount = new Set(rows.map((row) => row.storeId)).size;
-  const inStockCount = rows.filter((row) => row.inStock).length;
+  const inStockCount = rows.filter((row) => row.inStock && !row.stale).length;
   const stockLabel = STOCK_OPTIONS.find((option) => option.value === stock)?.label ?? "In stock";
 
   // Build variant chip label
@@ -482,7 +498,7 @@ export function PricesTable({
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <StockBadge inStock={row.inStock} />
+                        <StockBadge inStock={row.inStock} stale={row.stale} />
                         {row.url && (
                           <BuyLink
                             href={row.url}
@@ -492,9 +508,11 @@ export function PricesTable({
                             source="card-detail"
                             printingId={row.printing.id}
                             className={BUY_BUTTON_CLASS}
-                          />
+                          >
+                            {row.stale ? <>Check stock <span aria-hidden="true">↗︎</span></> : undefined}
+                          </BuyLink>
                         )}
-                        {row.inStock && (
+                        {row.inStock && !row.stale && (
                           <WantListButton row={row} cardId={cardId} cardSlug={cardSlug} cardName={cardName} size="md" />
                         )}
                       </div>
@@ -569,7 +587,7 @@ export function PricesTable({
                         </td>
 
                         <td className="px-3 py-2.5 text-center">
-                          <StockBadge inStock={row.inStock} />
+                          <StockBadge inStock={row.inStock} stale={row.stale} />
                         </td>
 
                         <td className="px-3 py-2.5 text-right">
@@ -582,12 +600,14 @@ export function PricesTable({
                               source="card-detail"
                               printingId={row.printing.id}
                               className={BUY_BUTTON_CLASS}
-                            />
+                            >
+                              {row.stale ? <>Check stock <span aria-hidden="true">↗︎</span></> : undefined}
+                            </BuyLink>
                           )}
                         </td>
 
                         <td className="px-2 py-2.5 text-right">
-                          {row.inStock && (
+                          {row.inStock && !row.stale && (
                             <WantListButton row={row} cardId={cardId} cardSlug={cardSlug} cardName={cardName} />
                           )}
                         </td>

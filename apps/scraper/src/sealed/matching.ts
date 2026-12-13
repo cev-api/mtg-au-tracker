@@ -27,7 +27,41 @@ export const VERIFIED_STORE_ALIASES: Readonly<Record<string, AliasList>> = {
   gamers_village: [["commander masters commander deck:(?=.*commander deck)", ""]],
   // The D&D brand precedes the actual set name in this store's titles.
   metro_hobbies: [["d and d dungeons and dragons", ""]],
+  // Vault's "Magic x <set>" is house branding, not a product name; and its Nauctis
+  // bundles are listed with a verified "Commmander" typo (2026-12-13).
+  vault_games: [["^magic\\s+x\\s+", ""], ["\\bcomm+ander\\b", "commander"]],
 };
+
+/**
+ * Stores that append a second, fully spelled set label (plus its code) after the
+ * product name. The suffix is removed only when the code and the label both match
+ * the verified pairing, so an unrecognised suffix leaves the title untouched.
+ */
+export const VERIFIED_STORE_SUFFIXES: Readonly<Record<string, ReadonlyArray<readonly [code: string, setName: string]>>> = {
+  crystal_collectables_tcg: [
+    ["SOC", "Commander: Secrets of Strixhaven"],
+    ["SOS", "Secrets of Strixhaven"],
+    ["TRK", "Star Trek"],
+    ["TRC", "Commander: Star Trek"],
+    ["FDC", "Commander: Foundations"],
+    ["FDN", "Foundations"],
+    ["FRA", "Reality Fracture"],
+    ["FRC", "Commander: Reality Fracture"],
+    ["MSC", "Commander: Marvel Super Heroes"],
+    ["MSH", "Marvel Super Heroes"],
+  ],
+};
+
+function stripVerifiedSuffix(storeId: string | undefined, text: string): string {
+  const entries = storeId ? VERIFIED_STORE_SUFFIXES[storeId] : undefined;
+  if (!entries) return text;
+  for (const [code, setName] of entries) {
+    const escaped = setName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const suffix = new RegExp(`\\s+${escaped}\\s+${code}\\s+magic:\\s*the\\s*gathering\\s*$`, "i");
+    if (suffix.test(text)) return text.replace(suffix, " ");
+  }
+  return text;
+}
 
 const GAME_TOKENS = new Set(["magic", "mtg", "tcg", "gathering", "trading"]);
 const STOPWORDS = new Set(["the", "a", "an"]);
@@ -265,7 +299,7 @@ export function buildSealedMatcher(
   }
 
   function candidate(raw: string, allowFuzzy: boolean, secretContext = false): string | null {
-    const text = applyAliases(raw);
+    const text = stripVerifiedSuffix(options.storeId, applyAliases(raw));
     const hit = lookup(normal, canonicalTokens(text, false), allowFuzzy);
     if (hit) return hit;
     // A superdrop lists the individual drop in its variant, so the variant alone is

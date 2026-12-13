@@ -7,6 +7,7 @@ import { SealedImage } from "../SealedImage";
 import { StoreIcon } from "../StoreIcon";
 import { sealedLabel, sealedSubtypeLabel } from "../labels";
 import { WishlistButton } from "../Wishlist";
+import { SEALED_FRESHNESS_HOURS } from "@/lib/config";
 export const dynamic = "force-dynamic";
 function contentsLines(value: unknown): string[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
@@ -22,6 +23,10 @@ function contentsLines(value: unknown): string[] {
 }
 /** Published flat rates only; a threshold can make the rate free without a base rate known. */
 function shippingLabel(offer: Record<string, unknown>): string {
+  const source = offer.source_data;
+  if (source && typeof source === "object" && !Array.isArray(source) && "fulfillment" in source && source.fulfillment === "pickup_only") {
+    return "Pickup only when last checked";
+  }
   const price = Number(offer.price_aud);
   const flat = offer.sealed_shipping_aud == null ? null : Number(offer.sealed_shipping_aud);
   const threshold = offer.sealed_free_shipping_threshold_aud == null ? null : Number(offer.sealed_free_shipping_threshold_aud);
@@ -41,7 +46,11 @@ export default async function SealedProductPage({ params, searchParams }: { para
   const offers = await sql`SELECT l.*, s.name AS store_name, s.sealed_shipping_aud, s.sealed_free_shipping_threshold_aud FROM sealed_listings l JOIN stores s ON s.id = l.store_id WHERE l.product_id = ${id} ORDER BY l.in_stock DESC NULLS LAST, CASE WHEN ${sort} = 'highest' THEN l.price_aud END DESC NULLS LAST, CASE WHEN ${sort} <> 'highest' THEN l.price_aud END ASC NULLS LAST`;
   const contents = contentsLines(product.contents);
   const image = offers.find((offer) => offer.image_url)?.image_url ?? null;
-  const fresh = offers.filter((offer) => offer.in_stock === true && offer.price_aud != null && new Date(offer.observed_at).getTime() >= Date.now() - 48 * 60 * 60 * 1000);
+  // One window for the whole page, from the server's clock and configuration.
+  const freshCutoff = Date.now() - SEALED_FRESHNESS_HOURS * 3_600_000;
+  const isFresh = (offer: unknown) =>
+    new Date(String((offer as { observed_at?: unknown }).observed_at)).getTime() >= freshCutoff;
+  const fresh = offers.filter((offer) => offer.in_stock === true && offer.price_aud != null && isFresh(offer));
   const cheapest = fresh.reduce<typeof offers[number] | undefined>((best, offer) => !best || Number(offer.price_aud) < Number(best.price_aud) ? offer : best, undefined);
   const category = sealedLabel(product.category);
   const subtype = sealedSubtypeLabel(product.subtype, product.category, product.set_name);
@@ -61,6 +70,6 @@ export default async function SealedProductPage({ params, searchParams }: { para
         {contents.length > 0 && <section><h2 className="font-semibold">Product contents</h2><ul className="list-disc pl-5 text-sm text-cream-dim">{contents.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul></section>}
       </div>
     </div>
-    <div className="flex justify-between items-center gap-2"><h2 className="text-xl font-semibold">Retailer offers</h2><form><label className="text-sm">Sort by <select name="sort" defaultValue={sort} className="bg-muted p-2 rounded"><option value="lowest">Lowest price</option><option value="highest">Highest price</option></select></label> <button className="bg-muted p-2 rounded">Apply</button></form></div>{offers.length === 0 && <p>No matched retailer offers yet.</p>}<div>{offers.map((o) => <div className="flex flex-wrap items-center gap-3 py-3 border-b border-subtle" key={`${o.store_id}:${o.source_key}`}><StoreIcon storeId={o.store_id} name={o.store_name} /><div className="min-w-0 flex-1"><p>{o.seller_name ? <>{<RetailerName label={retailerLabel(o.seller_name, o.store_id, o.seller_id)} />} · {o.store_name}</> : <RetailerName label={retailerLabel(o.store_name, o.store_id)} />}</p><p className="text-sm text-cream-dim" title={`Checked ${checkedAt(o.observed_at)}`}><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ${new Date(o.observed_at).getTime() >= Date.now() - 48 * 60 * 60 * 1000 && o.in_stock === true ? "bg-green-900/50 text-green-400" : new Date(o.observed_at).getTime() >= Date.now() - 48 * 60 * 60 * 1000 && o.in_stock === false ? "bg-red-900/50 text-red-400" : "bg-muted text-cream-dim"}`}><span aria-hidden="true">●</span>{new Date(o.observed_at).getTime() < Date.now() - 48 * 60 * 60 * 1000 ? "Availability unconfirmed" : o.in_stock === true ? "In stock" : o.in_stock === false ? "Out of stock" : "Availability unknown"}</span>{o.preorder ? " · Preorder" : ""} · {shippingLabel(o)}</p></div>{o.original_price_aud != null && Number(o.original_price_aud) > Number(o.price_aud) && <del className="text-sm text-cream-dim">${Number(o.original_price_aud).toFixed(2)}</del>}<strong>${Number(o.price_aud).toFixed(2)}{Number(product.booster_count) > 1 ? ` · $${(Number(o.price_aud) / product.booster_count).toFixed(2)} / pack` : ""}</strong>{o.url && <a className="text-accent" href={o.url} target="_blank" rel="noopener noreferrer">Visit store ↗</a>}</div>)}</div>
+    <div className="flex justify-between items-center gap-2"><h2 className="text-xl font-semibold">Retailer offers</h2><form><label className="text-sm">Sort by <select name="sort" defaultValue={sort} className="bg-muted p-2 rounded"><option value="lowest">Lowest price</option><option value="highest">Highest price</option></select></label> <button className="bg-muted p-2 rounded">Apply</button></form></div>{offers.length === 0 && <p>No matched retailer offers yet.</p>}<div>{offers.map((o) => <div className="flex flex-wrap items-center gap-3 py-3 border-b border-subtle" key={`${o.store_id}:${o.source_key}`}><StoreIcon storeId={o.store_id} name={o.store_name} /><div className="min-w-0 flex-1"><p>{o.seller_name ? <>{<RetailerName label={retailerLabel(o.seller_name, o.store_id, o.seller_id)} />} · {o.store_name}</> : <RetailerName label={retailerLabel(o.store_name, o.store_id)} />}</p><p className="text-sm text-cream-dim" title={`Checked ${checkedAt(o.observed_at)}`}><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ${isFresh(o) && o.in_stock === true ? "bg-green-900/50 text-green-400" : isFresh(o) && o.in_stock === false ? "bg-red-900/50 text-red-400" : "bg-muted text-cream-dim"}`}><span aria-hidden="true">●</span>{!isFresh(o) ? "Availability unconfirmed" : o.in_stock === true ? "In stock" : o.in_stock === false ? "Out of stock" : "Availability unknown"}</span>{o.preorder ? " · Preorder" : ""} · {shippingLabel(o)}</p></div>{o.original_price_aud != null && Number(o.original_price_aud) > Number(o.price_aud) && <del className="text-sm text-cream-dim">${Number(o.original_price_aud).toFixed(2)}</del>}<strong>${Number(o.price_aud).toFixed(2)}{Number(product.booster_count) > 1 ? ` · $${(Number(o.price_aud) / product.booster_count).toFixed(2)} / pack` : ""}</strong>{o.url && <a className="text-accent" href={o.url} target="_blank" rel="noopener noreferrer">Visit store ↗</a>}</div>)}</div>
   </div>;
 }

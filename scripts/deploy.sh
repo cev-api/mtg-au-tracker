@@ -35,6 +35,21 @@ main() {
   docker compose -f "$compose_file" run --rm scraper \
     pnpm --filter @mtg-au/scraper db:migrate
 
+  # Registry seed and listing projection, from the image just deployed.
+  # IMAGE_TAG is exported above, so these one-off containers use the same image as
+  # `up -d` rather than whatever :latest happened to be cached on the box. Doing
+  # this after the pull is what makes it the new build; running it before the pull
+  # would seed the previous release. Both commands are idempotent, and
+  # `scrapeAllStores()` seeds the registry again on every run, so a failure here
+  # delays nothing but is reported by the non-zero exit.
+  echo "==> Seeding source registry"
+  docker compose -f "$compose_file" run --rm scraper \
+    pnpm --filter @mtg-au/scraper seed
+
+  echo "==> Rebuilding card_listings projection"
+  docker compose -f "$compose_file" run --rm scraper \
+    pnpm --filter @mtg-au/scraper rebuild:card-listings
+
   echo "==> Starting services"
   docker compose -f "$compose_file" up -d
 

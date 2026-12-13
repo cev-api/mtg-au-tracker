@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Bitcount_Prop_Double } from "next/font/google";
 import { Suspense } from "react";
 import "./globals.css";
 import { ThemeToggle } from "./ThemeToggle";
@@ -14,8 +13,6 @@ import { INFO_PAGES, LEGAL_PAGES } from "@/lib/nav";
 import { SITE_URL, THEME_ATTRIBUTE, THEME_STORAGE_KEY } from "@/lib/config";
 import { Analytics } from "./Analytics";
 import { getAffiliateConfig } from "@/lib/affiliate";
-
-const bitcount = Bitcount_Prop_Double({ subsets: ["latin"], weight: ["400"] });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -61,19 +58,19 @@ export default function RootLayout({
                 {/* Left: menu (phones only) + logo + beta badge */}
                 <div className="flex items-center gap-2 shrink-0">
                   <NavMenu extra={<BuyMeACoffee />} />
-                  {/* Desktop: SCRYMARKET + beta beside */}
+                  {/* Desktop: MTGMarket + beta beside */}
                   <div className="hidden sm:flex items-center gap-2">
-                    <a href="/" className={`${bitcount.className} text-2xl logo-gradient`}>
-                      SCRYMARKET
+                    <a href="/" className="brand-font text-2xl logo-gradient">
+                      MTGMarket
                     </a>
                     <span className="text-[10px] font-bold tracking-widest px-1.5 py-0.5 bg-price text-bg uppercase rounded">
                       beta
                     </span>
                   </div>
-                  {/* Mobile: SM with beta overlapping slightly below */}
+                  {/* Mobile: MM with beta overlapping slightly below */}
                   <div className="sm:hidden inline-flex flex-col items-center leading-none">
-                    <a href="/" className={`${bitcount.className} text-2xl logo-gradient`}>
-                      SM
+                    <a href="/" className="brand-font text-2xl logo-gradient">
+                      MM
                     </a>
                     <span className="text-[9px] font-bold px-1.5 py-px bg-price text-bg uppercase rounded -mt-1" style={{ fontFamily: "sans-serif", letterSpacing: "0.1em" }}>
                       beta

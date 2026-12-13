@@ -59,6 +59,10 @@ describe("identity fingerprints", () => {
       { unmatchedReason: "non-single" },
       { alternateName: "Braided Quipu" },
       { requiresExactPrinting: true },
+      { requireExactLanguage: true },
+      { languageFromScryfallId: true },
+      { finishFromExactPrinting: true },
+      { requiredPromoType: "prerelease" },
       { sourceNameCleanup: true },
       { resolveSetFromCollector: true },
     ];
@@ -66,6 +70,19 @@ describe("identity fingerprints", () => {
       expect(identityFingerprint(card(variant), false), JSON.stringify(variant)).not.toBe(base);
     }
     expect(identityFingerprint(card(), true)).not.toBe(base);
+  });
+
+  it("separates matching semantics that produce different printings from identical source data", () => {
+    // Two offers can carry exactly the same name, set and collector number and still
+    // resolve to different printings because one adapter withholds the finish or
+    // derives the language from a Scryfall id. Reusing a mapping across them would
+    // quote one printing's price for another.
+    const finishFromPrintedFinish = card({ finish: undefined, isFoil: false, finishFromExactPrinting: true });
+    const finishStatedNonfoil = card({ finish: "nonfoil", isFoil: false });
+    const fromId = card({ language: undefined, scryfallId: "5805f64c-dd88-4e94-8f0a-a01dae67e3ba", languageFromScryfallId: true });
+    const declaredEnglish = card({ language: "en", scryfallId: "5805f64c-dd88-4e94-8f0a-a01dae67e3ba" });
+    expect(identityFingerprint(finishFromPrintedFinish, true)).not.toBe(identityFingerprint(finishStatedNonfoil, true));
+    expect(identityFingerprint(fromId, true)).not.toBe(identityFingerprint(declaredEnglish, true));
   });
 
   it("ignores commercial fields, which must never cause a rematch", () => {
