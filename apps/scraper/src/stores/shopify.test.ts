@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { isTokenOrEmblem, mapProduct, parseSkuData } from "./shopify.js";
-import type { ShopifyStoreConfig } from "./stores.config.js";
+import { STORE_REGISTRY, type ShopifyStoreConfig } from "./stores.config.js";
 import { CardMatcher } from "../matching/card-matcher.js";
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function product(title: string, product_type = "") {
@@ -396,6 +396,87 @@ it("opts into short finish-prefixed SKUs without confusing FIN or another store'
   expect(parseSkuData("FIN-0093", "finish-prefixed-set-collector")).toEqual({setCode:"fin",collectorNumber:"93",isFoil:false});
   expect(parseSkuData("FFIN-0093", "finish-prefixed-set-collector")).toEqual({setCode:"fin",collectorNumber:"93",isFoil:true});
   expect(parseSkuData("FDMR-122").setCode).toBeNull();
+});
+
+describe("directory audit stores — 2026-12-14", () => {
+  const storeConfig = (id: string): ShopifyStoreConfig => {
+    const store = STORE_REGISTRY.find((s) => s.id === id)!;
+    return { id, baseUrl: store.baseUrl, ...store.shopify! };
+  };
+  const variant = (title: string, sku: string | null, option1: string, id = 1) => ({
+    id, title, price: "1.00", sku, available: true, inventory_quantity: 1,
+    compareAtPrice: null, option1, option2: null, option3: null,
+  });
+
+  it("reads DeckADice's parenthesised collector and bracketed set from title and SKU", () => {
+    const nonfoil = mapProduct({
+      ...product("Lotus Cobra (0174) [Iconic Masters]", "MTG Single"),
+      options: [{ name: "Title", values: ["Near Mint"] }],
+      variants: [variant("Near Mint", "IMA-174-EN-NF-1", "Near Mint")],
+    }, storeConfig("deckadice"));
+    expect(nonfoil).toHaveLength(1);
+    expect(nonfoil[0]).toMatchObject({ rawName: "Lotus Cobra", setCode: "ima", collectorNumber: "174", finish: "nonfoil" });
+
+    const foil = mapProduct({
+      ...product("Steam Vents (0267) [Lorwyn Eclipsed]", "MTG Single"),
+      options: [{ name: "Title", values: ["Near Mint Foil"] }],
+      variants: [variant("Near Mint Foil", "ECL-267-EN-FO-1", "Near Mint Foil")],
+    }, storeConfig("deckadice"));
+    expect(foil[0]).toMatchObject({ rawName: "Steam Vents", setCode: "ecl", collectorNumber: "267", finish: "foil" });
+  });
+
+  it("reads Reefside's set and collector from the parenthetical and finish from the tag", () => {
+    const config = storeConfig("reefside_games");
+    const nonfoil = mapProduct({
+      ...product("Kona, Rescue Beastie (0187) (DSK-187) - Duskmourn: House of Horror", "MTG Single"),
+      tags: ["Printing_Non-Foil"],
+      options: [{ name: "Condition", values: ["Near Mint"] }],
+      variants: [variant("Near Mint", "MTG-DSK-187-ZBOLD0O59V-1", "Near Mint")],
+    }, config);
+    expect(nonfoil[0]).toMatchObject({ rawName: "Kona, Rescue Beastie", setCode: "dsk", collectorNumber: "187", finish: "nonfoil" });
+
+    const foil = mapProduct({
+      ...product("Kona, Rescue Beastie (0187) (DSK-187) - Duskmourn: House of Horror Foil", "MTG Single"),
+      tags: ["Printing_Foil"],
+      options: [{ name: "Condition", values: ["Near Mint"] }],
+      variants: [variant("Near Mint", "MTG-DSK-187-F-ZBOLD0O59V-1", "Near Mint")],
+    }, config);
+    expect(foil[0]).toMatchObject({ rawName: "Kona, Rescue Beastie", setCode: "dsk", collectorNumber: "187", finish: "foil" });
+  });
+
+  it("reads Scenic Isle's set name from the title and printing from the SKU", () => {
+    const config = storeConfig("scenic_isle_gaming");
+    const nonfoil = mapProduct({
+      ...product("Bloodline Bidding [Lorwyn Eclipsed]", "MTG Single"),
+      options: [{ name: "Title", values: ["Near Mint"] }],
+      variants: [variant("Near Mint", "ECL-91-EN-NF-2", "Near Mint")],
+    }, config);
+    expect(nonfoil[0]).toMatchObject({ rawName: "Bloodline Bidding", setName: "Lorwyn Eclipsed", setCode: "ecl", collectorNumber: "91", finish: "nonfoil" });
+
+    const foil = mapProduct({
+      ...product("Bloodline Bidding [Lorwyn Eclipsed]", "MTG Single"),
+      options: [{ name: "Title", values: ["Near Mint Foil"] }],
+      variants: [variant("Near Mint Foil", "ECL-91-EN-FO-2", "Near Mint Foil")],
+    }, config);
+    expect(foil[0]).toMatchObject({ setCode: "ecl", collectorNumber: "91", finish: "foil" });
+  });
+
+  it("reads Steel City's bare collector before the set parenthetical and the foil suffix", () => {
+    const config = storeConfig("steel_city_games");
+    const nonfoil = mapProduct({
+      ...product("Way of the Pyromancer 254 (Reality Fracture)", "Magic: The Gathering TCG"),
+      options: [{ name: "Condition", values: ["NM"] }],
+      variants: [variant("NM", "inventory-hash", "NM")],
+    }, config);
+    expect(nonfoil[0]).toMatchObject({ rawName: "Way of the Pyromancer", setName: "Reality Fracture", collectorNumber: "254", finish: "nonfoil" });
+
+    const foil = mapProduct({
+      ...product("Way of the Pyromancer 254 (Reality Fracture)  - Foil", "Magic: The Gathering TCG"),
+      options: [{ name: "Condition", values: ["NM"] }],
+      variants: [variant("NM", "inventory-hash", "NM")],
+    }, config);
+    expect(foil[0]).toMatchObject({ rawName: "Way of the Pyromancer", setName: "Reality Fracture", collectorNumber: "254", finish: "foil" });
+  });
 });
 
 describe("public deals regressions — 2026-12-10", () => {

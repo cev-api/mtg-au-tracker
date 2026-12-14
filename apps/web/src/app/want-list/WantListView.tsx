@@ -64,6 +64,33 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
   // Bumped per run; an answer from anything but the latest run is dropped.
   const runRef = useRef(0);
   const optimiser = useOptimiser();
+  // Current prices for the listings on the list, keyed by item id. Undefined =
+  // still loading, null = no current in-stock offer at that store.
+  const [currentPrices, setCurrentPrices] = useState<Record<string, number | null>>({});
+  const priceLookup = items.filter((i) => i.storeId).map((i) => ({ id: i.id, printingId: i.printingId, storeId: i.storeId, condition: i.condition }));
+  // Keyed by listing, not qty: changing a quantity should not refetch prices.
+  const priceKey = priceLookup.map((i) => `${i.id}|${i.condition ?? ""}`).join(",");
+
+  useEffect(() => {
+    if (priceLookup.length === 0) { setCurrentPrices({}); return; }
+    const controller = new AbortController();
+    // The API caps one request at 500 listings; a big imported list is split.
+    const chunks: typeof priceLookup[] = [];
+    for (let i = 0; i < priceLookup.length; i += 500) chunks.push(priceLookup.slice(i, i + 500));
+    Promise.all(chunks.map((items) => fetch("/api/want-list/prices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+      signal: controller.signal,
+    }).then((r) => r.ok ? r.json() as Promise<{ id: string; priceAud: number | null }[]> : [])))
+      .then((groups) => {
+        if (!controller.signal.aborted) setCurrentPrices(Object.fromEntries(groups.flat().map((row) => [row.id, row.priceAud])));
+      })
+      .catch(() => { if (!controller.signal.aborted) setCurrentPrices({}); });
+    return () => controller.abort();
+    // priceLookup is derived from priceKey; qty-only edits must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priceKey]);
 
   useEffect(() => {
     try {
@@ -135,8 +162,14 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
   // The last optimise, only while it still describes the list.
   const current = fresh ? optimised : null;
   const plan = current?.data ?? null;
+  // Display totals use the current price where the list has one; items with no
+  // current in-stock offer keep their saved price and are marked "last seen".
+  const displayItems = items.map((item) => {
+    const price = currentPrices[item.id];
+    return price != null ? { ...item, priceAud: price } : item;
+  });
   // The plan's exact postage where it's current; the header sums the same groups the page lists.
-  const storeList = withPlan(listStores(items, flatCents), plan);
+  const storeList = withPlan(listStores(displayItems, flatCents), plan);
   const totals = listTotals(storeList);
 
   const unavailable = plan?.unavailable ?? [];
@@ -302,6 +335,7 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
                     onExclude={() => handleExclude(store)}
                     printingNames={printingNames}
                     printingDetails={printingDetails}
+                    currentPrices={currentPrices}
                   />
                 </React.Fragment>
               ))}

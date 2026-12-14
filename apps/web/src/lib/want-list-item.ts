@@ -19,6 +19,13 @@ export interface WantListItem {
   storeId: string;
   storeName: string;
   priceAud: number;
+  /**
+   * The listing price when the card was added to the list. Preserved when
+   * Optimise or a printing change moves the item, so the list can show whether
+   * it is cheaper or dearer than when it was first added. Absent on legacy
+   * items — those fall back to `priceAud`.
+   */
+  addedPriceAud?: number;
   shippingAud: number | null;
   condition: string | null;
   url: string | null;
@@ -73,7 +80,7 @@ export function wantListItemId(printingId: string, storeId: string, url: string 
 export function toWantListItem(
   listing: WantListListing,
   card: WantListCard,
-  want: { printingMode: "exact" | "any"; qty?: number },
+  want: { printingMode: "exact" | "any"; qty?: number; addedPriceAud?: number },
 ): WantListItem {
   return {
     cardId: card.cardId,
@@ -82,8 +89,14 @@ export function toWantListItem(
     ...listing,
     id: wantListItemId(listing.printingId, listing.storeId, listing.url),
     printingMode: want.printingMode,
+    addedPriceAud: want.addedPriceAud ?? listing.priceAud,
     ...(want.qty !== undefined ? { qty: want.qty } : {}),
   };
+}
+
+/** The price when added, falling back to the saved listing price on legacy items. */
+export function addedPrice(item: WantListItem): number | null {
+  return item.addedPriceAud ?? item.priceAud ?? null;
 }
 
 /** Saved intent follows the card/printing, even when its cheapest store changes. */

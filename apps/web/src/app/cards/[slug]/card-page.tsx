@@ -60,8 +60,8 @@ export async function cardPageMetadata({
     : `${displayName} — AU Price Tracker | MTGMarket`;
 
   const description = meta.store_count > 0
-    ? `Compare ${meta.name} prices across ${meta.store_count} Australian MTG stores. Currently from ${priceStr} at ${meta.cheapest_store}. Price history & eBay AU data.`
-    : `Track ${meta.name} prices across Australian MTG stores and eBay AU. ${meta.type_line}.`;
+    ? `Compare ${meta.name} prices across ${meta.store_count} Australian MTG stores. Currently from ${priceStr} at ${meta.cheapest_store}. Price history and charts.`
+    : `Track ${meta.name} prices across Australian MTG stores. ${meta.type_line}.`;
 
   return {
     title,

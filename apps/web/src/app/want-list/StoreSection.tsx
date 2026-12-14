@@ -17,6 +17,7 @@ import { PrintingPicker } from "./PrintingPicker";
 import { CardMana } from "@/app/CardMana";
 import type { PrintingDetail } from "./usePrintingNames";
 import { retailerLabel } from "@/lib/retailer-location";
+import { addedPrice } from "@/lib/want-list-item";
 
 /** What the last optimise changed about a card, as small warning chips. */
 function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags }) {
@@ -35,13 +36,16 @@ function Flags({ item, planned }: { item: WantListItem; planned: PlannedFlags })
  * One card on the list, at the listing it's bought from. The controls edit what
  * the user wants (qty, printing mode); Optimise then finds where to buy it.
  */
-function CardRow({ item, planned, printedName, detail }: { item: WantListItem; planned?: PlannedFlags; printedName?: string; detail?: PrintingDetail }) {
+function CardRow({ item, planned, printedName, detail, currentPrice }: { item: WantListItem; planned?: PlannedFlags; printedName?: string; detail?: PrintingDetail; currentPrice?: number | null }) {
   const { updateItem, removeItem } = useWantList();
   const hover = useCardHover()(item.imageUri, item.isFoil);
   const qty = itemQty(item);
   const badge = variantBadgeWithFoil(item);
   const href = cardHref(item.cardSlug, item.cardId, { printing: item.printingId });
   const names = cardNames(item.cardName, printedName);
+  const baseline = addedPrice(item);
+  const shown = currentPrice ?? item.priceAud;
+  const deltaCents = currentPrice != null && baseline != null ? Math.round((currentPrice - baseline) * 100) : null;
 
   function remove() {
     removeItem(item.id);
@@ -68,8 +72,18 @@ function CardRow({ item, planned, printedName, detail }: { item: WantListItem; p
             </div>
           </div>
           <div className="shrink-0 text-right">
-            <div className="text-sm font-semibold text-price whitespace-nowrap">{item.storeId ? fmtAUD(item.priceAud * qty) : "Unpriced"}</div>
-            {qty > 1 && item.storeId && <div className="text-[11px] text-cream-dim whitespace-nowrap">{fmtAUD(item.priceAud)} each</div>}
+            <div className={`text-sm font-semibold whitespace-nowrap ${currentPrice === null ? "text-cream-dim" : "text-price"}`}>
+              {!item.storeId ? "Unpriced" : currentPrice === null ? `Last seen ${fmtAUD(item.priceAud * qty)}` : fmtAUD(shown * qty)}
+            </div>
+            {qty > 1 && item.storeId && <div className="text-[11px] text-cream-dim whitespace-nowrap">{fmtAUD(shown)} each</div>}
+            {item.storeId && baseline != null && (
+              <div className="text-[11px] text-cream-dim whitespace-nowrap">
+                Added {fmtAUD(baseline)}
+                {currentPrice === null ? " · no current price" : deltaCents != null && deltaCents !== 0 ? (
+                  <span className={deltaCents < 0 ? " text-green-400" : " text-red-400"}>{` · ${deltaCents < 0 ? "↓" : "↑"} ${fmtAUD(Math.abs(deltaCents) / 100)}`}</span>
+                ) : currentPrice != null ? " · unchanged" : null}
+              </div>
+            )}
           </div>
         </div>
 
@@ -101,7 +115,7 @@ function CardRow({ item, planned, printedName, detail }: { item: WantListItem; p
               href={item.url}
               storeId={item.storeId}
               card={item.cardName}
-              price={item.priceAud}
+              price={currentPrice ?? item.priceAud}
               source="want-list"
               printingId={item.printingId}
               className={BUY_BUTTON_CLASS}
@@ -132,6 +146,7 @@ export function StoreSection({
   onExclude,
   printingNames,
   printingDetails,
+  currentPrices,
 }: {
   store: StoreGroup;
   planned: Map<string, PlannedFlags> | null;
@@ -139,6 +154,7 @@ export function StoreSection({
   /** Printed names for reskinned printings, keyed by printing id. */
   printingNames: Record<string, string>;
   printingDetails: Record<string, PrintingDetail>;
+  currentPrices: Record<string, number | null>;
 }) {
   const { storeShippingOverrides, setStoreShipping } = useWantList();
   const [collapsed, setCollapsed] = useState(false);
@@ -165,7 +181,8 @@ export function StoreSection({
         <>
           <ul>
             {store.items.map((item) => <CardRow key={item.id} item={item} planned={planned?.get(item.id)}
-              printedName={printingNames[item.printingId]} detail={printingDetails[item.printingId]} />)}
+              printedName={printingNames[item.printingId]} detail={printingDetails[item.printingId]}
+              currentPrice={currentPrices[item.id]} />)}
           </ul>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-subtle bg-cream-muted/50 px-3 py-2 rounded-b-lg text-xs">

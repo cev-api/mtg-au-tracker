@@ -306,7 +306,8 @@ export const STORE_REGISTRY: StoreConfig[] = [
   },
   {
     id: "hr_games", name: "HR Games", baseUrl: "https://hrgames.au", scraperEnabled: true, logoUrl: null,
-    flatShippingAud: 6.50, shopify: { collectionHandle: "magic-the-gathering-singles" },
+    flatShippingAud: 6.50, sealedShopify: { collectionHandle: "magic-the-gathering-sealed", requireMtgEvidence: true },
+    shopify: { collectionHandle: "magic-the-gathering-singles" },
   },
   {
     id: "mega_games", sealedShopify: { collectionHandle: "magic-the-gathering" }, sealedShippingAud: 22, name: "Mega Games", baseUrl: "https://www.megagames.com.au", scraperEnabled: true, logoUrl: null,
@@ -447,6 +448,9 @@ export const STORE_REGISTRY: StoreConfig[] = [
   {
     id: "fabled_games", name: "Fabled Games", baseUrl: "https://fabledgames.store", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
+    // The main magic-the-gathering collection mixes singles; these three hold
+    // only packs/boxes and the sealed-product collection is the widest scope.
+    sealedShopify: { collectionHandle: "magic-the-gathering-sealed-product", collectionHandles: ["magic-the-gathering-sealed-product", "magic-the-gathering-booster-packs", "magic-the-gathering-booster-packs-copy", "magic-the-gathering-booster-boxes-copy"], requireMtgEvidence: true },
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["MTG Single"] },
   },
   {
@@ -557,6 +561,8 @@ export const STORE_REGISTRY: StoreConfig[] = [
   {
     id: "manacat", name: "ManaCat", baseUrl: "https://manacat.com.au", scraperEnabled: true,
     logoUrl: null, flatShippingAud: null,
+    // Dedicated sealed handles; titles often omit "Magic: The Gathering".
+    sealedShopify: { collectionHandle: "mtg-sealed", collectionHandles: ["mtg-sealed", "mtg-in-stock-sealed"] },
     shopify: { collectionHandle: "mtg-singles", strictMatching: true, titleFormat: "retailer-catalogue", productTypes: ["MTG Single"] },
   },
   {
@@ -640,7 +646,7 @@ export const STORE_REGISTRY: StoreConfig[] = [
   },
   {
     id: "wargaming_agency", name: "Wargaming Agency", baseUrl: "https://wargamingagency.com", scraperEnabled: true,
-    logoUrl: null, flatShippingAud: null,
+    logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true },
     shopify: { collectionHandle: "magic-the-gathering-singles", strictMatching: true, productTypes: ["Magic: The Gathering TCG"], titleFormat: "retailer-catalogue" },
   },
   {
@@ -745,6 +751,110 @@ export const STORE_REGISTRY: StoreConfig[] = [
   { id: "pokebox", sealedShippingAud: 10, sealedFreeShippingThresholdAud: 250, name: "PokéBox", baseUrl: "https://pokebox.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering-trading-card-games" } },
   { id: "tcgroup_australia", sealedShippingAud: 10, name: "TCGroup Australia", baseUrl: "https://tcgroupau.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering" } },
   { id: "the_vault", name: "The Vault", baseUrl: "https://the-vault.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null },
+  // ── Verified from the 2026-12-14 retailer directory audit ────────────────
+  // Each scope below was sampled from the live public catalogue before being
+  // registered. Sealed-only stores keep scraperEnabled: false; their sealed
+  // source is independent of the singles gate.
+  {
+    // Titles are "Name (0174) [Iconic Masters]" and the SKU is Format A
+    // (SET-COLLECTOR-LANG-FINISH), so set, collector and finish are exact.
+    id: "deckadice", name: "DeckADice", baseUrl: "https://www.deckadice.com.au", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null,
+    shopify: { collectionHandle: "magic-the-gathering-singles", productTypes: ["MTG Single"], strictMatching: true },
+  },
+  {
+    // Titles put the set and collector in a parenthetical ("Tempt with Glory
+    // (C13-024) - Commander 2013"); the SKU repeats set and collector.
+    id: "reefside_games", name: "Reefside Games", baseUrl: "https://reefsidegames.com.au", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null,
+    shopify: { collectionHandle: "magic-the-gathering-singles", productTypes: ["MTG Single"], strictMatching: true },
+  },
+  {
+    // No custom domain; this is the storefront's own host. Titles are
+    // "Name [Set Name]" and the SKU is Format A, so the printing is exact.
+    id: "scenic_isle_gaming", name: "Scenic Isle Gaming", baseUrl: "https://scenicisle.myshopify.com", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null,
+    shopify: { collectionHandle: "mtg-singles-all-products", productTypes: ["MTG Single"], strictMatching: true },
+  },
+  {
+    // Titles are "Name 254 (Reality Fracture) - Foil"; the standard parser
+    // reads the collector before the set parenthetical and the finish suffix.
+    id: "steel_city_games", name: "Steel City Games", baseUrl: "https://www.steelcitygames.com.au", scraperEnabled: true,
+    logoUrl: null, flatShippingAud: null,
+    shopify: { collectionHandle: "magic-the-gathering-singles", productTypes: ["Magic: The Gathering TCG"], strictMatching: true },
+  },
+  { id: "behold_games", name: "Behold Games", baseUrl: "https://beholdgames.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "card_traders_australia", name: "Card Traders Australia", baseUrl: "https://cardtradersaustralia.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  {
+    // The MTG collection's handle is "sports-1" (titled "Magic"); only three
+    // sealed products at review, all MTG.
+    id: "ace_collectibles", name: "ACE Collectibles", baseUrl: "https://www.acecollectibles.com.au", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "sports-1", requireMtgEvidence: true },
+  },
+  { id: "games_chain", name: "Games Chain", baseUrl: "https://www.gameschain.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "games_corner", name: "The Games Corner", baseUrl: "https://www.thegamescorner.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "gametraders_rouse_hill", name: "Gametraders Rouse Hill", baseUrl: "https://www.gametradersrousehill.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", collectionHandles: ["magic-the-gathering", "magic-the-gathering-all"], requireMtgEvidence: true } },
+  { id: "kings_comics", name: "Kings Comics", baseUrl: "https://kingscomics.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "popin_collectables", name: "POPin Collectables", baseUrl: "https://popincollectables.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering-card-game", requireMtgEvidence: true } },
+  { id: "goldfields_toys_games", name: "Goldfields Toys & Games", baseUrl: "https://goldfieldsgames.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "mtg-booster-packs-boxes", collectionHandles: ["mtg-booster-packs-boxes", "mtg-commander-decks", "mtg-starter-sets-bundle-packs"], requireMtgEvidence: true } },
+  { id: "hobby_bastion", name: "Hobby Bastion", baseUrl: "https://www.hobbybastion.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  {
+    // Titles often shorten the game to "MTG"; the handle is the store's MTG
+    // sealed section only.
+    id: "pop_culture_larrikin", name: "Pop Culture Larrikin", baseUrl: "https://popculturelarrikin.com", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "mtg-sealed" },
+  },
+  // T One Australia is not registered: its "Sealed Magic The Gathering" collection holds
+  // individual Secret Lair deck cards, not sealed product, and nothing there matches the
+  // MTGJSON sealed catalogue.
+  {
+    // The handle and product type ("MTG Sealed") are MTG-only, but titles omit
+    // the game name ("Star Trek - Prerelease Pack").
+    id: "top_deck_games", name: "Top Deck Games", baseUrl: "https://topdeckgames.com.au", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "mtg-sealed" },
+  },
+  { id: "sjay2k", name: "Sjay2k", baseUrl: "https://www.sjay2k.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic", requireMtgEvidence: true } },
+  { id: "bazinga_cards", name: "Bazinga Cards, Collectibles & Arcade", baseUrl: "https://www.bazingacards.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "mtg", requireMtgEvidence: true } },
+  { id: "card_x_collectables", name: "Card X Collectables", baseUrl: "https://www.cxcollectables.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", collectionHandles: ["magic-the-gathering", "magic-the-gathering-secret-lair", "magic-the-gathering-universes-beyond", "magic-the-gathering-universes-within"], requireMtgEvidence: true } },
+  { id: "gametraders_seaford", name: "Gametraders Seaford", baseUrl: "https://gametradersseaford.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-boosters", collectionHandles: ["magic-boosters", "magic-tcg"], requireMtgEvidence: true } },
+  { id: "savvy_trainer", name: "Savvy Trainer", baseUrl: "https://savvytrainertcg.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "troll_aus", name: "Troll Australia", baseUrl: "https://www.trollaustralia.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering-sealed", requireMtgEvidence: true } },
+  { id: "diablos_vault", name: "Diablo's Vault", baseUrl: "https://www.diablosvault.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering-1", collectionHandles: ["magic-the-gathering-1", "magic-the-gathering-secret-lair", "mtg-booster-boxes"], requireMtgEvidence: true } },
+  { id: "wargamers_hub", name: "WarGamers Hub", baseUrl: "https://www.wargamershub.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "everson_emporium", name: "Everson Emporium", baseUrl: "https://eetcg.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering-tcg", requireMtgEvidence: true } },
+  { id: "gametraders_chermside", name: "Gametraders Chermside", baseUrl: "https://www.gametraderschermside.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "trading-cards-magic", requireMtgEvidence: true } },
+  { id: "pro_hobbies", name: "Pro Hobbies", baseUrl: "https://www.prohobbies.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "mtg-boosters-boxes", requireMtgEvidence: true } },
+  { id: "blackheart_games", name: "Blackheart Games & Hobbies", baseUrl: "https://www.blackheartgames.com.au", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "tcg-mtg", requireMtgEvidence: true } },
+  {
+    // The handle is MTG-only, but many titles omit the game name.
+    id: "t3_games", name: "T3 Games", baseUrl: "https://t3games.com.au", scraperEnabled: false,
+    logoUrl: null, flatShippingAud: null, sealedShopify: { collectionHandle: "magic-the-gathering" },
+  },
+  { id: "hbt_collectables", name: "HBT Collectables", baseUrl: "https://www.hbtcollectables.com", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
+  { id: "collectors_space", name: "Collectors Space", baseUrl: "https://collectors-space.shop", scraperEnabled: false, logoUrl: null, flatShippingAud: null,
+    sealedShopify: { collectionHandle: "magic-the-gathering", requireMtgEvidence: true } },
   { id: "ebay_au", name: "eBay AU", baseUrl: "https://www.ebay.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
 ];
 

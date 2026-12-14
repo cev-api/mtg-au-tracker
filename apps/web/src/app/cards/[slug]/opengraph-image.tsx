@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { getCardMetadata, getStores } from "@/lib/db";
+import { getCardMetadata, getStoresWithStock } from "@/lib/db";
 import { fetchScryfall } from "@/lib/scryfall";
 
 export const runtime = "nodejs";
@@ -25,7 +25,7 @@ export default async function CardOgImage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [meta, stores] = await Promise.all([getCardMetadata(slug), getStores()]);
+  const [meta, stores] = await Promise.all([getCardMetadata(slug), getStoresWithStock()]);
 
   const cardName = meta?.name ?? "Magic Card";
   const typeLine = meta?.type_line ?? "";

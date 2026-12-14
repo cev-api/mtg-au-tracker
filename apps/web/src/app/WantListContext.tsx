@@ -50,6 +50,11 @@ export function WantListProvider({ children }: { children: React.ReactNode }) {
             storeId,
             cardSlug: item.cardSlug ?? null,
             shippingAud: item.shippingAud ?? null,
+            // Older saved items have no baseline; their saved listing price is
+            // the closest honest record of when they were added.
+            addedPriceAud: typeof item.addedPriceAud === "number" && Number.isFinite(item.addedPriceAud)
+              ? item.addedPriceAud
+              : (typeof item.priceAud === "number" && Number.isFinite(item.priceAud) ? item.priceAud : undefined),
           };
         }));
       }
@@ -100,7 +105,7 @@ export function WantListProvider({ children }: { children: React.ReactNode }) {
   const replaceItem = useCallback((id: string, next: WantListItem) => {
     setItems((prev: WantListItem[]) => {
       const clash = next.id !== id ? prev.find((i) => i.id === next.id) : undefined;
-      if (!clash) return prev.map((i) => (i.id === id ? next : i));
+      if (!clash) return prev.map((i) => (i.id === id ? { ...next, addedPriceAud: i.addedPriceAud ?? i.priceAud } : i));
       return prev
         .filter((i) => i.id !== id)
         .map((i) => (i.id === next.id ? { ...i, qty: (i.qty ?? 1) + (next.qty ?? 1), printingMode: next.printingMode } : i));

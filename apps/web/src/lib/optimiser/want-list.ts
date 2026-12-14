@@ -139,7 +139,7 @@ function offerToItem(offer: Offer, from: WantListItem, qty: number): WantListIte
   return toWantListItem(
     { ...listing, priceAud: priceCents / 100, shippingAud: shippingCents === null ? null : shippingCents / 100 },
     from,
-    { printingMode: from.printingMode ?? "any", qty },
+    { printingMode: from.printingMode ?? "any", qty, addedPriceAud: from.addedPriceAud ?? from.priceAud },
   );
 }
 

@@ -1,5 +1,5 @@
 import { sql } from "./client.js";
-import { freshListing } from "./freshness.js";
+import { freshListing, freshSealedListing } from "./freshness.js";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import {
@@ -355,6 +355,32 @@ export async function getStores(): Promise<StoreRow[]> {
 }
 
 /**
+ * Every retailer with current stock across singles and sealed catalogues.
+ * A store with no fresh, in-stock listing is not counted: the homepage says
+ * "across N retailers", and a source with no prices should not inflate it.
+ * eBay is a marketplace source, not one of the Australian retailers this list
+ * describes, so it is excluded.
+ */
+export async function getStoresWithStock(): Promise<StoreRow[]> {
+  return sql<StoreRow[]>`
+    SELECT s.id, s.name, s.base_url, s.logo_url
+    FROM stores s
+    WHERE s.id <> 'ebay_au' AND (
+      EXISTS (
+        SELECT 1 FROM card_listings l
+        WHERE l.store_id = s.id AND s.scraper_enabled
+          AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
+      )
+      OR EXISTS (
+        SELECT 1 FROM sealed_listings l
+        WHERE l.store_id = s.id AND l.in_stock AND l.product_id IS NOT NULL AND ${freshSealedListing("l")}
+      )
+    )
+    ORDER BY s.name
+  `;
+}
+
+/**
  * Cards with at least one in-stock sell listing somewhere — what the landing page shows
  * as "cards available". refreshCardPrices() nulls cheapest_price_aud for a card no store
  * stocks, so the predicate is the availability test, and cards_cheapest_price_idx is a
@@ -372,17 +398,45 @@ export async function getAvailableCardCount(): Promise<number> {
 // Both hero components share this query. Cache the inventory scan across visits
 // and deduplicate it within a render; published scrape changes appear within five minutes.
 export const getAvailableInventory = cache(unstable_cache(async () => {
-  const [[row], [recorded]] = await Promise.all([
+  const [[singles], [sealed], [stores]] = await Promise.all([
     sql<{ offer_count: number; retailer_count: number }[]>`
       SELECT COUNT(*)::int AS offer_count, COUNT(DISTINCT l.retailer_key)::int AS retailer_count
       FROM card_listings l JOIN stores s ON s.id = l.store_id
       WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
         AND s.scraper_enabled
     `,
-    sql<{ count: number }[]>`SELECT COUNT(*)::int AS count FROM card_listings WHERE in_stock`,
+    // Sealed offers are independent of the singles gate: a sealed-only store has
+    // scraper_enabled = false but still publishes current offers.
+    sql<{ offer_count: number; retailer_count: number }[]>`
+      SELECT COUNT(*)::int AS offer_count, COUNT(DISTINCT l.store_id)::int AS retailer_count
+      FROM sealed_listings l
+      WHERE l.in_stock AND l.product_id IS NOT NULL AND ${freshSealedListing("l")}
+    `,
+    // Distinct stores with genuinely current stock, across both catalogues.
+    // Store-level (not marketplace seller), so the count and the retailer grid
+    // on /about describe the same set.
+    sql<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count FROM (
+        SELECT l.store_id AS id FROM card_listings l JOIN stores s ON s.id = l.store_id
+        WHERE l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
+          AND s.scraper_enabled
+        UNION
+        SELECT l.store_id AS id FROM sealed_listings l
+        WHERE l.in_stock AND l.product_id IS NOT NULL AND ${freshSealedListing("l")}
+      ) u WHERE u.id <> 'ebay_au'
+    `,
   ]);
-  return { offerCount: row?.offer_count ?? 0, retailerCount: row?.retailer_count ?? 0, recordedInStockCount: recorded?.count ?? 0 };
-}, ["available-inventory"], { revalidate: 300 }));
+  const offerCount = singles?.offer_count ?? 0;
+  const sealedOfferCount = sealed?.offer_count ?? 0;
+  return {
+    offerCount,
+    retailerCount: singles?.retailer_count ?? 0,
+    sealedOfferCount,
+    sealedRetailerCount: sealed?.retailer_count ?? 0,
+    currentOfferCount: offerCount + sealedOfferCount,
+    currentRetailerCount: stores?.count ?? 0,
+  };
+}, ["available-inventory-v4"], { revalidate: 300 }));
 
 export async function getCardSlugsForSitemap(): Promise<{ slug: string; updated_at: Date }[]> {
   return sql<{ slug: string; updated_at: Date }[]>`

@@ -106,7 +106,7 @@ export function PrintingPicker({ item }: { item: WantListItem }) {
     // Keep the listing the card already has when its printing is picked; otherwise its cheapest one.
     replaceItem(item.id, same
       ? { ...item, printingMode: "exact" }
-      : toWantListItem(listing, item, { printingMode: "exact", qty: item.qty }));
+      : toWantListItem(listing, item, { printingMode: "exact", qty: item.qty, addedPriceAud: item.addedPriceAud ?? item.priceAud }));
     track("optimise-line-mode", { mode: "exact", changed: !same });
     setOpen(false);
   }

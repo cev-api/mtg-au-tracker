@@ -14,7 +14,7 @@ export function SealedProductTile({ product: p }: { product: Product }) {
     <div className="flex flex-1 flex-col gap-2 p-3">
       <a href={`/sealed/${encodeURIComponent(p.id)}`} className="font-semibold leading-snug hover:text-accent-light">{p.name}</a>
       <p className="text-xs text-cream-dim">{p.set_code && <SetSymbol setCode={p.set_code} setName={p.set_name ?? p.set_code} rarity="common" size={12} />} {p.set_name}{category && ` · ${category}`}{subtype && ` · ${subtype}`}</p>
-      <div className="mt-auto flex items-end justify-between gap-2"><div><p className="font-semibold text-price">{p.cheapest == null ? "Unavailable" : `From $${Number(p.cheapest).toFixed(2)}`}</p><p className="text-xs text-cream-dim">{p.stores} retailers{p.has_preorder ? " · Preorder available" : ""}{Number(p.booster_count) > 1 && p.cheapest != null ? ` · $${(Number(p.cheapest) / Number(p.booster_count)).toFixed(2)} / pack` : ""}</p></div><WishlistButton id={p.id} name={p.name} price={p.wishlist_price == null ? null : Number(p.wishlist_price)} /></div>
+      <div className="mt-auto flex items-end justify-between gap-2"><div><p className="font-semibold text-price">{p.cheapest == null ? "Unavailable" : `From $${Number(p.cheapest).toFixed(2)}`}</p><p className="text-xs text-cream-dim">{p.stores} retailers{p.has_preorder ? " · Preorder available" : ""}{Number(p.booster_count) > 1 && p.cheapest != null ? ` · $${(Number(p.cheapest) / Number(p.booster_count)).toFixed(2)} / pack` : ""}</p></div><WishlistButton id={p.id} name={p.name} price={p.cheapest != null ? Number(p.cheapest) : (p.wishlist_price != null ? Number(p.wishlist_price) : null)} /></div>
     </div>
   </article>;
 }

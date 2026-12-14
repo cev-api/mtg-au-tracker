@@ -17,13 +17,13 @@ import { getAffiliateConfig } from "@/lib/affiliate";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: "MTGMarket",
-  description: "Compare Australian MTG card prices across stores and eBay",
+  description: "Compare Australian MTG card prices across singles and sealed products",
   icons: {
     icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🃏</text></svg>",
   },
   openGraph: {
     title: "MTGMarket",
-    description: "Compare Australian MTG card prices across stores and eBay",
+    description: "Compare Australian MTG card prices across singles and sealed products",
     url: SITE_URL,
     siteName: "MTGMarket",
     type: "website",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "MTGMarket",
-    description: "Compare Australian MTG card prices across stores and eBay",
+    description: "Compare Australian MTG card prices across singles and sealed products",
   },
 };
 

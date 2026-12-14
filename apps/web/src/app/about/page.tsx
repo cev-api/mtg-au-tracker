@@ -1,6 +1,6 @@
 import { RetailerName } from "@/app/RetailerName";
 import type { Metadata } from "next";
-import { getStores, getAvailableInventory } from "@/lib/db";
+import { getStoresWithStock } from "@/lib/db";
 import { applyAffiliateParams, getAffiliateConfig } from "@/lib/affiliate";
 import { retailerLabel } from "@/lib/retailer-location";
 
@@ -12,8 +12,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function AboutPage() {
-  const [stores, inventory] = await Promise.all([getStores(), getAvailableInventory()]);
-  const retailCount = stores.filter((s) => s.id !== "ebay_au").length;
+  const stores = await getStoresWithStock();
   const affiliate = getAffiliateConfig();
 
   return (
@@ -30,15 +29,14 @@ export default async function AboutPage() {
           Scrymarket and decided to improve it because it&apos;s something I enjoy doing.
         </p>
         <p className="text-cream-dim leading-relaxed">
-          We have {retailCount} enabled retailer sources{stores.some((s) => s.id === "ebay_au") ? " plus eBay AU" : ""}.
-          Currently, {inventory.retailerCount} distinct retailers have fresh, in-stock singles listings shown on the site.
-          The counts differ because some enabled sources have no qualifying listings at the moment, and marketplace sellers may be counted separately.
+          Prices are currently available from {stores.length} Australian retailers, including singles and sealed-product sources.
+          A source appears here only while it has fresh, in-stock listings.
           In the future, the site may cover other trading card games such as Pokémon too.
         </p>
       </header>
 
       <section className="space-y-4">
-        <h2 className="text-xl font-semibold text-cream">Stores we cover</h2>
+        <h2 className="text-xl font-semibold text-cream">Stores with current prices</h2>
         <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
           {stores.map((store) => {
             const domain = new URL(store.base_url).hostname;
