@@ -128,6 +128,7 @@
     "refresh:market": "tsx src/market/refresh-market.ts",
     "refresh:mechanics": "tsx src/scryfall/refresh-mechanics.ts",
     "initialize:discovery": "tsx src/market/initialize-discovery.ts",
+    "scrape:fetch-tcg": "tsx src/stores/run-store.ts fetch_tcg",
     "scrape:game-locker": "tsx src/stores/run-store.ts game_locker",
     "reset:page-state": "tsx src/stores/reset-page-state-cli.ts"
   },

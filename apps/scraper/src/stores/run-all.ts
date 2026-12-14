@@ -55,6 +55,7 @@ import { CardtasticScraper } from "./cardtastic.js";
 import { SinglesCatalogueScraper } from "./singles-catalogues.js";
 import { CardCritterScraper } from "./cardcritter.js";
 import { GrandJGamesScraper } from "./grandjgames.js";
+import { FetchTcgScraper } from "./fetch-tcg.js";
 import { GameLockerScraper } from "./gamelocker.js";
 import { WooCommerceScraper } from "./woocommerce.js";
 import { BeskarForgeScraper } from "./beskarforge.js";
@@ -86,6 +87,7 @@ export const SCRAPERS: Record<string, () => BaseScraper> = {
   card_critter: () => new CardCritterScraper(),
   grand_j_games: () => new GrandJGamesScraper(),
   beskar_forge: () => new BeskarForgeScraper(),
+  fetch_tcg: () => new FetchTcgScraper(),
   game_locker: () => new GameLockerScraper(),
   ...Object.fromEntries(STORE_REGISTRY.filter((s) => s.id === "bzaar" && s.scraperEnabled && !s.singlesScrapingDisabled)
     .map((s) => [s.id, () => new BzaarIncrementalScraper(s.id)])),
@@ -600,7 +602,7 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   // requests, so while it runs it owns the box's slow disks. In its own lane it starts
   // immediately and the rest of the catalogue is fresh within minutes.
   const gameLockerIds = new Set(["game_locker"]);
-  const marketplaceIds = new Set(["bzaar"]);
+  const marketplaceIds = new Set(["bzaar", "fetch_tcg"]);
   const heavyIds = new Set(crystalCommerceStores().map((c) => c.id));
   // One page per set (Playwright), one page per product (WooCommerce), or one page per
   // 36 listings (Magento): slow, but not hours.

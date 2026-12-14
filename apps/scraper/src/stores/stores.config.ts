@@ -163,6 +163,7 @@ const GOOD_GAMES_SHOPIFY = {
 } satisfies Omit<ShopifyStoreConfig, "id" | "baseUrl">;
 
 export const STORE_REGISTRY: StoreConfig[] = [
+  { id: "fetch_tcg", name: "Fetch TCG", baseUrl: "https://www.fetchtcg.com", scraperEnabled: true, marketplace: true, logoUrl: null, flatShippingAud: null },
   { id: "mtg_mate", name: "MTG Mate", baseUrl: "https://www.mtgmate.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: 6.50 },
   { id: "card_critter", name: "Card Critter", baseUrl: "https://cardcritter.com.au", scraperEnabled: true, logoUrl: null, flatShippingAud: null },
   {
