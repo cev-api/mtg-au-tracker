@@ -50,6 +50,7 @@ describeDb("card aggregates", () => {
         FROM store_prices sp
         JOIN printings p ON p.id = sp.printing_id
         WHERE p.card_id = c.id AND sp.price_type = 'sell' AND sp.in_stock = true
+          AND sp.scraped_at >= now() - interval '72 hours'
       )
     `);
     expect(wrong).toBe(0);
@@ -68,6 +69,7 @@ describeDb("card aggregates", () => {
           SELECT 1 FROM store_prices sp
           JOIN printings p ON p.id = sp.printing_id
           WHERE p.card_id = c.id AND sp.price_type = 'sell' AND sp.in_stock = true
+            AND sp.scraped_at >= now() - interval '72 hours'
         )
     `);
     expect(stale).toBe(0);
@@ -81,6 +83,7 @@ describeDb("card aggregates", () => {
         FROM store_prices sp
         JOIN printings p ON p.id = sp.printing_id
         WHERE p.card_id = c.id AND sp.price_type = 'sell' AND sp.in_stock = true
+          AND sp.scraped_at >= now() - interval '72 hours'
       )
     `);
     expect(wrong).toBe(0);
@@ -141,6 +144,7 @@ describeDb("card aggregates", () => {
         FROM store_prices sp
         JOIN printings p ON p.id = sp.printing_id
         WHERE p.card_id = c.id AND sp.price_type = 'sell' AND sp.in_stock = true
+          AND sp.scraped_at >= now() - interval '72 hours'
         ORDER BY sp.price_aud::numeric, sp.printing_id
         LIMIT 1
       )

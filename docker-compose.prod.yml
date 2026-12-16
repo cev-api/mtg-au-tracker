@@ -79,8 +79,16 @@ services:
       EBAY_PAGES_PER_CARD: ${EBAY_PAGES_PER_CARD:-1}
       SCRAPE_CRON_SCRYFALL: ${SCRAPE_CRON_SCRYFALL:-0 3 * * *}
       SCRAPE_CRON_STORES: ${SCRAPE_CRON_STORES:-0 5 * * *}
+      SCRAPE_CRON_STORES_TICK: ${SCRAPE_CRON_STORES_TICK:-*/30 * * * *}
       SCRAPE_CRON_EBAY: ${SCRAPE_CRON_EBAY:-0 6 * * *}
       SCRAPE_CRON_MARKET: ${SCRAPE_CRON_MARKET:-0 7 * * *}
+      WEB_INTERNAL_URL: ${WEB_INTERNAL_URL:-http://web:3000}
+      INTERNAL_REVALIDATE_SECRET: ${INTERNAL_REVALIDATE_SECRET:-}
+      CHECKPOINT_PUBLISH_MINUTES: ${CHECKPOINT_PUBLISH_MINUTES:-15}
+      FAST_SOURCE_INTERVAL_MINUTES: ${FAST_SOURCE_INTERVAL_MINUTES:-720}
+      SOURCE_RETRY_BASE_MINUTES: ${SOURCE_RETRY_BASE_MINUTES:-60}
+      SOURCE_RETRY_MAX_MINUTES: ${SOURCE_RETRY_MAX_MINUTES:-240}
+      SOURCE_STALE_GRACE_MINUTES: ${SOURCE_STALE_GRACE_MINUTES:-120}
       # Game Locker incremental lane and its page refresh classes.
       SCRAPE_CRON_GAME_LOCKER: ${SCRAPE_CRON_GAME_LOCKER:-0 */4 * * *}
       GL_CONCURRENCY: ${GL_CONCURRENCY:-5}
@@ -170,6 +178,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       EBAY_AFFILIATE_CAMPAIGN_ID: ${EBAY_AFFILIATE_CAMPAIGN_ID:-}
       EBAY_AFFILIATE_ROTATION_ID: ${EBAY_AFFILIATE_ROTATION_ID:-}
+      INTERNAL_REVALIDATE_SECRET: ${INTERNAL_REVALIDATE_SECRET:-}
       # libuv's worker pool, default 4: sharp's resizes and DNS lookups share it, so a cold
       # results page resized ~4 at a time. Not higher: each resize already runs on several
       # libvips threads, so more jobs than cores only adds contention. Matters only on cache misses.

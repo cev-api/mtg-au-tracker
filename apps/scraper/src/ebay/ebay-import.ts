@@ -37,6 +37,7 @@ import type { EbayItemSummary } from "./browse-client.js";
 import { logger } from "../lib/logger.js";
 import { computeMarketStats } from "../market/compute-market-stats.js";
 import { rebuildCardListings } from "../market/card-listings.js";
+import { requestWebRevalidation } from "../lib/web-revalidate.js";
 import { buildPriceRow, buildHistoryRow, buildUnmatchedRow } from "../lib/price-rows.js";
 
 const log = logger.child({ component: "ebay-import" });
@@ -339,6 +340,7 @@ export async function runEbayImport(): Promise<void> {
   // eBay's per-card swaps reach the site only through card_listings, so rebuild it now the run is
   // done. Never throws.
   await rebuildCardListings("ebay");
+  await requestWebRevalidation("ebay");
 
   // Trigger market stats immediately after eBay data lands — belt-and-suspenders
   // alongside the 7 AM cron in case eBay finishes early or is re-run manually.

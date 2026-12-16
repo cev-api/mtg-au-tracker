@@ -35,6 +35,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "../lib/db.js";
 import { logger } from "../lib/logger.js";
+import { LISTING_FRESHNESS_HOURS } from "../lib/config.js";
 
 const log = logger.child({ component: "refresh-card-aggregates" });
 
@@ -120,6 +121,7 @@ export async function refreshCardPrices(scope?: CardPriceScope | readonly string
       JOIN printings p ON p.id = sp.printing_id
       WHERE sp.price_type = 'sell'
         AND sp.in_stock = true
+        AND sp.scraped_at >= now() - ${LISTING_FRESHNESS_HOURS}::int * INTERVAL '1 hour'
         ${filter}
       GROUP BY p.card_id
     ),

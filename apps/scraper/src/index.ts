@@ -16,7 +16,9 @@ import { refreshMarket } from "./market/refresh-market.js";
 import cron from "node-cron";
 import { count } from "drizzle-orm";
 import { db, schema } from "./lib/db.js";
-import { CRON_TIMEZONE, CRON_SCRYFALL, CRON_STORES, CRON_EBAY, CRON_MARKET, CRON_GAME_LOCKER } from "./lib/config.js";
+import { CRON_TIMEZONE, CRON_SCRYFALL, CRON_STORES_TICK, CRON_EBAY, CRON_MARKET, CRON_GAME_LOCKER } from "./lib/config.js";
+import { listStaleSources } from "./lib/scheduling.js";
+import { refreshCardPrices } from "./market/refresh-card-aggregates.js";
 import { runScryfallImport } from "./scryfall/bulk-import.js";
 import { runAllStores, runSource } from "./stores/run-all.js";
 import { pruneMatchCache } from "./lib/match-cache.js";
@@ -69,14 +71,27 @@ async function main(): Promise<void> {
     catch (err) { log.error({ err }, "Sealed scrape failed"); }
   }, cronOptions);
 
-  cron.schedule(CRON_STORES, async () => {
-    log.info("Stores cron — running store scrapers");
+  const runScheduledStores = async (trigger: string) => {
+    log.info({ trigger }, "Store scheduler tick - checking due sources");
+    try {
+      const stale = await listStaleSources();
+      if (stale.length > 0) {
+        log.warn({ stale, count: stale.length }, "Failed or stale scrape sources need attention");
+      }
+    } catch (err) {
+      log.warn({ err }, "Could not check source schedule health");
+    }
     try {
       await runAllStores();
     } catch (err) {
-      log.error({ err }, "Store scrape failed");
+      log.error({ err, trigger }, "Store scrape failed");
     }
-  }, cronOptions);
+  };
+
+  // A frequent tick, not one fixed morning minute: persisted source schedules
+  // still refresh daily sources once per day, but failures and missed runs are
+  // retried within their backoff instead of waiting for the next 5 AM.
+  cron.schedule(CRON_STORES_TICK, () => { void runScheduledStores("cron"); }, cronOptions);
 
   // Game Locker on its own cadence. Its ~100k pages are scheduled individually, so
   // this run usually fetches only the pages whose refresh is due; four runs a day
@@ -148,6 +163,16 @@ async function main(): Promise<void> {
       log.error({ err }, "Game Locker page state retention failed");
     }
 
+    // Recompute card aggregates even on a night with no scrape: a source that
+    // stopped publishing would otherwise keep stale listings in the aggregates
+    // forever, because the 72h freshness cutoff is applied by refreshCardPrices().
+    log.info("Market cron - refreshing card price aggregates");
+    try {
+      await refreshCardPrices();
+    } catch (err) {
+      log.error({ err }, "Card price aggregate refresh failed");
+    }
+
     await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
     log.info("Market cron — computing market stats");
     try {
@@ -158,11 +183,13 @@ async function main(): Promise<void> {
   }, cronOptions);
 
   log.info(
-    { scryfall: CRON_SCRYFALL, stores: CRON_STORES, ebay: CRON_EBAY, market: CRON_MARKET, tz: CRON_TIMEZONE },
+    { scryfall: CRON_SCRYFALL, storesTick: CRON_STORES_TICK, ebay: CRON_EBAY, market: CRON_MARKET, tz: CRON_TIMEZONE },
     "Cron jobs scheduled. Service running.",
   );
   // Existing installations must initialize derived data without waiting for any scrape.
   await initializeDiscovery().catch((err) => log.error({err}, "Discovery initialization can be retried with initialize:discovery"));
+  // Catch up overdue/retried sources immediately after a restart or deploy.
+  void runScheduledStores("startup");
 }
 
 main().catch((err) => {

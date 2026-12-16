@@ -30,7 +30,13 @@ import { refreshMarket } from "../market/refresh-market.js";
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
 import { db, schema, withSourceScrapeLock } from "../lib/db.js";
-import { STAGE_BATCH_SIZE, STORE_CONCURRENCY, STORE_PUBLISH_PER_STORE } from "../lib/config.js";
+import {
+  CHECKPOINT_PUBLISH_MINUTES,
+  STAGE_BATCH_SIZE,
+  STORE_CONCURRENCY,
+  STORE_PUBLISH_PER_STORE,
+} from "../lib/config.js";
+import { requestWebRevalidation } from "../lib/web-revalidate.js";
 import { matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher, type MatchResult } from "../matching/card-matcher.js";
 import { matchSourceCard } from "../matching/match-source-card.js";
@@ -42,6 +48,7 @@ import {
   discardStage,
   previousInStockCount,
   publishOutstandingRuns,
+  publishStagedCheckpoint,
   publishStagedRun,
   stageOfferBatch,
   stagePageObservations,
@@ -118,6 +125,8 @@ export type StoreHealth = {
   affectedCardIds?: string[];
   /** True when the crawl stopped at its time budget with targets still due. */
   budgetExhausted?: boolean;
+  /** True when the staged run committed to store_prices, even if later cleanup errored. */
+  published?: boolean;
 };
 
 /** A store matching fewer than this percentage of its listings is flagged. */
@@ -136,12 +145,19 @@ export function offerIdentityOf(card: ScrapedCard): string {
   return `url:${card.sourceUrl}`;
 }
 
+export type RunStoreOptions = {
+  /** Called with the cards changed by an intermediate publication checkpoint. */
+  onCheckpoint?: (cardIds: readonly string[], reason: string) => Promise<void>;
+};
+
 export async function runStore(
   storeId: string,
   scraper: BaseScraper,
   matcher: CardMatcher,
+  options: RunStoreOptions = {},
 ): Promise<StoreHealth> {
   const startedAt = Date.now();
+  let lastCheckpointAt = startedAt;
   const incremental = scraper.pageSchedule !== null && scraper.pageSchedule !== undefined;
   // Test doubles and hand-built scrapers predate these; a missing counter is zero,
   // not a reason to fail a scrape that otherwise worked.
@@ -275,6 +291,20 @@ export async function runStore(
       }
 
       await flush();
+      if (options.onCheckpoint && CHECKPOINT_PUBLISH_MINUTES > 0
+        && Date.now() - lastCheckpointAt >= CHECKPOINT_PUBLISH_MINUTES * 60_000) {
+        lastCheckpointAt = Date.now();
+        try {
+          await flush(true);
+          const checkpoint = await publishStagedCheckpoint(runId);
+          if (checkpoint.affectedCardIds.length > 0) {
+            await options.onCheckpoint(checkpoint.affectedCardIds, `checkpoint:${storeId}`);
+          }
+        } catch (err) {
+          log.warn({ err, store: storeId, run: runId },
+            "Intermediate publication checkpoint failed - crawl continues and final publication can still succeed");
+        }
+      }
     }
   } catch (err) {
     crawlError = err;
@@ -375,9 +405,16 @@ export async function runStore(
     throw err;
   }
 
+  // Publication already committed. Cache persistence and cooldown cleanup are
+  // derived housekeeping and must not throw away the publication result.
   const cachePersistStarted = Date.now();
-  await matchCache?.persist();
-  const cachePersistMs = matchCache ? Date.now() - cachePersistStarted : null;
+  let cachePersistMs: number | null = null;
+  try {
+    await matchCache?.persist();
+    cachePersistMs = matchCache ? Date.now() - cachePersistStarted : null;
+  } catch (err) {
+    log.error({ err, store: storeId, run: runId }, "Match cache persistence failed after publication");
+  }
   if (cachePersistMs !== null) {
     await db.execute(sql`UPDATE scrape_runs SET cache_persist_ms = ${cachePersistMs} WHERE id = ${runId}`)
       .catch(() => undefined);
@@ -393,7 +430,11 @@ export async function runStore(
       : (!reliable && matched > 0 && classifyStoreHealth(total, matched) === "ok")
         ? "partial" : classifyStoreHealth(total, matched);
 
-  if (storeId === "heretics_haven" && crawlError === null && scraper.crawlComplete !== false) await clearSourceCooldown(storeId);
+  if (storeId === "heretics_haven" && crawlError === null && scraper.crawlComplete !== false) {
+    await clearSourceCooldown(storeId).catch((err) => {
+      log.warn({ err, store: storeId }, "Could not clear source cooldown after publication");
+    });
+  }
 
   if (issue !== "ok") {
     log.error({ store: storeId, total, matched, match_rate: rate, issue,
@@ -450,6 +491,7 @@ export async function runStore(
       + (summary?.offersRemoved ?? 0), matched),
     affectedCardIds: affected,
     budgetExhausted: scraper.budgetExhausted === true,
+    published: summary?.published === true,
   };
 }
 
@@ -632,15 +674,18 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   // Serialize listing refreshes so lanes never run competing publication passes.
   // A failed refresh must not prevent subsequent stores from publishing.
   let refreshChain = Promise.resolve();
+  const queueRefresh = (reason: string, storeIds: readonly string[], cardIds: readonly string[]) => {
+    const next = refreshChain.then(() => refreshPrices(reason, storeIds, cardIds));
+    refreshChain = next.catch((err) => log.error({ err, reason }, "Store publication failed"));
+    return refreshChain;
+  };
   const publishStores = async (reason: string, health: StoreHealth[]) => {
-    const published = health
-      .filter((store) => store.issue !== "error" && (store.changes ?? store.total) > 0)
-      .map((store) => store.storeId);
-    if (published.length === 0) return;
-    const cards = [...new Set(health.flatMap((store) => store.affectedCardIds ?? []))];
-    refreshChain = refreshChain.then(() => refreshPrices(reason, published, cards))
-      .catch((err) => log.error({ err, reason }, "Store publication failed"));
-    await refreshChain;
+    const publishable = health.filter((store) =>
+      store.published === true || (store.issue !== "error" && (store.changes ?? store.total) > 0));
+    if (publishable.length === 0) return;
+    const published = publishable.map((store) => store.storeId);
+    const cards = [...new Set(publishable.flatMap((store) => store.affectedCardIds ?? []))];
+    await queueRefresh(reason, published, cards);
   };
   const publishPerStore = options.publishPerStore ?? STORE_PUBLISH_PER_STORE;
 
@@ -651,7 +696,9 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   });
   const runLane = (group: string, stores: typeof fastStores, concurrency: number) =>
     mapWithConcurrency(stores, concurrency, async (store) => {
-      const health = await scrapeStore(store.id, matcher);
+      const onCheckpoint = (cardIds: readonly string[], reason: string) =>
+        queueRefresh(reason, [store.id], cardIds);
+      const health = await scrapeStore(store.id, matcher, onCheckpoint);
       if (publishPerStore) await publishStores(`store:${store.id}`, [health]);
       return health;
     }).then(async (health) => {
@@ -682,7 +729,11 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
  * Errors are caught, never rethrown, so one failure can't abort the others via
  * mapWithConcurrency's fail-fast.
  */
-async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<StoreHealth> {
+async function scrapeStore(
+  storeId: string,
+  matcher: CardMatcher,
+  onCheckpoint?: (cardIds: readonly string[], reason: string) => Promise<void>,
+): Promise<StoreHealth> {
   const factory = SCRAPERS[storeId];
   if (!factory) {
     log.warn({ store: storeId }, "No scraper registered for store — skipping");
@@ -702,7 +753,7 @@ async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<Store
       await recordSourceStart(storeId).catch((err: unknown) =>
         log.warn({ err, store: storeId }, "Could not record source start"));
       try {
-        health = await runStore(storeId, scraper, matcher);
+        health = await runStore(storeId, scraper, matcher, onCheckpoint ? { onCheckpoint } : {});
         await recordSourceRun(storeId, health.issue).catch((err: unknown) =>
           log.warn({ err, store: storeId }, "Could not record source completion"));
       } catch (err) {
@@ -726,6 +777,7 @@ async function scrapeStore(storeId: string, matcher: CardMatcher): Promise<Store
       issue: "error",
       changes: health.changes,
       affectedCardIds: health.affectedCardIds,
+      published: health.published,
     };
   } finally {
     await scraper.close();
@@ -763,6 +815,7 @@ async function refreshPrices(reason: string, storeIds: readonly string[], cardId
   }
   // What the site reads listings from. Never throws; on failure the previous copy keeps serving.
   await publishCardListings(cardIds, reason);
+  if (cardIds.length > 0) await requestWebRevalidation(reason);
 }
 
 // Only run when invoked directly (pnpm scrape:stores), not when imported by index.ts

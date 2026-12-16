@@ -14,6 +14,7 @@ import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
 import { withSourceScrapeLock } from "../lib/db.js";
 import { recordSourceRun, recordSourceStart, sourceInCooldown } from "../lib/scheduling.js";
+import { requestWebRevalidation } from "../lib/web-revalidate.js";
 import { logger } from "../lib/logger.js";
 
 const log = logger.child({ component: "run-store" });
@@ -81,6 +82,7 @@ async function main() {
   if (result.health?.issue === "rate_limited" && affected.length === 0) return;
   await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: [storeId] });
   await publishCardListings(affected, `run-store:${storeId}`);
+  if (affected.length > 0) await requestWebRevalidation(`run-store:${storeId}`);
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 

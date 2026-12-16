@@ -13,6 +13,7 @@
     "revalidate:finishes": "tsx src/stores/run-store-batch.ts",
     "audit:finishes": "tsx src/stores/audit-finishes.ts",
     "scrape:stores": "tsx src/stores/run-all.ts",
+    "sources:health": "tsx src/stores/source-health.ts",
     "scrape:store": "tsx src/stores/run-store.ts",
     "scrape:goodgames": "tsx src/stores/run-store.ts good_games",
     "scrape:mtgmate": "tsx src/stores/run-store.ts mtg_mate",

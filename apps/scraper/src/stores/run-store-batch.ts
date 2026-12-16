@@ -8,6 +8,7 @@ import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
 import { refreshMarket } from "../market/refresh-market.js";
+import { requestWebRevalidation } from "../lib/web-revalidate.js";
 
 async function main() {
   const ids = [...new Set(process.argv.slice(2))];
@@ -25,6 +26,7 @@ async function main() {
     const affected = [...new Set(results.flatMap((result) => ("affectedCardIds" in result ? result.affectedCardIds ?? [] : [])))];
     await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: ids });
     await publishCardListings(affected, "finish-revalidation-batch");
+    if (affected.length > 0) await requestWebRevalidation("finish-revalidation-batch");
     await refreshMarket();
     console.log(JSON.stringify({kind:"finish-revalidation-complete",results}));
   });

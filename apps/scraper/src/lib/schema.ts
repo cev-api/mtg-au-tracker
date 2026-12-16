@@ -699,6 +699,7 @@ export const sourceSchedule = pgTable("source_schedule", {
   lastStatus: text("last_status"),
   cooldownUntil: timestamp("cooldown_until"),
   consecutiveRateLimits: integer("consecutive_rate_limits").notNull().default(0),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 

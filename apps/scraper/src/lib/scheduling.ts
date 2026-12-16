@@ -16,16 +16,42 @@
 
 import { sql } from "drizzle-orm";
 import {
+  FAST_SOURCE_INTERVAL_MINUTES,
   SCHEDULE_DEFAULT_INTERVAL_MINUTES,
   SCHEDULE_DUE_TOLERANCE_MINUTES,
   SCHEDULE_ENABLED,
+  SOURCE_RETRY_BASE_MINUTES,
+  SOURCE_RETRY_MAX_MINUTES,
+  SOURCE_STALE_GRACE_MINUTES,
   SOURCE_INTERVAL_MINUTES,
 } from "./config.js";
 import { db } from "./db.js";
+import { STORE_REGISTRY } from "../stores/stores.config.js";
 
-/** Cadence for a source: explicit override, else the global default. */
+const FAST_SOURCE_IDS = new Set(
+  STORE_REGISTRY
+    .filter((store) => store.scraperEnabled && !store.singlesScrapingDisabled && store.shopify)
+    .map((store) => store.id),
+);
+
+/** Cadence for a source: explicit override, fast-store setting, else the global default. */
 export function intervalMinutesFor(storeId: string): number {
-  return SOURCE_INTERVAL_MINUTES[storeId] ?? SCHEDULE_DEFAULT_INTERVAL_MINUTES;
+  const explicit = SOURCE_INTERVAL_MINUTES[storeId];
+  if (explicit !== undefined) return explicit;
+  if (FAST_SOURCE_IDS.has(storeId)) return FAST_SOURCE_INTERVAL_MINUTES;
+  return SCHEDULE_DEFAULT_INTERVAL_MINUTES;
+}
+
+/** A run is retried sooner unless it succeeded or was an explicit manual run. */
+export function sourceStatusIsFailure(status: string): boolean {
+  return status !== "ok" && status !== "manual";
+}
+
+/** 60m, 120m, 240m... capped by both the max retry delay and the source cadence. */
+export function retryDelayMinutes(consecutiveFailures: number, intervalMinutes: number): number {
+  const exponent = Math.min(Math.max(0, Math.floor(consecutiveFailures) - 1), 10);
+  const delay = SOURCE_RETRY_BASE_MINUTES * 2 ** exponent;
+  return Math.max(1, Math.min(delay, SOURCE_RETRY_MAX_MINUTES, intervalMinutes));
 }
 
 /** A cooldown is a hard gate, even for forced/manual runs. */
@@ -105,22 +131,85 @@ export async function recordSourceStart(storeId: string): Promise<void> {
 }
 
 /**
- * Mark a run completed. The cadence is anchored to the run's start, not its
- * completion: anchoring to completion makes a daily source that takes longer
- * than the cron's due tolerance miss the next morning's firing and skip a
- * whole day (48h between scrapes), even though its prices are already stale.
+ * Mark a run completed.
+ *
+ * Successful runs are anchored to the run's start, not its completion, so a
+ * daily source that takes longer than the cron's due tolerance does not skip
+ * the next firing and leave a 48-hour gap. Failed or partial runs get a short
+ * exponential retry instead of waiting a full day for stale prices.
  */
 export async function recordSourceRun(storeId: string, status: string): Promise<void> {
+  const interval = intervalMinutesFor(storeId);
+  const failure = sourceStatusIsFailure(status);
+  const firstRetry = retryDelayMinutes(1, interval);
   await db.execute(sql`
-    INSERT INTO source_schedule(store_id, interval_minutes, next_due_at, last_completed_at, last_status, updated_at)
-    VALUES (${storeId}, ${intervalMinutesFor(storeId)},
-      now() + (${intervalMinutesFor(storeId)})::int * INTERVAL '1 minute', now(), ${status}, now())
+    INSERT INTO source_schedule(store_id, interval_minutes, next_due_at, last_completed_at,
+      last_status, consecutive_failures, updated_at)
+    VALUES (${storeId}, ${interval}, now() + ${failure ? firstRetry : interval}::int * INTERVAL '1 minute',
+      now(), ${status}, ${failure ? 1 : 0}, now())
     ON CONFLICT(store_id) DO UPDATE SET
       interval_minutes = excluded.interval_minutes,
-      next_due_at = COALESCE(source_schedule.last_started_at, now())
-        + excluded.interval_minutes * INTERVAL '1 minute',
+      next_due_at = CASE WHEN ${failure} THEN
+        now() + LEAST(
+          ${SOURCE_RETRY_BASE_MINUTES}::int * power(2, LEAST(source_schedule.consecutive_failures, 10)),
+          ${SOURCE_RETRY_MAX_MINUTES}::int,
+          excluded.interval_minutes
+        )::int * INTERVAL '1 minute'
+      ELSE
+        COALESCE(source_schedule.last_started_at, now())
+          + excluded.interval_minutes * INTERVAL '1 minute'
+      END,
+      consecutive_failures = CASE WHEN ${failure}
+        THEN source_schedule.consecutive_failures + 1 ELSE 0 END,
       last_completed_at = now(),
       last_status = excluded.last_status,
       updated_at = now()
   `);
+}
+
+export type StaleSourceStatus = {
+  storeId: string;
+  intervalMinutes: number;
+  lastStatus: string | null;
+  consecutiveFailures: number;
+  lastCompletedAt: string | null;
+  nextDueAt: string;
+  overdueMinutes: number;
+};
+
+/**
+ * Sources that failed, are overdue, or have not completed inside their cadence
+ * plus the stale grace period. Used by the scheduler warning and diagnostics.
+ */
+export async function listStaleSources(): Promise<StaleSourceStatus[]> {
+  const rows = await db.execute<{
+    store_id: string;
+    interval_minutes: number;
+    last_status: string | null;
+    consecutive_failures: number;
+    last_completed_at: string | null;
+    next_due_at: string;
+    overdue_minutes: number;
+  }>(sql`
+    SELECT store_id, interval_minutes, last_status, consecutive_failures,
+      last_completed_at::text AS last_completed_at, next_due_at::text AS next_due_at,
+      GREATEST(0, extract(epoch FROM (now() - next_due_at)) / 60)::int AS overdue_minutes
+    FROM source_schedule
+    WHERE consecutive_failures > 0
+      OR next_due_at < now() - ${SOURCE_STALE_GRACE_MINUTES}::int * INTERVAL '1 minute'
+      OR (last_completed_at IS NOT NULL
+        AND last_completed_at < now() - (interval_minutes + ${SOURCE_STALE_GRACE_MINUTES}::int) * INTERVAL '1 minute')
+      OR (last_completed_at IS NULL AND last_started_at IS NOT NULL
+        AND last_started_at < now() - INTERVAL '1 hour')
+    ORDER BY overdue_minutes DESC, store_id
+  `);
+  return rows.map((row) => ({
+    storeId: row.store_id,
+    intervalMinutes: row.interval_minutes,
+    lastStatus: row.last_status,
+    consecutiveFailures: row.consecutive_failures,
+    lastCompletedAt: row.last_completed_at,
+    nextDueAt: row.next_due_at,
+    overdueMinutes: row.overdue_minutes,
+  }));
 }

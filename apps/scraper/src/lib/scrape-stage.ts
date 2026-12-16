@@ -119,6 +119,11 @@ export interface PublicationSummary {
   published: boolean;
 }
 
+export interface CheckpointSummary {
+  affectedCardIds: string[];
+  offersUpserted: number;
+}
+
 /** Begin a run. Its diagnostics table is per-run, so the previous rows go now. */
 export async function beginStagedRun(storeId: string, mode: "full" | "incremental"): Promise<string> {
   const runId = randomUUID();
@@ -594,6 +599,71 @@ export async function publishOutstandingRuns(storeId: string): Promise<Publicati
     }
   }
   return published;
+}
+
+/**
+ * Publish the offers staged so far for a long-running crawl, without ending the
+ * run or deleting the stage. Intermediate checkpoints only upsert observed offers:
+ * disappearance/delisting and offer events stay with the final publication, so
+ * there is no premature "sold out" inference from a partial crawl. The final
+ * publication is idempotent over the same rows.
+ */
+export async function publishStagedCheckpoint(runId: string): Promise<CheckpointSummary> {
+  const summary = await db.transaction(async (tx) => {
+    const [run] = await tx.execute<{ store_id: string; status: string }>(sql`
+      SELECT store_id, status FROM scrape_runs WHERE id = ${runId} FOR UPDATE
+    `);
+    if (!run || (run.status !== "staging" && run.status !== "staged")) {
+      return { affectedCardIds: [], offersUpserted: 0 };
+    }
+    await tx.execute(sql`
+      CREATE TEMP TABLE checkpoint_offers ON COMMIT DROP AS
+      SELECT DISTINCT ON (printing_id, price_type, condition, seller_id)
+        printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition,
+        in_stock, url, inventory_quantity, variant_id, stock_qty, original_price, source_metadata
+      FROM scrape_stage_offers
+      WHERE run_id = ${runId}
+      ORDER BY printing_id, price_type, condition, seller_id, in_stock DESC, price_aud::numeric, url
+    `);
+    const merged = await tx.execute<{ upserted: number }>(sql`
+      WITH merged AS (
+        INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
+          price_type, condition, in_stock, url, scraped_at, inventory_quantity, variant_id, stock_qty,
+          original_price, source_metadata)
+        SELECT s.printing_id, s.store_id, s.seller_id, s.seller_name, s.price_aud, s.shipping_aud,
+          s.price_type, s.condition, s.in_stock, s.url, now(), s.inventory_quantity, s.variant_id, s.stock_qty,
+          s.original_price,
+          COALESCE(s.source_metadata, '{}'::jsonb) || jsonb_build_object('finish', p.finish)
+        FROM checkpoint_offers s
+        JOIN printings p ON p.id = s.printing_id
+        ON CONFLICT(printing_id, store_id, price_type, (COALESCE(condition, '')), (COALESCE(seller_id, '')))
+        DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock,
+          seller_name = excluded.seller_name, shipping_aud = excluded.shipping_aud, url = excluded.url,
+          scraped_at = excluded.scraped_at, inventory_quantity = excluded.inventory_quantity,
+          variant_id = excluded.variant_id, stock_qty = excluded.stock_qty,
+          original_price = excluded.original_price, source_metadata = excluded.source_metadata
+        RETURNING 1
+      )
+      SELECT count(*)::int AS upserted FROM merged
+    `);
+    await tx.execute(sql`
+      INSERT INTO marketplace_sellers(marketplace_store_id, seller_id, seller_name)
+      SELECT DISTINCT store_id, seller_id, seller_name FROM checkpoint_offers
+      WHERE seller_id IS NOT NULL AND seller_name IS NOT NULL
+      ON CONFLICT(marketplace_store_id, seller_id) DO UPDATE SET
+        seller_name = excluded.seller_name, last_seen_at = now()
+    `);
+    const affected = await tx.execute<{ card_id: string }>(sql`
+      SELECT DISTINCT p.card_id
+      FROM checkpoint_offers s JOIN printings p ON p.id = s.printing_id
+    `);
+    return { affectedCardIds: affected.map((row) => row.card_id), offersUpserted: merged[0]?.upserted ?? 0 };
+  });
+  log.info(
+    { run: runId, affected_cards: summary.affectedCardIds.length, offers: summary.offersUpserted },
+    "Published intermediate scrape checkpoint",
+  );
+  return summary;
 }
 
 /** Mark a run failed and remove its stage. Used for expired or un-publishable runs. */

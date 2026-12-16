@@ -74,7 +74,14 @@ export const DATABASE_URL = process.env.DATABASE_URL;
 
 export const CRON_TIMEZONE = "Australia/Sydney";
 export const CRON_SCRYFALL = stringEnv("SCRAPE_CRON_SCRYFALL", "0 3 * * *");
+/** Legacy daily display/fallback value; the scheduler ticks on CRON_STORES_TICK. */
 export const CRON_STORES = stringEnv("SCRAPE_CRON_STORES", "0 5 * * *");
+/**
+ * Store scheduler heartbeat. Each tick only runs sources whose persisted
+ * next_due_at is due, so healthy daily sources still refresh once per day.
+ * A missed or failed run is caught on the next tick instead of waiting a day.
+ */
+export const CRON_STORES_TICK = stringEnv("SCRAPE_CRON_STORES_TICK", "*/30 * * * *");
 export const CRON_EBAY = stringEnv("SCRAPE_CRON_EBAY", "0 6 * * *");
 export const CRON_MARKET = stringEnv("SCRAPE_CRON_MARKET", "0 7 * * *"); // fallback after eBay import
 
@@ -109,6 +116,13 @@ export const DELISTED_LISTING_RETENTION_DAYS = positiveIntEnv("DELISTED_LISTING_
 
 /** Bounds the derived exact-printing history table, including foil and etched finishes. */
 export const PRINTING_DAILY_RETENTION_DAYS = positiveIntEnv("PRINTING_DAILY_RETENTION_DAYS", 90);
+
+/** Intermediate publication cadence for slow crawls; 0 disables checkpoints. */
+export const CHECKPOINT_PUBLISH_MINUTES = nonNegativeIntEnv("CHECKPOINT_PUBLISH_MINUTES", 15);
+
+/** Internal web URL used to invalidate cached card pages after publication. */
+export const WEB_INTERNAL_URL = stringEnv("WEB_INTERNAL_URL", "http://127.0.0.1:3000").replace(/\/+$/, "");
+export const INTERNAL_REVALIDATE_SECRET = process.env.INTERNAL_REVALIDATE_SECRET?.trim() || "";
 
 /**
  * How long an observation counts as current stock.
@@ -439,6 +453,16 @@ export const SCHEDULE_ENABLED = boolEnv("SCHEDULE_ENABLED", true);
 
 /** Cadence for a source with no explicit override. 24h preserves the old nightly behaviour. */
 export const SCHEDULE_DEFAULT_INTERVAL_MINUTES = positiveIntEnv("SCHEDULE_DEFAULT_INTERVAL_MINUTES", 1440);
+
+/** Cheap Storefront/API stores refresh more often; bespoke HTML crawls keep the daily default. */
+export const FAST_SOURCE_INTERVAL_MINUTES = positiveIntEnv("FAST_SOURCE_INTERVAL_MINUTES", 720);
+
+/** Retry backoff for failed/partial sources, capped below the normal cadence. */
+export const SOURCE_RETRY_BASE_MINUTES = positiveIntEnv("SOURCE_RETRY_BASE_MINUTES", 60);
+export const SOURCE_RETRY_MAX_MINUTES = positiveIntEnv("SOURCE_RETRY_MAX_MINUTES", 240);
+
+/** How overdue a source may be before the scheduler logs a stale-source warning. */
+export const SOURCE_STALE_GRACE_MINUTES = positiveIntEnv("SOURCE_STALE_GRACE_MINUTES", 120);
 
 /**
  * How early a source may be considered due.
