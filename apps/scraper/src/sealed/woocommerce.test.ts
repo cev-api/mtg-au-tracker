@@ -29,7 +29,7 @@ describe("WooCommerce sealed offers", () => {
 
 describe("WooCommerce pagination completeness", () => {
   class SampleScraper extends WooSealedScraper {
-    protected override async fetchJsonWithHeaders<T>(url: string): Promise<{ data: T; headers: Headers }> {
+    protected override async fetchStoreJsonWithHeaders<T>(url: string): Promise<{ data: T; headers: Headers }> {
       const page = Number(new URL(url).searchParams.get("page"));
       const products = page === 1 ? [simple] : [{ ...simple, id: 11, name: "Example Booster Box" }];
       return { data: products as T, headers: new Headers({ "x-wp-total": "2", "x-wp-totalpages": "2" }) };

@@ -68,7 +68,15 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       {
-        // Public folder assets (favicons, images, etc.) — long-lived cache
+        // Later entries override earlier ones. Retailer icons are untrusted raster
+        // images; never let a proxied response act as a document.
+        source: "/api/store-icon/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
+        ],
+      },
+      {
+        // Public folder assets (favicons, images, etc.) - long-lived cache
         source: "/:path+.(ico|png|jpg|jpeg|svg|webp|woff|woff2|ttf|otf)",
         headers: [
           { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },

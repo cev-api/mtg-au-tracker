@@ -20,14 +20,7 @@ export async function refreshMarket(): Promise<void> {
       WHERE status = 'success' AND reliable AND published AND crawl_complete
         AND completed_at >= now() - ${LISTING_FRESHNESS_HOURS} * interval '1 hour'
     `);
-    await tx.execute(sql`
-      CREATE TEMP TABLE market_cohort ON COMMIT DROP AS
-      SELECT md5(COALESCE(string_agg(identity, ',' ORDER BY identity), '')) AS cohort FROM (
-        SELECT 'source:' || store_id AS identity FROM healthy_sources
-        UNION SELECT 'seller:' || ms.marketplace_store_id || ':' || ms.seller_id || ':' || COALESCE(ms.linked_store_id, '')
-        FROM marketplace_sellers ms JOIN healthy_sources h ON h.store_id = ms.marketplace_store_id
-      ) identities
-    `);
+    await tx.execute(sql`ANALYZE healthy_sources`);
     // Resolve canonical identities once, and deduplicate each retailer before calculating medians.
     await tx.execute(sql`
       CREATE TEMP TABLE comparable_offers ON COMMIT DROP AS
@@ -63,6 +56,8 @@ export async function refreshMarket(): Promise<void> {
       WHERE in_stock AND availability = 'in_stock'
       ORDER BY printing_id, condition, price_type, retailer_key, price, (seller_id IS NULL) DESC, store_id
     `);
+    // Shared by the price-change join and fixed-basket lookup. Build once, before either reader.
+    await tx.execute(sql`CREATE INDEX ON retailer_prices(printing_id, condition, price_type, retailer_key)`);
     await tx.execute(sql`ANALYZE retailer_prices`);
     // Exact numeric median, including the average of the central two for even samples.
     await tx.execute(sql`
@@ -79,7 +74,9 @@ export async function refreshMarket(): Promise<void> {
         FROM ranked GROUP BY printing_id, condition, price_type
       ) SELECT dims.*, a.min_price, a.median_price, a.max_price, COALESCE(a.retailers, 0) AS retailers,
         COALESCE(a.prices, '{}'::jsonb) AS prices, a.original_price, a.shipping
-      FROM (SELECT printing_id, condition, price_type,bool_and(historical) AS complete FROM comparable_offers GROUP BY printing_id,condition,price_type) dims
+      FROM (SELECT printing_id, condition, price_type,bool_and(historical) AS complete,
+        'printing-v1:' || md5(string_agg(DISTINCT retailer_key, ',' ORDER BY retailer_key)) AS cohort
+        FROM comparable_offers GROUP BY printing_id,condition,price_type) dims
       LEFT JOIN agg a USING(printing_id, condition, price_type)
     `);
     // This session-only input is no longer needed once the snapshot is built.
@@ -88,7 +85,7 @@ export async function refreshMarket(): Promise<void> {
       INSERT INTO market_daily(printing_id, condition, price_type, recorded_at, min_price, median_price,
         max_price, retailers, cohort)
       SELECT printing_id, condition, price_type, (now() AT TIME ZONE 'Australia/Brisbane')::date,
-        min_price, median_price, max_price, retailers, cohort FROM market_snapshot CROSS JOIN market_cohort WHERE complete
+        min_price, median_price, max_price, retailers, cohort FROM market_snapshot WHERE complete
       ON CONFLICT(recorded_at, printing_id, condition, price_type) DO UPDATE SET
         min_price = EXCLUDED.min_price, median_price = EXCLUDED.median_price, max_price = EXCLUDED.max_price,
         retailers = EXCLUDED.retailers, cohort = EXCLUDED.cohort, updated_at = now()
@@ -99,23 +96,24 @@ export async function refreshMarket(): Promise<void> {
       SELECT d.printing_id, d.condition, d.price_type, min(d.min_price) AS low, max(d.min_price) AS high,
         stddev_pop(d.min_price) / NULLIF(avg(d.min_price), 0) AS volatility, count(d.min_price)::int AS samples,
         jsonb_object_agg(((now() AT TIME ZONE 'Australia/Brisbane')::date - d.recorded_at)::text,
-          jsonb_build_object('price', d.min_price, 'retailers', d.retailers)) FILTER(WHERE (now() AT TIME ZONE 'Australia/Brisbane')::date - d.recorded_at IN (7,14,30,60,90)) AS days
-      FROM market_daily d CROSS JOIN market_cohort c
+          jsonb_build_object('price', d.min_price, 'retailers', d.retailers)) FILTER(WHERE (now() AT TIME ZONE 'Australia/Brisbane')::date - d.recorded_at IN (1,3,7,14,30,60,90)) AS days
+      FROM market_daily d JOIN market_snapshot s USING(printing_id,condition,price_type)
       WHERE d.recorded_at >= (now() AT TIME ZONE 'Australia/Brisbane')::date - 90
-        AND d.recorded_at < (now() AT TIME ZONE 'Australia/Brisbane')::date AND d.cohort = c.cohort
+        AND d.recorded_at < (now() AT TIME ZONE 'Australia/Brisbane')::date AND s.complete AND d.cohort = s.cohort
       GROUP BY d.printing_id, d.condition, d.price_type
     `);
+    // Initial catalogue rows and price-only events cannot contribute to availability counts.
     await tx.execute(sql`
       CREATE TEMP TABLE event_summary ON COMMIT DROP AS
       SELECT printing_id, condition, price_type, jsonb_object_agg(period::text, counts) AS events FROM (
         SELECT e.printing_id, e.condition, e.price_type, period,
           jsonb_build_object('restocked', count(DISTINCT (e.retailer_key, e.event_type, (e.observed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Brisbane')::date)) FILTER(WHERE event_type = 'restocked'),
             'reappeared', count(DISTINCT (e.retailer_key, e.event_type, (e.observed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Brisbane')::date)) FILTER(WHERE event_type = 'reappeared'),
-            'losses', count(DISTINCT (e.retailer_key, e.event_type, (e.observed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Brisbane')::date)) FILTER(WHERE event_type IN ('out_of_stock', 'disappeared')),
-            'initial', count(DISTINCT (e.retailer_key, e.event_type, (e.observed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Brisbane')::date)) FILTER(WHERE event_type = 'initial')) AS counts
+            'losses', count(DISTINCT (e.retailer_key, e.event_type, (e.observed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Brisbane')::date)) FILTER(WHERE event_type IN ('out_of_stock', 'disappeared'))) AS counts
         FROM offer_events e JOIN scrape_runs r ON r.id = e.run_id AND r.reliable AND r.status = 'success'
-        CROSS JOIN unnest(ARRAY[7,14,30,60,90]) period
-        WHERE e.observed_at >= now() - INTERVAL '90 days'
+        CROSS JOIN unnest(ARRAY[1,3,7,14,30,60,90]) period
+        WHERE e.event_type IN ('restocked','reappeared','out_of_stock','disappeared')
+          AND e.observed_at >= now() - INTERVAL '90 days'
           AND e.observed_at >= now() - period * INTERVAL '1 day'
         GROUP BY e.printing_id, e.condition, e.price_type, period
       ) counts GROUP BY printing_id, condition, price_type
@@ -129,10 +127,10 @@ export async function refreshMarket(): Promise<void> {
       SELECT s.printing_id, s.condition, s.price_type, s.min_price, s.median_price, s.max_price,
         s.retailers, s.original_price, s.shipping,
         jsonb_build_object('coverage',CASE WHEN s.complete THEN 'verified' ELSE 'current_only' END,
-          'cohort', CASE WHEN s.complete THEN c.cohort ELSE NULL END, 'low', h.low, 'high', h.high, 'volatility', h.volatility,
+          'cohort', CASE WHEN s.complete THEN s.cohort ELSE NULL END, 'low', h.low, 'high', h.high, 'volatility', h.volatility,
           'samples', COALESCE(h.samples, 0), 'days', COALESCE(h.days, '{}'::jsonb), 'events', COALESCE(e.events, '{}'::jsonb))
       FROM market_snapshot s LEFT JOIN market_history h ON h.printing_id=s.printing_id AND h.condition=s.condition AND h.price_type=s.price_type AND s.complete
-      LEFT JOIN event_summary e ON e.printing_id=s.printing_id AND e.condition=s.condition AND e.price_type=s.price_type CROSS JOIN market_cohort c
+      LEFT JOIN event_summary e ON e.printing_id=s.printing_id AND e.condition=s.condition AND e.price_type=s.price_type
     `);
     await tx.execute(
       sql`DELETE FROM market_daily WHERE recorded_at < CURRENT_DATE - 120`,
@@ -158,6 +156,43 @@ export async function refreshMarket(): Promise<void> {
     await tx.execute(
       sql`DELETE FROM market_reports WHERE kind <> 'initialization'`,
     );
+    // Actual same-offer changes are useful immediately, without a full week of
+    // comparable daily snapshots. Only retain evidence from reliable published
+    // runs, still-current in-stock offers, and the cheapest canonical retailer
+    // channel. Net changes use the first recorded old price within each window;
+    // initial observations, changed identities and reverted changes are excluded.
+    await tx.execute(sql`
+      WITH changes AS MATERIALIZED (
+        SELECT e.id,e.offer_key,e.printing_id,e.condition,e.price_type,e.retailer_key,
+          o.store_id,o.seller_id,o.price AS current_price,e.observed_at,
+          (e.old_value #>> '{}')::numeric AS previous_price
+        FROM offer_events e
+        JOIN scrape_runs er ON er.id=e.run_id AND er.reliable AND er.published AND er.status='success'
+        JOIN offer_state o ON o.offer_key=e.offer_key AND o.retailer_key=e.retailer_key
+          AND o.in_stock AND o.availability='in_stock'
+          AND o.last_seen_at >= now() - ${LISTING_FRESHNESS_HOURS} * interval '1 hour'
+        JOIN healthy_sources h ON h.store_id=o.store_id AND h.id=o.run_id
+        JOIN retailer_prices r ON r.printing_id=o.printing_id AND r.condition=o.condition
+          AND r.price_type=o.price_type AND r.retailer_key=o.retailer_key
+          AND r.store_id=o.store_id AND r.seller_id IS NOT DISTINCT FROM o.seller_id AND r.price=o.price
+        WHERE e.event_type IN ('price_increased','price_decreased') AND e.price_type='sell'
+          AND jsonb_typeof(e.old_value)='number' AND e.observed_at >= now()-interval '90 days'
+      ), periods AS (
+        SELECT DISTINCT ON(offer_key,period) *,
+          max(observed_at) OVER(PARTITION BY offer_key,period) AS changed_at
+        FROM changes CROSS JOIN unnest(ARRAY[1,3,7,14,30,60,90]) period
+        WHERE observed_at >= now()-period*interval '1 day'
+        ORDER BY offer_key,period,observed_at,id
+      ) INSERT INTO market_reports(kind,key,payload)
+      SELECT 'price_changes',offer_key,jsonb_build_object(
+        'printing_id',printing_id,'condition',condition,
+        'retailer_key',retailer_key,'store_id',store_id,'seller_id',seller_id,
+        'current',current_price,'days',jsonb_object_agg(period::text,
+          jsonb_build_object('reference',previous_price,
+            'changed_at',changed_at AT TIME ZONE current_setting('TimeZone'))))
+      FROM periods WHERE previous_price>0 AND previous_price<>current_price
+      GROUP BY offer_key,printing_id,condition,price_type,retailer_key,store_id,seller_id,current_price
+    `);
     await tx.execute(sql`
       CREATE TEMP TABLE set_memberships ON COMMIT DROP AS
       WITH RECURSIVE ancestors AS (
@@ -198,7 +233,7 @@ export async function refreshMarket(): Promise<void> {
       WITH reference_quotes AS MATERIALIZED (
         SELECT m.printing_id,m.min_price,period,
           (m.metrics->'days'->period::text->>'price')::numeric AS reference_price
-        FROM market_current m CROSS JOIN unnest(ARRAY[7,14,30,60,90]) period
+        FROM market_current m CROSS JOIN unnest(ARRAY[1,3,7,14,30,60,90]) period
         WHERE m.condition='NM' AND m.price_type='sell' AND m.min_price IS NOT NULL
           AND (m.metrics->'days'->period::text->>'price')::numeric > 0
       ), paired AS (
@@ -254,19 +289,17 @@ export async function refreshMarket(): Promise<void> {
       FROM card_searches WHERE searched_at >= now() - INTERVAL '14 days' AND card_id IS NOT NULL
       GROUP BY card_id HAVING count(*) >= 10
     `);
-    // Only the final basket lookup needs this large temporary index.
-    await tx.execute(sql`CREATE INDEX ON retailer_prices(printing_id, condition, price_type, retailer_key)`);
     // Freeze once: up to 500 deterministic, multi-retailer English NM printings that each
     // have 14 days of stable source coverage. Never replace a missing member to rescue an index.
     await tx.execute(sql`
       WITH eligible AS MATERIALIZED (
-        SELECT p.id, m.min_price, c.cohort, s.prices, p.finish, p.rarity, p.set_code, cards.legalities
+        SELECT p.id, m.min_price, s.cohort, s.prices, p.finish, p.rarity, p.set_code, cards.legalities
         FROM market_current m JOIN printings p ON p.id = m.printing_id JOIN cards ON cards.id = p.card_id
-        JOIN market_snapshot s USING(printing_id, condition, price_type) CROSS JOIN market_cohort c
+        JOIN market_snapshot s USING(printing_id, condition, price_type)
         WHERE NOT EXISTS(SELECT 1 FROM market_index_basket) AND m.condition = 'NM' AND m.price_type = 'sell'
           AND p.language = 'en' AND m.min_price >= 1 AND m.retailers >= 3
           AND (SELECT count(*) FROM market_daily d WHERE d.printing_id = m.printing_id AND d.condition = 'NM'
-            AND d.price_type = 'sell' AND d.cohort = c.cohort AND d.retailers >= 3 AND d.min_price >= 1) >= 14
+            AND d.price_type = 'sell' AND s.complete AND d.cohort = s.cohort AND d.retailers >= 3 AND d.min_price >= 1) >= 14
         ORDER BY p.id LIMIT 500
       ) INSERT INTO market_index_basket(printing_id, base_price, cohort, base_date, segments, retailer_keys)
       SELECT id, min_price, cohort, (now() AT TIME ZONE 'Australia/Brisbane')::date,

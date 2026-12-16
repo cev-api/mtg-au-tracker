@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import path from "node:path";
 
 /**
  * One config for the whole monorepo.
@@ -35,6 +36,7 @@ export default defineConfig({
         },
       },
       {
+        resolve: { alias: { "@": path.resolve(__dirname, "apps/web/src") } },
         test: {
           name: "web",
           environment: "node",

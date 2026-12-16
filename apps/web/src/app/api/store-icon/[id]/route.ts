@@ -13,6 +13,17 @@ type Icon = { type: string; body: ArrayBuffer };
 const icons = new Map<string, { until: number; icon: Icon | null }>();
 const pending = new Map<string, Promise<Icon | null>>();
 
+/** Serve only recognized raster containers, never active SVG/XML or a claimed MIME type. */
+function rasterType(body: ArrayBuffer): string | null {
+  const bytes = Buffer.from(body);
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"))) return "image/gif";
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (bytes.length >= 6 && bytes.readUInt32LE(0) === 0x00010000 && bytes.readUInt16LE(4) > 0) return "image/x-icon";
+  return null;
+}
+
 /**
  * Read at most `limit` bytes. The store page is truncated (its <head> is far inside the
  * first chunk); an icon that overflows the cap is rejected rather than served truncated.
@@ -79,11 +90,14 @@ async function fetchImage(url: string, origin: URL): Promise<Icon | null> {
       headers: { "User-Agent": USER_AGENT, Accept: "image/*" },
     });
     if (!response.ok) return null;
-    const type = response.headers.get("content-type") ?? "";
-    const image = type.startsWith("image/") || (type.startsWith("application/octet-stream") && /\.ico(\?|$)/i.test(url));
-    if (!image) return null;
+    const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (!type || !["image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon", "image/vnd.microsoft.icon", "application/octet-stream"].includes(type)) {
+      await response.body?.cancel();
+      return null;
+    }
     const body = await readLimited(response, ICON_MAX_BYTES);
-    return body ? { type: type.startsWith("image/") ? type : "image/x-icon", body } : null;
+    const detected = body && rasterType(body);
+    return body && detected ? { type: detected, body } : null;
   } catch {
     return null;
   }
@@ -161,6 +175,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         "Content-Type": icon.type,
         "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   });

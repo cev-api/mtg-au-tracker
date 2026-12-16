@@ -1,6 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseWooTitle, priceFromMinorUnits, readVariationsFromHtml, toOffers, WooCommerceScraper } from "./woocommerce.js";
 
+it("does not fetch internal variation permalinks supplied by the store API", async () => {
+  const scraper = new WooCommerceScraper({ id: "test", baseUrl: "https://manareserve.com.au", categoryId: 1 });
+  const products = vi.spyOn(scraper as any, "fetchProductPage").mockResolvedValue([
+    product({ permalink: "http://127.0.0.1:4180/", variations: [{ id: 1 }, { id: 2 }] }),
+  ]);
+  const network = vi.fn(async () => new Response("<html></html>"));
+  vi.stubGlobal("fetch", network);
+  try {
+    for await (const _ of scraper.scrapeAll()) { /* consume */ }
+    expect(network).not.toHaveBeenCalled();
+    expect(scraper.crawlComplete).toBe(false);
+  } finally { products.mockRestore(); vi.unstubAllGlobals(); await scraper.close(); }
+});
+
 const BASE = "https://manareserve.com.au/product/x/";
 
 function product(overrides: Record<string, unknown> = {}) {
@@ -136,7 +150,7 @@ it("retains unseen inventory when a WooCommerce variation page fails", async () 
   const fetchProducts = vi.spyOn(scraper as any, "fetchProductPage").mockResolvedValue([
     product({ variations: [{ id: 1 }, { id: 2 }] }),
   ]);
-  const fetchHtml = vi.spyOn(scraper as any, "fetchHtmlDirect").mockRejectedValue(new Error("HTTP 502"));
+  const fetchHtml = vi.spyOn(scraper as any, "fetchStoreHtml").mockRejectedValue(new Error("HTTP 502"));
   try {
     for await (const _ of scraper.scrapeAll()) { /* consume */ }
     expect(scraper.crawlComplete).toBe(false);

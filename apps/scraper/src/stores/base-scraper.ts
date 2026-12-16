@@ -35,6 +35,7 @@ import { join } from "path";
 import type { ScrapedCard, StoreScraper } from "@mtg-au/shared";
 import type { PageObservation, PageScheduleConfig } from "../lib/page-state.js";
 import { logger } from "../lib/logger.js";
+import { fetchStorePage } from "../lib/store-page-fetch.js";
 import {
   USER_AGENT,
   PLAIN_FETCH_TIMEOUT_MS,
@@ -518,6 +519,29 @@ export abstract class BaseScraper implements StoreScraper {
     await this.rateLimit();
     try { return await this.withRetry(url, () => this.fetchTextPlain(url, "text/html", undefined, userAgent)); }
     finally { this.lastRequestAt = Date.now(); }
+  }
+
+  /** Untrusted variation links must stay on their configured store, including redirects/DNS. */
+  protected async fetchStoreHtml(url: string, baseUrl: string): Promise<string> {
+    return (await this.fetchStoreResponse(url, baseUrl, "text/html")).text;
+  }
+
+  protected async fetchStoreJsonWithHeaders<T>(url: string, baseUrl: string): Promise<{ data: T; headers: Headers }> {
+    const response = await this.fetchStoreResponse(url, baseUrl, "application/json");
+    return { data: JSON.parse(response.text) as T, headers: response.headers };
+  }
+
+  private async fetchStoreResponse(url: string, baseUrl: string, accept: string): Promise<{ text: string; headers: Headers }> {
+    await this.rateLimit();
+    try {
+      return await this.withRetry(url, async () => {
+        this.crawlStats.httpRequests++;
+        const response = await fetchStorePage(url, baseUrl, USER_AGENT, PLAIN_FETCH_TIMEOUT_MS, accept);
+        const classified = this.classifyPlainResponse(response.status, (name) => response.headers.get(name), response.text, url, response.headers);
+        this.crawlStats.downloadedBytes += Buffer.byteLength(classified.text, "utf8");
+        return classified;
+      });
+    } finally { this.lastRequestAt = Date.now(); }
   }
 
   protected async fetchTextPlain(url: string, accept: string, postBody?: string, userAgent = USER_AGENT): Promise<string> {

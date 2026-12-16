@@ -605,6 +605,70 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     await refreshMarket();
     expect(await rows("SELECT * FROM market_current")).toHaveLength(0);
   });
+  it("keeps per-printing history when an unrelated retailer joins or fails", async () => {
+    await scrape("a", [card("p1")]);
+    const { refreshMarket } = await import("../src/market/refresh-market.js");
+    await refreshMarket();
+    await pg.exec("UPDATE market_daily SET recorded_at=recorded_at-1");
+    await scrape("a", [card("p1", { price: "6.00" })]);
+    await scrape("b", [card("p2")]);
+    await refreshMarket();
+    const [first] = await rows<{ metrics: { days: Record<string, { price: number }> } }>(
+      "SELECT metrics FROM market_current WHERE printing_id='p1'",
+    );
+    expect(first.metrics.days["1"].price).toBe(5);
+    await scrape("b", [card("p2")], false);
+    await refreshMarket();
+    const [second] = await rows<{ metrics: { days: Record<string, { price: number }> } }>(
+      "SELECT metrics FROM market_current WHERE printing_id='p1'",
+    );
+    expect(second.metrics.days["1"].price).toBe(5);
+  });
+  it("ranks actual retailer cuts and increases without a week of daily snapshots", async () => {
+    const { refreshMarket } = await import("../src/market/refresh-market.js");
+    const { getStatistics } = await import("../../web/src/lib/db/stats.js");
+    const filters = { metric: "retailer_down" as const, days: 7, min: 1, max: null,
+      retailers: 1, set: "", rarity: "", color: "", format: "", finish: "",
+      treatment: "", condition: "NM", language: "en" };
+    await scrape("a", [card("p1", { price: "10.00" })]);
+    await scrape("b", [card("p1", { price: "2.00" })]);
+    await scrape("a", [card("p1", { price: "8.00" })]);
+    await refreshMarket();
+    const [cut] = await getStatistics(filters);
+    expect(cut.retailer_key).toBe("store:a");
+    expect(Number(cut.reference)).toBe(10);
+    expect(Number(cut.current)).toBe(8);
+    expect(Number(cut.delta)).toBe(-2);
+    expect(Number(cut.percent)).toBe(-20);
+    expect(await getStatistics({ ...filters, minChange: 3 })).toHaveLength(0);
+    expect(await getStatistics({ ...filters, max: 7 })).toHaveLength(0);
+    expect(await getStatistics({ ...filters, language: "ja" })).toHaveLength(0);
+    expect(new Date(cut.changed_at!).getTime()).not.toBeNaN();
+    expect(await getStatistics({ ...filters, metric: "retailer_up" })).toHaveLength(0);
+    // A recovery back to the starting price is not a net increase or a current cut.
+    await scrape("a", [card("p1", { price: "10.00" })]);
+    await refreshMarket();
+    expect(await getStatistics(filters)).toHaveLength(0);
+    expect(await getStatistics({ ...filters, metric: "retailer_up" })).toHaveLength(0);
+    await scrape("a", [card("p1", { price: "12.00" })]);
+    await refreshMarket();
+    const [rise] = await getStatistics({ ...filters, metric: "retailer_up" });
+    expect(Number(rise.reference)).toBe(10);
+    expect(Number(rise.percent)).toBe(20);
+    // An out-of-stock price change is not an available discount.
+    await scrape("a", [card("p1", { price: "7.00", inStock: false })]);
+    await refreshMarket();
+    expect(await getStatistics(filters)).toHaveLength(0);
+  });
+  it("does not reinterpret legacy global cohorts as per-printing history", async () => {
+    await scrape("a", [card()]);
+    const { refreshMarket } = await import("../src/market/refresh-market.js");
+    await refreshMarket();
+    await pg.exec("UPDATE market_daily SET recorded_at=recorded_at-1,cohort='legacy-global-hash'");
+    await refreshMarket();
+    const [row] = await rows<{ metrics: { days: object } }>("SELECT metrics FROM market_current");
+    expect(row.metrics.days).toEqual({});
+  });
   it("groups parent releases without dropping unavailable printings from coverage", async () => {
     await pg.exec(`INSERT INTO sets VALUES('tst','Test','expansion',NULL),('child','Commander','commander','tst'),('promo','Promos','promo','child');
       INSERT INTO printings(id,card_id,set_code,set_name,collector_number,rarity) VALUES
@@ -800,6 +864,9 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         first_seen_at,last_seen_at,run_id,retailer_key)
         SELECT md5(i::text||':'||j),'bench-'||j,'bench-print-'||i,'sell','NM',1+j,true,'in_stock',now(),now(),'run-'||j,'store:bench-'||j
         FROM generate_series(1,2000) i CROSS JOIN generate_series(1,8) j;
+      INSERT INTO offer_events(run_id,offer_key,store_id,printing_id,retailer_key,condition,price_type,event_type,old_value,new_value)
+        SELECT run_id,offer_key,store_id,printing_id,retailer_key,condition,price_type,'price_decreased',to_jsonb(price+1),to_jsonb(price)
+        FROM offer_state ORDER BY offer_key LIMIT 4000;
       INSERT INTO card_mechanics(card_id,version,source_text,tags,abilities)
         SELECT 'bench-card-'||i,1,'test',CASE WHEN i%100=0 THEN ARRAY['effect:creature tokens'] ELSE ARRAY['effect:draw cards'] END,'[]'::jsonb
         FROM generate_series(1,30000) i; SELECT gin_clean_pending_list('card_mechanics_tags_idx'::regclass); ANALYZE card_mechanics;`);

@@ -53,16 +53,16 @@ function Results({ rows, metric }: { rows: StatsRow[]; metric: Statistic }) {
   if (!rows.length)
     return (
       <p className="rounded-lg border border-subtle bg-surface p-6 text-cream-dim">
-        No qualifying observations for these filters yet. Comparable history
-        starts after migration; period comparisons need the exact reference date
-        and an unchanged source cohort. Try another ranking or fewer filters.
+        No qualifying observations for these filters yet. Try a shorter period or fewer filters. Retailer changes require a verified
+        before-and-after price on a currently available offer. Market minimums
+        need matching daily observations from the same tracked retailers.
       </p>
     );
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {rows.map((r) => (
         <article
-          key={r.printing_id}
+          key={`${r.printing_id}:${r.retailer_key ?? "market"}`}
           className="rounded-lg border border-subtle bg-surface p-3 flex gap-3"
         >
           <a
@@ -89,7 +89,7 @@ function Results({ rows, metric }: { rows: StatsRow[]; metric: Statistic }) {
             <p className="mt-1 text-price font-semibold">
               {r.current == null ? "Unavailable" : money(r.current)}{" "}
               <span className="text-xs font-normal text-cream-dim">
-                minimum asking price
+                {r.retailer_name ? "retailer asking price" : "minimum asking price"}
               </span>
             </p>
             <p className="text-xs text-cream-dim">
@@ -97,7 +97,22 @@ function Results({ rows, metric }: { rows: StatsRow[]; metric: Statistic }) {
               {r.previous_retailers != null &&
                 ` · previously ${r.previous_retailers}`}
             </p>
-            {r.reference != null && (
+            {r.retailer_name && (
+              <p className="mt-1 text-sm font-medium">{r.retailer_name}</p>
+            )}
+            {r.retailer_name && r.reference != null && (
+              <p className={`mt-1 text-sm font-semibold ${Number(r.delta) < 0 ? "text-price" : "text-accent-light"}`}>
+                <del className="text-cream-dim font-normal">{money(r.reference)}</del>
+                {" → "}{money(r.current)} · {Number(r.percent) > 0 ? "+" : ""}{Number(r.percent).toFixed(1)}%
+                {" · "}{money(Math.abs(Number(r.delta)))} {Number(r.delta) < 0 ? "less" : "more"}
+              </p>
+            )}
+            {r.changed_at && (
+              <p className="text-xs text-cream-dim">
+                Last price change observed {new Date(r.changed_at).toLocaleString("en-AU", { timeZone: "Australia/Brisbane" })} AEST
+              </p>
+            )}
+            {r.reference != null && !r.retailer_name && (
               <p className="text-xs">
                 Reference {money(r.reference)} ·{" "}
                 {r.current == null
@@ -189,8 +204,9 @@ export default async function StatsPage({
         )?.[0] as Statistic) ?? "discount");
   const filters: StatsFilters = {
     metric,
-    days: [7, 14, 30, 60, 90].includes(n("days", 7)) ? n("days", 7) : 7,
+    days: [1, 3, 7, 14, 30, 60, 90].includes(n("days", 7)) ? n("days", 7) : 7,
     min: n("min", 1),
+    minChange: Math.max(0.01, n("change", 0.50)),
     max: get("max") ? n("max", 0) : null,
     retailers: Math.min(100, Math.floor(n("retailers", 1))),
     set: get("set").toLowerCase(),
@@ -207,6 +223,10 @@ export default async function StatsPage({
     tab,
   );
   const rows = isCards ? await getStatistics(filters) : [];
+  const overviewChanges = tab === "overview" ? await Promise.all([
+    getStatistics({ ...filters, metric: "retailer_down" }),
+    getStatistics({ ...filters, metric: "retailer_up" }),
+  ]) : null;
   return (
     <div className="space-y-6">
       <div>
@@ -250,7 +270,7 @@ export default async function StatsPage({
                     (
                       {
                         movements:
-                          "Follow comparable printing prices over 7 to 90 days.",
+                          "Find recorded retailer price cuts and increases, with before-and-after asking prices.",
                         deals:
                           "Compare asking prices with independent retailer medians.",
                         availability:
@@ -267,6 +287,20 @@ export default async function StatsPage({
               </a>
             ))}
           </div>
+          {overviewChanges && (
+            <div className="space-y-6">
+              {(["retailer_down", "retailer_up"] as const).map((ranking, index) => (
+                <section key={ranking} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-xl font-semibold">{index === 0 ? "Recent retailer price cuts" : "Recent retailer price increases"}</h2>
+                    <a className="text-accent-light text-sm" href={`?tab=movements&metric=${ranking}&days=7`}>Explore changes →</a>
+                  </div>
+                  <p className="text-sm text-cream-dim">Recorded changes over the last 7 days on the same currently available English near-mint offer. At least 50¢; postage separate.</p>
+                  <Results rows={overviewChanges[index].slice(0, 6)} metric={ranking} />
+                </section>
+              ))}
+            </div>
+          )}
           <h2 className="text-xl font-semibold">
             Below current retailer medians
           </h2>
@@ -310,15 +344,21 @@ export default async function StatsPage({
               </select>
             </label>
             <label>
-              Historical period
+              Comparison period
               <select className={input} name="days" defaultValue={filters.days}>
-                {[7, 14, 30, 60, 90].map((d) => (
+                {[1, 3, 7, 14, 30, 60, 90].map((d) => (
                   <option key={d} value={d}>
                     {d} days
                   </option>
                 ))}
               </select>
             </label>
+            {metric.startsWith("retailer_") && (
+              <label>
+                Minimum change (AUD)
+                <input className={input} name="change" type="number" min="0.01" step="0.01" defaultValue={filters.minChange} />
+              </label>
+            )}
             <label>
               Minimum price
               <input
@@ -503,7 +543,7 @@ export default async function StatsPage({
 
 type Query = Record<string, string | string[] | undefined>;
 async function SetRankings({ query }: { query: Query }) {
-  const period = [7, 14, 30, 60, 90].includes(Number(query.days))
+  const period = [1, 3, 7, 14, 30, 60, 90].includes(Number(query.days))
     ? Number(query.days)
     : 7;
   const sort = String(query.sort ?? "cheap"),
@@ -598,7 +638,7 @@ async function SetRankings({ query }: { query: Query }) {
         <label>
           Historical period
           <select className={input} name="days" defaultValue={period}>
-            {[7, 14, 30, 60, 90].map((d) => (
+            {[1, 3, 7, 14, 30, 60, 90].map((d) => (
               <option key={d} value={d}>
                 {d} days
               </option>

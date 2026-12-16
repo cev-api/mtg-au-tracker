@@ -2,15 +2,35 @@ import { derivedCache, getMarketGeneration } from "./market-generation";
 import sql from "./client";
 
 export const STATISTICS = {
+  retailer_down: {
+    tab: "movements",
+    label: "Retailer price cuts",
+    explanation: "Net recorded price cuts on the same in-stock offer during the selected period. Was/now prices come from verified observations at that retailer; new listings and stock disappearances are excluded. Use the minimum-change filter to exclude small adjustments (50¢ by default).",
+  },
+  retailer_up: {
+    tab: "movements",
+    label: "Retailer price increases",
+    explanation: "Net recorded increases on the same currently available retailer offer. Compare the same printing, finish, language and condition; postage is separate. The minimum-change filter defaults to 50¢.",
+  },
+  retailer_dollar_down: {
+    tab: "movements",
+    label: "Largest retailer cuts in dollars",
+    explanation: "Largest dollar reductions on the same currently available retailer offer during the selected period.",
+  },
+  retailer_dollar_up: {
+    tab: "movements",
+    label: "Largest retailer increases in dollars",
+    explanation: "Largest dollar increases on the same currently available retailer offer during the selected period.",
+  },
   up: {
     tab: "movements",
-    label: "Largest percentage increases",
+    label: "Market minimum increases",
     explanation:
-      "Change in the minimum comparable asking price. Same printing, finish, language, condition and source cohort; at least 3 retailers on both dates and a 50¢ move.",
+      "Change in the minimum comparable asking price. Same printing, finish, language, condition and tracked retailers; at least 3 retailers on both dates and a 50¢ move.",
   },
   down: {
     tab: "movements",
-    label: "Largest percentage decreases",
+    label: "Market minimum decreases",
     explanation:
       "Minimum comparable asking price decreases against the exact selected reference date.",
   },
@@ -223,6 +243,7 @@ export type StatsFilters = {
   metric: Statistic;
   days: number;
   min: number;
+  minChange?: number;
   max: number | null;
   retailers: number;
   set: string;
@@ -261,12 +282,64 @@ export type StatsRow = {
   samples: number;
   volatility: string | null;
   value: string;
+  retailer_key?: string;
+  retailer_name?: string;
+  changed_at?: string;
   points: { day: number; price: number }[];
 };
+
+/** Same-offer changes cannot be manufactured by a retailer entering or leaving the market. */
+async function getRetailerMovements(f: StatsFilters): Promise<StatsRow[]> {
+  const decreasing = f.metric.endsWith("down");
+  const dollars = f.metric.includes("dollar");
+  const score = dollars ? sql`delta` : sql`percent`;
+  const rows = await sql<StatsRow[]>`
+    WITH measured AS (
+      SELECT p.id AS printing_id,c.id AS card_id,c.name,c.slug,p.image_uri,p.set_code,p.set_name,
+        p.collector_number,p.finish,p.language,p.rarity,r.payload->>'condition' AS condition,
+        r.payload->>'retailer_key' AS retailer_key,
+        COALESCE(ms.seller_name,st.name,r.payload->>'retailer_key') AS retailer_name,
+        r.payload->'days'->${String(f.days)}->>'changed_at' AS changed_at,
+        (r.payload->>'current')::numeric AS current,
+        (r.payload->'days'->${String(f.days)}->>'reference')::numeric AS reference,
+        (r.payload->>'current')::numeric-(r.payload->'days'->${String(f.days)}->>'reference')::numeric AS delta,
+        100*((r.payload->>'current')::numeric-(r.payload->'days'->${String(f.days)}->>'reference')::numeric)
+          /NULLIF((r.payload->'days'->${String(f.days)}->>'reference')::numeric,0) AS percent,
+        mc.retailers,NULL::int AS previous_retailers,NULL::numeric AS median,
+        NULL::numeric AS shipping,NULL::numeric AS delivered,NULL::numeric AS comparison,
+        NULL::numeric AS low,NULL::numeric AS high,NULL::numeric AS volatility,0::int AS samples
+      FROM market_reports r JOIN printings p ON p.id=r.payload->>'printing_id'
+      JOIN cards c ON c.id=p.card_id
+      JOIN market_current mc ON mc.printing_id=p.id AND mc.condition=r.payload->>'condition' AND mc.price_type='sell'
+      LEFT JOIN stores st ON st.id=r.payload->>'store_id'
+      LEFT JOIN marketplace_sellers ms ON ms.marketplace_store_id=r.payload->>'store_id' AND ms.seller_id=r.payload->>'seller_id'
+      WHERE r.kind='price_changes' AND r.updated_at>=now()-interval '1 day' AND mc.updated_at>=now()-interval '1 day'
+        AND r.payload->>'condition'=${f.condition} AND p.language=${f.language} AND mc.retailers>=${f.retailers}
+        AND (r.payload->>'current')::numeric>=${f.min}
+        AND (${f.max}::numeric IS NULL OR (r.payload->>'current')::numeric<=${f.max}::numeric)
+        AND (${f.set}='' OR p.set_code=${f.set}) AND (${f.rarity}='' OR p.rarity=${f.rarity})
+        AND (${f.finish}='' OR p.finish=${f.finish}) AND (${f.treatment}='' OR p.treatment=${f.treatment})
+        AND (${f.color}='' OR c.colors @> ARRAY[${f.color}]::text[])
+        AND (${f.format}='' OR c.legalities->>${f.format}='legal')
+    ), eligible AS (
+      SELECT DISTINCT ON(printing_id,retailer_key) * FROM measured
+      WHERE reference>0 AND abs(delta)>=${f.minChange ?? 0.50} AND ${decreasing ? sql`delta<0` : sql`delta>0`}
+      ORDER BY printing_id,retailer_key,abs(delta) DESC,changed_at DESC
+    ) SELECT *,${score} AS value FROM eligible
+    ORDER BY ${score} ${decreasing ? sql`ASC` : sql`DESC`},printing_id,retailer_key LIMIT 48
+  `;
+  return rows.map((row) => ({ ...row, points: [] }));
+}
+
+function isRetailerStatistic(metric: Statistic): metric is Extract<Statistic, `retailer_${string}`> {
+  return metric.startsWith("retailer_");
+}
 
 export const getStatistics = derivedCache(
   "market",
   async (f: StatsFilters) => {
+    const metric = f.metric;
+    if (isRetailerStatistic(metric)) return getRetailerMovements(f);
     const historical = [
       "up",
       "down",
@@ -334,7 +407,7 @@ export const getStatistics = derivedCache(
       expensive: sql`treatment <> 'normal'`,
       scarce_variants: sql`treatment <> 'normal'`,
       playable: sql`treatment <> 'normal' AND comparison > 0 AND comparison <= 10 AND current >= comparison * 2`,
-    }[f.metric];
+    }[metric];
     const score = ["up", "down", "historical"].includes(f.metric)
       ? sql`percent`
       : ["dollar_up", "dollar_down", "momentum", "cooling"].includes(f.metric)
@@ -448,7 +521,7 @@ export const getStatistics = derivedCache(
         .map((p) => ({ day: -p.age, price: Number(p.price) })),
     }));
   },
-  "market-statistics-v2",
+  "market-statistics-v3",
   900,
 );
 

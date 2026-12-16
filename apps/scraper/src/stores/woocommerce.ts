@@ -333,7 +333,7 @@ export class WooCommerceScraper extends BaseScraper {
       this.log.info({ products: multiVariation.length }, "Fetching per-variation prices");
       const results = await mapWithConcurrency(multiVariation, this.config.concurrency ?? 4, async (product) => {
         try {
-          const html = await this.fetchHtmlDirect(product.permalink);
+          const html = await this.fetchStoreHtml(product.permalink, this.config.baseUrl);
           return toOffers(product, readVariationsFromHtml(html), product.permalink);
         } catch (err) {
           // Retain unseen inventory when a product page fails.
@@ -358,7 +358,6 @@ export class WooCommerceScraper extends BaseScraper {
   }
 
   private async fetchProductPage(category: number, page: number): Promise<WooProduct[]> {
-    const body = await this.fetchTextPlain(this.pageUrl(category, page), "application/json");
-    return JSON.parse(body) as WooProduct[];
+    return (await this.fetchStoreJsonWithHeaders<WooProduct[]>(this.pageUrl(category, page), this.config.baseUrl)).data;
   }
 }

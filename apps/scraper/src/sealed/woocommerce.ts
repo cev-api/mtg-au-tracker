@@ -84,7 +84,7 @@ export class WooSealedScraper extends BaseScraper {
       let totalProducts: number | null = null;
       const categoryProducts = new Set<number>();
       for (let page = 1; page <= 100; page++) {
-        const response = await this.fetchJsonWithHeaders<unknown>(`${baseUrl}/wp-json/wc/store/v1/products?per_page=100&category=${category}&page=${page}`);
+        const response = await this.fetchStoreJsonWithHeaders<unknown>(`${baseUrl}/wp-json/wc/store/v1/products?per_page=100&category=${category}&page=${page}`, baseUrl);
         const products = response.data;
         if (!Array.isArray(products)) throw new Error("Malformed WooCommerce sealed page");
         const pagesHeader = response.headers.get("x-wp-totalpages");
@@ -104,9 +104,7 @@ export class WooSealedScraper extends BaseScraper {
           seen.add(p.id);
           let variations: WooVariation[] | null = null;
           if (p.type === "variable" && !classifySealedExclusion(decode(p.name), p.type)) {
-            const productUrl = new URL(p.permalink);
-            if (productUrl.hostname.replace(/^www\./, "") !== new URL(baseUrl).hostname.replace(/^www\./, "")) throw new Error("WooCommerce variant URL leaves store origin");
-            variations = readVariationsFromHtml(await this.fetchHtmlDirect(p.permalink));
+            variations = readVariationsFromHtml(await this.fetchStoreHtml(p.permalink, baseUrl));
           }
           yield* parseWooSealedProduct(p, variations);
         }
