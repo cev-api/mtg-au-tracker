@@ -68,9 +68,7 @@ export default function TermsPage() {
           under their terms. MTGMarket claims no ownership over any MTG intellectual property.
         </p>
         <p className="text-cream-dim leading-relaxed">
-          The MTGMarket source code and site design are an independent fork of the Scrymarket
-          project. You may use
-          the code under its open-source licence terms if one is published in the repository.
+          The MTGMarket site and source code are an independent spin-off of a project by Luperr.
         </p>
       </section>
 

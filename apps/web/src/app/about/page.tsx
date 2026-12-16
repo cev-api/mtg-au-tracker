@@ -21,18 +21,19 @@ export default async function AboutPage() {
       <header className="space-y-4">
         <h1 className="text-3xl font-bold text-cream">About MTGMarket</h1>
         <p className="text-cream-dim leading-relaxed">
-          MTGMarket is developed as a fork of <a href="https://github.com/luperr/mtg-au-tracker" className="text-accent hover:underline">Scrymarket</a>,
-          with improvements, new features and more stores for Australian players.
+          MTGMarket is a spin-off of a project by Luperr, with improvements, new features and
+          more stores for Australian players. Alongside singles, it also tracks sealed MTG
+          products, with plans to expand into market statistics and eventually other trading
+          card games.
         </p>
         <p className="text-cream-dim leading-relaxed">
           My love of Star Trek brought me to Magic: The Gathering. Once Star Trek arrived in
           Magic, I was hooked and bought as many boosters and boxes as I could. I later found
-          Scrymarket and decided to improve it because it&apos;s something I enjoy doing.
+          Luperr&apos;s project and decided to build on it because it&apos;s something I enjoy doing.
         </p>
         <p className="text-cream-dim leading-relaxed">
           Prices are currently available from {stores.length} Australian retailers, including singles and sealed-product sources.
           A source appears here only while it has fresh, in-stock listings.
-          In the future, the site may cover other trading card games such as Pokémon too.
         </p>
       </header>
 

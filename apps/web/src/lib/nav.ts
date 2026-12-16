@@ -24,7 +24,6 @@ export const APP_PAGES: NavLink[] = [
 
 /** In the menu, and in the footer from sm up. */
 export const INFO_PAGES: NavLink[] = [
-  { href: "https://github.com/cev-api/mtg-au-tracker/commits", label: "What's new", shortLabel: "Changelog", menu: false },
   { href: "/about", label: "About" },
   { href: "/faq", label: "FAQ" },
   { href: "/contact", label: "Contact" },

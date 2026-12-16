@@ -24,17 +24,7 @@ export default function ContactPage() {
       </div>
 
       <p className="text-cream-dim text-sm">
-        Response times vary — this is a solo side project. If you have a GitHub account you can
-        also{" "}
-        <a
-          href="https://github.com/cev-api/mtg-au-tracker/issues"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent hover:underline"
-        >
-          open an issue directly
-        </a>
-        .
+        Response times vary as this is a solo side project. Email is the best way to get in touch.
       </p>
     </div>
   );

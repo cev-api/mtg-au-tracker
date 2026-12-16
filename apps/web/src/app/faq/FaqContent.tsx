@@ -123,27 +123,17 @@ const faqs: FaqItem[] = [
         links to eBay listings are affiliate links and I may earn a commission on qualifying
         purchases — at no extra cost to you. Links to the Australian retailers are plain links
         and earn nothing. Either way it has no bearing on which prices are shown or how
-        they&apos;re ordered: the cheapest listing is always the cheapest listing, and the code
-        that decides that is{" "}
-        <a
-          href="https://github.com/cev-api/mtg-au-tracker"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent hover:underline"
-        >
-          open source
-        </a>
-        {" "}if you want to check.
+        they&apos;re ordered: the cheapest listing is always the cheapest listing.
       </>
     ),
   },
   {
     q: "What is MTGMarket?",
-    a: <>MTGMarket is a fork of <a href="https://github.com/luperr/mtg-au-tracker" className="text-accent hover:underline">Scrymarket</a>, developed to add improvements, features and stores. A love of Star Trek and its arrival in Magic: The Gathering inspired the project.</>,
+    a: <>MTGMarket is a spin-off of a project by Luperr, developed to add improvements, features and stores. It also covers sealed MTG products, with plans to expand into market statistics and eventually other trading card games. A love of Star Trek and its arrival in Magic: The Gathering inspired the project.</>,
   },
   {
     q: "Will MTGMarket cover other trading card games?",
-    a: "Possibly! Pokémon and other trading card games may be added in the future, but there is no confirmed release date.",
+    a: "Eventually. The next step is market statistics, then other trading card games. There is no confirmed release date.",
   },
   {
     q: "Is there an account or login required?",
