@@ -6,6 +6,7 @@ import { GRAPHQL_PAGE_SIZE, GRAPHQL_VARIANT_LIMIT, PAGINATION_LIMIT, SEALED_COLL
 import { sealedStores } from "../stores/stores.config.js";
 import { db, schema, withSourceScrapeLock } from "../lib/db.js";
 import { logger } from "../lib/logger.js";
+import { refreshInventorySnapshot } from "../market/inventory-snapshot.js";
 import { buildSealedMatcher } from "./matching.js";
 import { MagentoSealedScraper } from "./magento.js";
 import { GameLockerSealedScraper } from "./gamelocker.js";
@@ -165,7 +166,12 @@ export async function scrapeAllSealed(): Promise<void> {
   for (const store of sealedStores()) {
     try { await scrapeSealedStore(store.id); } catch (err) { log.error({ err, store: store.id }, "Sealed scrape failed; previous observations retained"); }
   }
+  await refreshInventorySnapshot().catch((err) => log.error({ err }, "Inventory snapshot refresh failed after sealed scan"));
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  (process.argv[2] ? scrapeSealedStore(process.argv[2]) : scrapeAllSealed()).then(() => process.exit(0)).catch((err) => { log.error({ err }, "Sealed scrape failed"); process.exit(1); });
+  const scan = process.argv[2]
+    ? scrapeSealedStore(process.argv[2]).then(() =>
+      refreshInventorySnapshot().catch((err) => log.error({ err }, "Inventory snapshot refresh failed after sealed scan")))
+    : scrapeAllSealed();
+  scan.then(() => process.exit(0)).catch((err) => { log.error({ err }, "Sealed scrape failed"); process.exit(1); });
 }

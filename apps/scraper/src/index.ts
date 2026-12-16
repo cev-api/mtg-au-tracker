@@ -19,6 +19,7 @@ import { db, schema } from "./lib/db.js";
 import { CRON_TIMEZONE, CRON_SCRYFALL, CRON_STORES_TICK, CRON_EBAY, CRON_MARKET, CRON_GAME_LOCKER } from "./lib/config.js";
 import { listStaleSources } from "./lib/scheduling.js";
 import { refreshCardPrices } from "./market/refresh-card-aggregates.js";
+import { refreshInventorySnapshot } from "./market/inventory-snapshot.js";
 import { runScryfallImport } from "./scryfall/bulk-import.js";
 import { runAllStores, runSource } from "./stores/run-all.js";
 import { pruneMatchCache } from "./lib/match-cache.js";
@@ -188,6 +189,10 @@ async function main(): Promise<void> {
   );
   // Existing installations must initialize derived data without waiting for any scrape.
   await initializeDiscovery().catch((err) => log.error({err}, "Discovery initialization can be retried with initialize:discovery"));
+  // Seed the stored landing totals immediately, even if a prior process left a
+  // staged run behind; the next completed pass will replace it.
+  await refreshInventorySnapshot({ deferWhileActive: false }).catch((err) =>
+    log.error({ err }, "Initial inventory snapshot failed"));
   // Catch up overdue/retried sources immediately after a restart or deploy.
   void runScheduledStores("startup");
 }

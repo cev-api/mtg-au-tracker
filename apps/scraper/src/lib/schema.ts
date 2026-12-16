@@ -816,3 +816,23 @@ export const sealedListings = pgTable("sealed_listings", {
   inventoryQuantity: integer("inventory_quantity"), preorder: boolean("preorder"), shippingAud: numeric("shipping_aud"),
   sourceData: jsonb("source_data").notNull(), observedAt: timestamp("observed_at").notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.storeId, t.sourceKey] }), index("sealed_listing_product_idx").on(t.productId, t.inStock, t.priceAud), index("sealed_listing_store_idx").on(t.storeId)]);
+
+/**
+ * Stored landing-page totals from the last completed scan (single row, id = 1).
+ * Written by refreshInventorySnapshot() after a scrape pass finishes, never while
+ * a source is mid-crawl, and read by the web app instead of live aggregate queries.
+ * The numbers hold until the next completed scan replaces them: they do not decay
+ * as listings age past the freshness window, and they can rise or fall only when
+ * a completed scan sees more or less stock or a source is added or removed.
+ */
+export const inventorySnapshot = pgTable("inventory_snapshot", {
+  id: integer("id").primaryKey().default(1),
+  offerCount: integer("offer_count").notNull().default(0),
+  retailerCount: integer("retailer_count").notNull().default(0),
+  sealedOfferCount: integer("sealed_offer_count").notNull().default(0),
+  sealedRetailerCount: integer("sealed_retailer_count").notNull().default(0),
+  currentOfferCount: integer("current_offer_count").notNull().default(0),
+  currentRetailerCount: integer("current_retailer_count").notNull().default(0),
+  uniqueCardCount: integer("unique_card_count").notNull().default(0),
+  computedAt: timestamp("computed_at").notNull().defaultNow(),
+});

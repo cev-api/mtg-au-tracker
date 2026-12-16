@@ -8,7 +8,8 @@ import { NextUpdateCountdown } from "./NextUpdateCountdown";
  * next changes. Replaces the old notices strip, which mixed a hand-maintained promo line
  * and the latest changelog entry into the one place a first-time visitor looks.
  *
- * Hides this line when the database is unreachable. Unique cards use the published card aggregates.
+ * Hides this line when the database is unreachable. Unique cards read the stored
+ * completed-scan snapshot, so the count does not fluctuate during a scrape.
  */
 export async function LandingStats() {
   let cardCount = 0;

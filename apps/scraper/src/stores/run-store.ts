@@ -12,6 +12,7 @@ import { STORE_REGISTRY } from "./stores.config.js";
 import { seedStores } from "../seed.js";
 import { refreshCardPrices } from "../market/refresh-card-aggregates.js";
 import { publishCardListings } from "../market/card-listings.js";
+import { refreshInventorySnapshot } from "../market/inventory-snapshot.js";
 import { withSourceScrapeLock } from "../lib/db.js";
 import { recordSourceRun, recordSourceStart, sourceInCooldown } from "../lib/scheduling.js";
 import { requestWebRevalidation } from "../lib/web-revalidate.js";
@@ -83,6 +84,8 @@ async function main() {
   await refreshCardPrices(affected.length > 0 ? { cardIds: affected } : { storeIds: [storeId] });
   await publishCardListings(affected, `run-store:${storeId}`);
   if (affected.length > 0) await requestWebRevalidation(`run-store:${storeId}`);
+  await refreshInventorySnapshot().catch((err) =>
+    log.error({ err, store: storeId }, "Inventory snapshot refresh failed after run-store"));
   await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
 }
 

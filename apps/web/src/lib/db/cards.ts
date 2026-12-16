@@ -380,13 +380,44 @@ export async function getStoresWithStock(): Promise<StoreRow[]> {
   `;
 }
 
+type InventorySnapshotRow = {
+  offer_count: number;
+  retailer_count: number;
+  sealed_offer_count: number;
+  sealed_retailer_count: number;
+  current_offer_count: number;
+  current_retailer_count: number;
+  unique_card_count: number;
+};
+
+/**
+ * The stored landing totals written by the scraper after a completed scan.
+ * The hero and unique-card figures read this instead of aggregating live rows, so
+ * they never move while a crawl is in progress and never decay as listings age.
+ * Null before the first snapshot (or if the table is unavailable).
+ */
+const readInventorySnapshot = cache(async (): Promise<InventorySnapshotRow | null> => {
+  try {
+    const [row] = await sql<InventorySnapshotRow[]>`
+      SELECT offer_count, retailer_count, sealed_offer_count, sealed_retailer_count,
+        current_offer_count, current_retailer_count, unique_card_count
+      FROM inventory_snapshot
+      WHERE id = 1
+    `;
+    return row ?? null;
+  } catch {
+    return null;
+  }
+});
+
 /**
  * Cards with at least one in-stock sell listing somewhere — what the landing page shows
- * as "cards available". refreshCardPrices() nulls cheapest_price_aud for a card no store
- * stocks, so the predicate is the availability test, and cards_cheapest_price_idx is a
- * partial index on exactly this, keeping it an index-only count rather than a table scan.
+ * as "cards available". Reads the completed-scan snapshot; the live aggregate is only a
+ * fallback until the first snapshot exists.
  */
 export async function getAvailableCardCount(): Promise<number> {
+  const snapshot = await readInventorySnapshot();
+  if (snapshot) return snapshot.unique_card_count;
   const [row] = await sql<{ count: number }[]>`
     SELECT COUNT(*)::int AS count
     FROM cards
@@ -395,9 +426,25 @@ export async function getAvailableCardCount(): Promise<number> {
   return row?.count ?? 0;
 }
 
-// Both hero components share this query. Cache the inventory scan across visits
-// and deduplicate it within a render; published scrape changes appear within five minutes.
-export const getAvailableInventory = cache(unstable_cache(async () => {
+export async function getAvailableInventory() {
+  const snapshot = await readInventorySnapshot();
+  if (snapshot) {
+    return {
+      offerCount: snapshot.offer_count,
+      retailerCount: snapshot.retailer_count,
+      sealedOfferCount: snapshot.sealed_offer_count,
+      sealedRetailerCount: snapshot.sealed_retailer_count,
+      currentOfferCount: snapshot.current_offer_count,
+      currentRetailerCount: snapshot.current_retailer_count,
+      uniqueCardCount: snapshot.unique_card_count,
+    };
+  }
+  return getLiveAvailableInventory();
+}
+
+// Fallback for the window before the first snapshot exists: cache the live scan
+// across visits and deduplicate it within a render.
+const getLiveAvailableInventory = cache(unstable_cache(async () => {
   const [[singles], [sealed], [stores]] = await Promise.all([
     sql<{ offer_count: number; retailer_count: number }[]>`
       SELECT COUNT(*)::int AS offer_count, COUNT(DISTINCT l.retailer_key)::int AS retailer_count
@@ -435,6 +482,7 @@ export const getAvailableInventory = cache(unstable_cache(async () => {
     sealedRetailerCount: sealed?.retailer_count ?? 0,
     currentOfferCount: offerCount + sealedOfferCount,
     currentRetailerCount: stores?.count ?? 0,
+    uniqueCardCount: 0,
   };
 }, ["available-inventory-v4"], { revalidate: 300 }));
 

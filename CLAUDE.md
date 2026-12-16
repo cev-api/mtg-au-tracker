@@ -292,6 +292,7 @@ Tables:
 - **`card_searches`** — Append-only log of user search queries. `card_id` FK populated from top search result. Powers demand-gap analytics (cards searched but not in stock anywhere).
 - **`set_card_daily`** — Pre-aggregated cheapest non-foil sell price per (set, card, day), built nightly from `price_history` by `refreshSetCardDaily()`. Backs the card detail price chart — see [The card price chart reads pre-aggregated data](#the-card-price-chart-reads-pre-aggregated-data). Exists because `price_history` carries no `set_code`, so answering "cheapest per card per day, per set" live meant scanning all ~18GB of it per request. Foils and basic lands are filtered at build time. Pruned to `SET_CARD_DAILY_RETENTION_DAYS` (default 365) on each refresh; without that it grows ~29k rows/day forever.
 - **`market_movers`** — **Orphaned.** Fed the /sets top-movers leaderboard; that page and its writer are gone. Slated for a drop migration.
+- **`inventory_snapshot`** — Single row (id = 1) holding the landing-page totals from the last completed scan: current listings, retailers, sealed counts and unique cards. Written by `refreshInventorySnapshot()` after a scrape pass finishes (deferred while another crawl is still staging) and read by the web app in place of live aggregates. The numbers do not decay as listings age; they change only when a completed scan sees more/less stock or sources are added/removed.
 
 ### `apps/scraper/src/stores/shopify.ts` + `stores.config.ts`
 Generic Shopify scraper — one class drives all Shopify-based stores via config. Reads the

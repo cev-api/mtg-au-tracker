@@ -27,6 +27,7 @@
  */
 
 import { refreshMarket } from "../market/refresh-market.js";
+import { refreshInventorySnapshot } from "../market/inventory-snapshot.js";
 import { fileURLToPath } from "url";
 import { eq, sql } from "drizzle-orm";
 import { db, schema, withSourceScrapeLock } from "../lib/db.js";
@@ -585,6 +586,8 @@ export interface StoreRunOptions {
 
 export async function runAllStores(options: StoreRunOptions = {}): Promise<void> {
   await scrapeAllStores(options);
+  await refreshInventorySnapshot().catch((err) =>
+    log.error({ err }, "Inventory snapshot refresh failed after store pass"));
 }
 
 /**
@@ -595,6 +598,8 @@ export async function runAllStores(options: StoreRunOptions = {}): Promise<void>
  */
 export async function runSource(storeId: string): Promise<void> {
   await scrapeAllStores({ only: [storeId], force: true });
+  await refreshInventorySnapshot().catch((err) =>
+    log.error({ err, store: storeId }, "Inventory snapshot refresh failed after source run"));
 }
 
 async function scrapeAllStores(options: StoreRunOptions): Promise<void> {

@@ -37,6 +37,7 @@ import type { EbayItemSummary } from "./browse-client.js";
 import { logger } from "../lib/logger.js";
 import { computeMarketStats } from "../market/compute-market-stats.js";
 import { rebuildCardListings } from "../market/card-listings.js";
+import { refreshInventorySnapshot } from "../market/inventory-snapshot.js";
 import { requestWebRevalidation } from "../lib/web-revalidate.js";
 import { buildPriceRow, buildHistoryRow, buildUnmatchedRow } from "../lib/price-rows.js";
 
@@ -341,6 +342,7 @@ export async function runEbayImport(): Promise<void> {
   // done. Never throws.
   await rebuildCardListings("ebay");
   await requestWebRevalidation("ebay");
+  await refreshInventorySnapshot().catch((err) => log.error({ err }, "Inventory snapshot refresh failed after eBay import"));
 
   // Trigger market stats immediately after eBay data lands — belt-and-suspenders
   // alongside the 7 AM cron in case eBay finishes early or is re-run manually.
