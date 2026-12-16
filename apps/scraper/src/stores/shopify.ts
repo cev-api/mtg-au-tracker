@@ -23,7 +23,7 @@
  *   fallback chain), then builds ScrapedCard variants from the parsed result:
  *     - Condition + foil: read from variant option values (option1/option2 keyed by
  *       option axis name). Falls back to splitting variant.title on " / ".
- *     - Stock: variant.available boolean, or fall back to inventory_quantity > 0.
+ *     - Stock: variant.available (no counts: they need an inventory scope).
  *     - Only NM variants are emitted.
  */
 
@@ -87,6 +87,10 @@ interface ParsedVariant {
 
 const CONDITION_AXES = ["condition", "conditions"];
 const FOIL_AXES = ["finish", "foil", "treatment", "printing", "style"];
+const FINISH_ONLY_TITLES = new Set([
+  "foil", "etched", "galaxy foil", "gilded foil", "surge foil", "rainbow foil", "textured foil",
+  "non-foil", "nonfoil", "non foil", "regular",
+]);
 
 function parseVariant(variant: ShopifyVariant, options: ShopifyOption[]): ParsedVariant {
   // Build a name→optionN value map for this variant
@@ -124,8 +128,16 @@ function parseVariant(variant: ShopifyVariant, options: ShopifyOption[]): Parsed
       return { condition: "NM", isFoil: false, finish: "nonfoil" };
     }
     const parts = variant.title.split(/\s*\/\s*/);
-    if (parts.length >= 1) conditionRaw = parts[0];
-    if (parts.length >= 2) foilRaw = parts[1].toLowerCase();
+    // A lone finish with no condition ("Non-Foil", "Foil", "Surge Foil") is a store
+    // that lists only NM and varies by finish alone — The Games District since
+    // Dec 2026. Read as a condition it matches nothing, and every variant is dropped
+    // as not-NM. Exact match only, so "Lightly Played Foil" still isn't taken as NM.
+    if (parts.length === 1 && FINISH_ONLY_TITLES.has(parts[0].toLowerCase())) {
+      foilRaw = parts[0].toLowerCase();
+    } else {
+      if (parts.length >= 1) conditionRaw = parts[0];
+      if (parts.length >= 2) foilRaw = parts[1].toLowerCase();
+    }
   }
 
   // With a Language axis, the finish can be the third component of the variant title.
@@ -140,12 +152,9 @@ function parseVariant(variant: ShopifyVariant, options: ShopifyOption[]): Parsed
 
 }
 
-// ── Stock check ───────────────────────────────────────────────────────────────
-// Shopify `available` is the most reliable field; fall back to inventory_quantity.
-
-function isInStock(variant: ShopifyVariant): boolean {
-  if (typeof variant.available === "boolean") return variant.available;
-  return variant.inventory_quantity > 0;
+/** The variant id a cart permalink takes (`/cart/<id>:<qty>`); null if the global id didn't parse. */
+function variantIdOf(variant: ShopifyVariant): number | null {
+  return variant.id > 0 ? variant.id : null;
 }
 
 // Tokens, emblems, and double-faced tokens are not in our printings DB.
@@ -347,6 +356,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
           treatment,
           sourceProductId: String(product.id),
           sourceVariantId: String(variant.id),
+          variantId: variantIdOf(variant),
           sourceSku: variant.sku,
           sourceCreatedAt: product.createdAt ?? null,
           sourceModifiedAt: product.updatedAt ?? null,
@@ -358,6 +368,7 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
         if (variant.available && !existing.inStock || variant.available === existing.inStock && audCents(variant.price) < audCents(existing.price)) {
           existing.price = variant.price;
           existing.sourceVariantId = String(variant.id);
+          existing.variantId = variantIdOf(variant);
           existing.sourceUrl = `${sourceUrl}?variant=${variant.id}`;
           existing.sourceTitle = `${product.title} ${variant.title}`;
           existing.sourceSku = variant.sku;
@@ -430,11 +441,12 @@ export function mapProduct(product: ShopifyProduct, config: ShopifyStoreConfig):
       treatment,
       sourceProductId: String(product.id),
       sourceVariantId: String(variant.id),
+      variantId: variantIdOf(variant),
       sourceSku: variant.sku,
       sourceCreatedAt: product.createdAt ?? null,
       sourceModifiedAt: product.updatedAt ?? null,
       originalPrice: variant.compareAtPrice ?? null,
-      inStock: isInStock(variant),
+      inStock: variant.available,
       sourceUrl: `${sourceUrl}?variant=${variant.id}`,
     });
   }

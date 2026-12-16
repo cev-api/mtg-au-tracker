@@ -5,7 +5,7 @@ import type { ShopifyProduct } from "../shopify-types.js";
 const listing = (title: string, description: string): ShopifyProduct => ({
   id: 1, title, handle: "example", description, product_type: "Magic: The Gathering Singles", tags: ["magic-the-gathering", "singles"], options: [],
   variants: [{ id: 1, title: "Default Title", sku: "CS-TSCBDS", price: "7.00", available: true,
-    option1: "Default Title", option2: null, option3: null, inventory_quantity: 0 }],
+    option1: "Default Title", option2: null, option3: null }],
 });
 
 const waterCrystal = "The Water Crystal<br>85 FINAL FANTASY<br><br>Rare<br>NM<br><br>Please view images for card quality.";

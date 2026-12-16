@@ -41,6 +41,8 @@ export interface ScrapedCard {
   sourceModifiedAt?: string | null;
   originalPrice?: string | null;
   shippingCost?: string | null;  // AUD shipping cost as decimal string, "0.00" for free, null if unknown
+  variantId?: number | null;     // Shopify variant id, for cart permalinks (/cart/<id>:<qty>); null elsewhere
+  stockQty?: number | null;      // Units in stock, where the store says; null if unknown
 }
 
 // Interface all store scrapers must implement.

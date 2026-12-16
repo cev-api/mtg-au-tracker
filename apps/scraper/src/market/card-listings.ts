@@ -58,7 +58,8 @@ const listingSelect = (predicate: SQL) => sql`
            ELSE 'seller:' || sp.store_id || ':' || sp.seller_id
          END AS retailer_key,
          sp.price_aud, sp.shipping_aud,
-         sp.price_type, sp.condition, sp.in_stock, sp.url, sp.scraped_at
+         sp.price_type, sp.condition, sp.in_stock, sp.url,
+         sp.variant_id, sp.stock_qty, sp.scraped_at
   FROM store_prices sp
   JOIN printings p ON p.id = sp.printing_id
   LEFT JOIN marketplace_sellers ms
@@ -67,7 +68,8 @@ const listingSelect = (predicate: SQL) => sql`
 `;
 
 const LISTING_COLUMN_ORDER = `card_id, id, printing_id, store_id, seller_id, seller_name,
-  suppressed, retailer_key, price_aud, shipping_aud, price_type, condition, in_stock, url, scraped_at`;
+  suppressed, retailer_key, price_aud, shipping_aud, price_type, condition, in_stock, url,
+  variant_id, stock_qty, scraped_at`;
 
 /**
  * Rebuilds card_listings from store_prices and swaps it in.

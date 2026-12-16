@@ -69,6 +69,8 @@ export interface StagedOffer {
   inStock: boolean;
   url?: string | null;
   inventoryQuantity?: number | null;
+  variantId?: number | null;
+  stockQty?: number | null;
   originalPrice?: string | null;
   sourceMetadata: unknown;
   /** Publisher-side identity: variant id, else product id, else URL. */
@@ -146,17 +148,18 @@ export async function stageOfferBatch(runId: string, storeId: string, offers: re
     const batch = dedupe(offers.slice(at, at + 1000));
     await db.execute(sql`
       INSERT INTO scrape_stage_offers(run_id, store_id, printing_id, seller_id, seller_name, price_aud,
-        shipping_aud, price_type, condition, in_stock, url, inventory_quantity, original_price,
-        source_metadata, offer_identity)
+        shipping_aud, price_type, condition, in_stock, url, inventory_quantity, variant_id, stock_qty,
+        original_price, source_metadata, offer_identity)
       VALUES ${sql.join(batch.map((offer) => sql`(${runId}, ${storeId}, ${offer.printingId},
         ${offer.sellerId ?? null}, ${offer.sellerName ?? null}, ${offer.priceAud},
         ${offer.shippingAud ?? null}, ${offer.priceType}, ${offer.condition ?? null}, ${offer.inStock},
-        ${offer.url ?? null}, ${offer.inventoryQuantity ?? null}, ${offer.originalPrice ?? null},
-        ${JSON.stringify(offer.sourceMetadata)}::jsonb, ${offer.offerIdentity})`), sql`, `)}
+        ${offer.url ?? null}, ${offer.inventoryQuantity ?? null}, ${offer.variantId ?? null}, ${offer.stockQty ?? null},
+        ${offer.originalPrice ?? null}, ${JSON.stringify(offer.sourceMetadata)}::jsonb, ${offer.offerIdentity})`), sql`, `)}
       ON CONFLICT(run_id, printing_id, price_type, (COALESCE(condition, '')), (COALESCE(seller_id, '')), offer_identity)
       DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock,
         shipping_aud = excluded.shipping_aud, url = excluded.url,
-        inventory_quantity = excluded.inventory_quantity, original_price = excluded.original_price,
+        inventory_quantity = excluded.inventory_quantity, variant_id = excluded.variant_id,
+        stock_qty = excluded.stock_qty, original_price = excluded.original_price,
         source_metadata = excluded.source_metadata
       WHERE (excluded.in_stock AND NOT scrape_stage_offers.in_stock)
         OR (excluded.in_stock = scrape_stage_offers.in_stock
@@ -314,7 +317,7 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
       await tx.execute(sql`
         CREATE TEMP TABLE scraped_offer_input ON COMMIT DROP AS
         SELECT printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type,
-               condition, in_stock, url, inventory_quantity, original_price, source_metadata
+               condition, in_stock, url, inventory_quantity, variant_id, stock_qty, original_price, source_metadata
         FROM scrape_stage_offers WHERE run_id = ${runId}
       `);
       await tx.execute(sql`
@@ -360,7 +363,7 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
         CREATE TEMP TABLE scraped_public_offers ON COMMIT DROP AS
         SELECT DISTINCT ON (printing_id, price_type, condition, seller_id)
           printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud, price_type, condition,
-          in_stock, url, inventory_quantity, original_price, source_metadata
+          in_stock, url, inventory_quantity, variant_id, stock_qty, original_price, source_metadata
         FROM scraped_offer_input
         ORDER BY printing_id, price_type, condition, seller_id, in_stock DESC, price_aud::numeric, url
       `);
@@ -375,9 +378,11 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
       const merged = await tx.execute<{ inserted: number; reverified: number }>(sql`
         WITH merged AS (
           INSERT INTO store_prices (printing_id, store_id, seller_id, seller_name, price_aud, shipping_aud,
-            price_type, condition, in_stock, url, scraped_at, inventory_quantity, original_price, source_metadata)
+            price_type, condition, in_stock, url, scraped_at, inventory_quantity, variant_id, stock_qty,
+            original_price, source_metadata)
           SELECT s.printing_id, s.store_id, s.seller_id, s.seller_name, s.price_aud, s.shipping_aud,
-            s.price_type, s.condition, s.in_stock, s.url, now(), s.inventory_quantity, s.original_price,
+            s.price_type, s.condition, s.in_stock, s.url, now(), s.inventory_quantity, s.variant_id, s.stock_qty,
+            s.original_price,
             -- The finish belongs to the printing, not to what the source said. Recording
             -- it here makes the resolved finish auditable even when the adapter withheld
             -- one and the matcher inferred it, and on cache hits where no inference ran.
@@ -388,6 +393,7 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
           DO UPDATE SET price_aud = excluded.price_aud, in_stock = excluded.in_stock,
             seller_name = excluded.seller_name, shipping_aud = excluded.shipping_aud, url = excluded.url,
             scraped_at = excluded.scraped_at, inventory_quantity = excluded.inventory_quantity,
+            variant_id = excluded.variant_id, stock_qty = excluded.stock_qty,
             original_price = excluded.original_price, source_metadata = excluded.source_metadata
           RETURNING (xmax = 0) AS inserted
         )

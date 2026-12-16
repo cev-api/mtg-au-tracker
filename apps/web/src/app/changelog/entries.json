@@ -1,5 +1,17 @@
 [
   {
+    "date": "2026-12-12",
+    "text": "The want list optimiser now knows how many copies MTG Mate and The Games Cube have in stock, so it won't plan to buy more than a store has."
+  },
+  {
+    "date": "2026-12-12",
+    "text": "The want list's Condition filter no longer looks switched on when you've only excluded sets. Added new store Steel City Games. Added new store Turtle TCG. Added new store Games Shed. Added four new stores: 88 Games Arena, Eternal Magic, Fabled Games and One Place Trading Card Shop."
+  },
+  {
+    "date": "2026-12-12",
+    "text": "Optimise no longer fails when your want list has older saved cards or cards with no current price."
+  },
+  {
     "date": "2026-12-05",
     "text": "Exact-printing price charts use a bounded daily summary instead of reading raw price history. Disappeared offers expire after 30 days by default, and store prices refresh once per completed scrape lane. Existing stores retain their best-match fallback, while strict stores keep exact-printing checks. Optimise no longer treats unknown postage as free. Enter a store postage estimate or choose pickup to include it."
   },

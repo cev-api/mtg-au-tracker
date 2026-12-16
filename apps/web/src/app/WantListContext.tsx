@@ -55,6 +55,8 @@ export function WantListProvider({ children }: { children: React.ReactNode }) {
             addedPriceAud: typeof item.addedPriceAud === "number" && Number.isFinite(item.addedPriceAud)
               ? item.addedPriceAud
               : (typeof item.priceAud === "number" && Number.isFinite(item.priceAud) ? item.priceAud : undefined),
+            condition: item.condition ?? null,
+            url: item.url ?? null,
           };
         }));
       }

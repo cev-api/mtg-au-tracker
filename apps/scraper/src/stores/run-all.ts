@@ -471,6 +471,8 @@ export function buildStagedOffer(
     priceAud: card.price,
     shippingAud: card.shippingCost ?? null,
     inventoryQuantity: card.inventoryQuantity ?? null,
+    variantId: card.variantId ?? null,
+    stockQty: card.stockQty ?? card.inventoryQuantity ?? null,
     originalPrice: card.originalPrice ?? null,
     sourceMetadata: {
       productId: card.sourceProductId ?? null,
@@ -503,6 +505,8 @@ export function buildPriceRow(
     priceAud: offer.priceAud,
     shippingAud: offer.shippingAud ?? null,
     inventoryQuantity: offer.inventoryQuantity ?? null,
+    variantId: offer.variantId ?? null,
+    stockQty: offer.stockQty ?? null,
     originalPrice: offer.originalPrice ?? null,
     sourceMetadata: offer.sourceMetadata as never,
     priceType: offer.priceType,

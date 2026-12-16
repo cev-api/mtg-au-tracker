@@ -509,3 +509,58 @@ describe("public deals regressions — 2026-12-10", () => {
     expect(matcher.match(offer).printingId).toBe("msc");
   });
 });
+
+describe("The Games District finish-only variants", () => {
+  const config: ShopifyStoreConfig = {
+    id: "the_games_district",
+    baseUrl: "https://thegamesdistrict.com",
+    collectionHandle: "mtg-singles",
+  };
+  function tgdProduct(variants: Array<[title: string, sku: string]>) {
+    return {
+      id: 1,
+      title: "Hide on the Ceiling (Marvel's Spider-Man)(SPM-32)(R)",
+      handle: "hide-on-the-ceiling",
+      product_type: "MTG Single",
+      tags: ["MTG", "Rarity: Rare", "Set: SPM"],
+      options: [{ name: "Title", values: variants.map(([title]) => title) }],
+      variants: variants.map(([title, sku], i) => ({
+        id: i, title, price: "1.20", sku, available: true,
+        option1: title, option2: null, option3: null,
+      })),
+    };
+  }
+
+  it("reads a lone finish as the finish and lists it as NM", () => {
+    const cards = mapProduct(tgdProduct([
+      ["Non-Foil", "SPM-32-EN-NF-1"],
+      ["Foil", "SPM-32-EN-FO-1"],
+      ["Surge Foil", "SPM-32-EN-FO-1"],
+    ]), config);
+    expect(cards.map((c) => [c.setCode, c.collectorNumber, c.condition, c.finish])).toEqual([
+      ["spm", "32", "NM", "nonfoil"],
+      ["spm", "32", "NM", "foil"],
+      ["spm", "32", "NM", "foil"],
+    ]);
+  });
+
+  it("still drops a played variant whose title carries a foil suffix", () => {
+    expect(mapProduct(tgdProduct([["Lightly Played Foil", "SPM-32-EN-FO-2"]]), config)).toEqual([]);
+  });
+
+  it("carries each variant's id for cart links, and none when the id didn't parse", () => {
+    const product = tgdProduct([["Non-Foil", "SPM-32-EN-NF-1"], ["Foil", "SPM-32-EN-FO-1"]]);
+    product.variants[1].id = 44123456789012;
+    expect(mapProduct(product, config).map((c) => c.variantId)).toEqual([null, 44123456789012]);
+  });
+
+  it("location variants: pairs the chosen cheapest in-stock branch's variant with its price", () => {
+    const branch = (id: number, price: string, available: boolean) => ({
+      id, title: `Branch ${id}`, price, sku: null, available,
+      option1: `Branch ${id}`, option2: null, option3: null,
+    });
+    const product = { ...tgdProduct([]), variants: [branch(11, "2.00", false), branch(12, "1.80", true), branch(13, "1.50", true)] };
+    const cards = mapProduct(product, { ...config, locationVariants: true });
+    expect(cards.map((c) => [c.finish, c.price, c.inStock, c.variantId])).toEqual([["nonfoil", "1.50", true, 13]]);
+  });
+});

@@ -104,7 +104,9 @@ export function repriceCurrent(
       missing.push(line.lineId);
       continue;
     }
-    purchases.push({ line, offer, qty: line.qty });
+    // Capped at the listing's stock, like the plan's own purchases: a current plan
+    // that can't fill its line isn't one to measure savings against.
+    purchases.push({ line, offer, qty: offer.stockQty === null ? line.qty : Math.min(line.qty, offer.stockQty) });
     if (offer.priceCents !== current.seenCents) {
       repriced.push({ lineId: line.lineId, seenCents: current.seenCents, nowCents: offer.priceCents });
     }
@@ -141,7 +143,8 @@ export function buildResponse(args: {
   const plan = assemblePlan(purchases, p.stores, prefs, unitsWanted);
   const current = repriceCurrent(lines, offersByCard, p.stores, prefs);
   const comparable = !current.totals.postageUnknown && !plan.totals.postageUnknown
-    && current.missing.length === 0 && plan.totals.unitsFilled === unitsWanted;
+    && current.missing.length === 0 && current.totals.unitsFilled === unitsWanted
+    && plan.totals.unitsFilled === unitsWanted;
 
   return {
     plan,

@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     // Every in-stock listing for the cards, eligible or not: prefs are applied in
     // buildProblem, because the current plan is re-priced from the same rows and
     // a user's current listing can sit at a store their prefs now exclude.
-    // Listings carry no stock or variant column yet; both read as unknown.
+    // stock_qty and variant_id are null where the store doesn't expose them.
     const started = performance.now();
     const [rows, rates] = await Promise.all([
       sql<OfferRow[]>`
@@ -62,8 +62,8 @@ export async function POST(request: NextRequest) {
           p.border_color,
           p.frame_effects, p.promo_types,
           p.image_uri,
-          NULL::int AS stock_qty,
-          NULL::text AS variant_id
+          sp.stock_qty,
+          sp.variant_id::text
         FROM printings p
         JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
           AND sp.in_stock = true

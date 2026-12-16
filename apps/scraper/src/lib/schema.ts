@@ -224,6 +224,8 @@ export const storePrices = pgTable(
     condition: text("condition"),                          // "NM", "LP", "MP", etc.
     inStock: boolean("in_stock").notNull().default(true),
     url: text("url"),
+    variantId: bigint("variant_id", { mode: "number" }),   // Shopify variant id (cart permalinks); null for other platforms
+    stockQty: integer("stock_qty"),                        // units in stock where the store exposes it; null = unknown
     scrapedAt: timestamp("scraped_at").notNull().defaultNow(),
     inventoryQuantity: integer("inventory_quantity"),
     originalPrice: numeric("original_price"),
@@ -319,6 +321,8 @@ export const cardListings = pgTable(
     condition: text("condition"),
     inStock: boolean("in_stock").notNull(),
     url: text("url"),
+    variantId: bigint("variant_id", { mode: "number" }),   // as store_prices
+    stockQty: integer("stock_qty"),
     scrapedAt: timestamp("scraped_at").notNull(),
   },
   (table) => [
@@ -653,6 +657,8 @@ export const scrapeStageOffers = pgTable(
     inStock: boolean("in_stock").notNull(),
     url: text("url"),
     inventoryQuantity: integer("inventory_quantity"),
+    variantId: bigint("variant_id", { mode: "number" }),
+    stockQty: integer("stock_qty"),
     originalPrice: numeric("original_price"),
     sourceMetadata: jsonb("source_metadata"),
     // The source's own offer identity (variant id / product id / URL). Part of the

@@ -5,7 +5,7 @@ import type { ShopifyProduct } from "../shopify-types.js";
 const listing = (title: string, tags = ["English", "Near Mint"]): ShopifyProduct => ({
   id: 1, title, handle: "example", product_type: "Magic: The Gathering Singles", tags, options: [],
   variants: [{ id: 1, title: "Default Title", sku: "9415553", price: "81.50", available: true,
-    option1: "Default Title", option2: null, option3: null, inventory_quantity: 0 }],
+    option1: "Default Title", option2: null, option3: null }],
 });
 describe("Crystal Collectables singles titles", () => {
   it("reads the source printing and treatment", () => {

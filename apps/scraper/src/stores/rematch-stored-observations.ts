@@ -24,7 +24,7 @@ async function main() {
     const cards = mapProduct({ id: index + 1, title: row.raw_name, handle: "stored-observation",
       product_type: config.productTypes?.[0] ?? "Singles", tags: [], options: [],
       variants: [{ id: index + 1, title: "Default Title", sku: null, price: row.raw_price ?? "1", available: false,
-        inventory_quantity: 0, option1: null, option2: null, option3: null }] }, config);
+        option1: null, option2: null, option3: null }] }, config);
     const card = cards[0];
     if (!card) { insufficient++; continue; }
     card.setName ??= row.raw_set_name;

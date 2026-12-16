@@ -20,7 +20,7 @@ const config = (id: string): ShopifyStoreConfig => {
 
 let nextId = 1;
 function variant(title: string, sku: string | null, price = "1.00", available = true): ShopifyVariant {
-  return { id: nextId++, title, currencyCode: "AUD", price, sku, available, inventory_quantity: available ? 1 : 0,
+  return { id: nextId++, title, currencyCode: "AUD", price, sku, available,
     option1: title, option2: null, option3: null };
 }
 function product(title: string, variants: ShopifyVariant[], productType = "Magic: The Gathering TCG",
