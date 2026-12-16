@@ -4,6 +4,7 @@ import { marketplaceSellers, retailerLabel } from "@/lib/retailer-location";
 import locations from "@/lib/retailer-locations.json";
 import { sealedLabel } from "./labels";
 import { SealedProductTile } from "./SealedProductTile";
+import { SealedSearchTracker } from "./SealedTracker";
 export const dynamic = "force-dynamic";
 type Search = { q?: string; category?: string; subtype?: string; set?: string; store?: string; state?: string; available?: string; preorder?: string; language?: string; edition?: string; min?: string; max?: string; sort?: string; page?: string };
 export default async function SealedPage({ searchParams }: { searchParams: Promise<Search> }) {
@@ -52,7 +53,31 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
     sql`SELECT DISTINCT s.id, s.name FROM stores s JOIN sealed_listings l ON l.store_id = s.id ORDER BY s.name`,
   ]);
   const selectClass = "min-w-0 w-full h-10 rounded-lg border border-subtle bg-muted px-3 text-sm text-cream";
-  return <div className="space-y-5"><div className="flex justify-between items-center"><h1 className="text-2xl font-bold">Sealed products</h1><a href="/sealed/wishlist" className="text-accent">Sealed Want List</a></div>
+  const selectedSetName = sets.find((x) => x.set_code === set)?.set_name ?? null;
+  const hasActiveFilters = Boolean(
+    q || set || category || subtype || store || selectedState || language || edition ||
+    minimum != null || maximum != null || pageNumber > 1 || available !== "1" ||
+    preorder !== "include" || sort !== "price",
+  );
+  const searchPayload = {
+    results: pageRows.length,
+    ...(hasMore ? { hasMore: true } : {}),
+    ...(q ? { query: q } : {}),
+    ...(set ? { set } : {}),
+    ...(selectedSetName ? { setName: selectedSetName } : {}),
+    ...(category ? { category } : {}),
+    ...(subtype ? { subtype } : {}),
+    ...(store ? { store } : {}),
+    ...(selectedState ? { state: selectedState } : {}),
+    ...(language ? { language } : {}),
+    ...(edition ? { edition } : {}),
+    ...(minimum != null ? { min: minimum } : {}),
+    ...(maximum != null ? { max: maximum } : {}),
+    ...(sort !== "price" ? { sort } : {}),
+    ...(pageNumber > 1 ? { page: pageNumber } : {}),
+  };
+  return <div className="space-y-5"><SealedSearchTracker active={hasActiveFilters} payload={searchPayload} />
+    <div className="flex justify-between items-center"><h1 className="text-2xl font-bold">Sealed products</h1><a href="/sealed/wishlist" className="text-accent">Sealed Want List</a></div>
     <form className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" action="/sealed"><input className={selectClass} name="q" defaultValue={q} placeholder="Search products" aria-label="Search products"/>
       <select className={selectClass} name="set" defaultValue={set}><option value="">All sets</option>{sets.map((x) => <option key={x.set_code} value={x.set_code}>{x.set_name}</option>)}</select>
       <select className={selectClass} name="category" defaultValue={category}><option value="">All categories</option>{categories.map((c) => <option key={c.category} value={c.category}>{sealedLabel(c.category) ?? c.category}</option>)}</select>

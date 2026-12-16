@@ -43,6 +43,9 @@ export function BuyLink({ href, storeId, card, price, source, printingId, classN
       rel="noopener noreferrer"
       className={className ?? "text-price hover:text-cream text-sm transition-colors"}
       onClick={() => track("store-click", { store: storeId, card, price, source })}
+      onAuxClick={(e) => {
+        if (e.button === 1) track("store-click", { store: storeId, card, price, source });
+      }}
     >
       {children ?? <>Buy <span aria-hidden="true">↗︎</span></>}
     </a>

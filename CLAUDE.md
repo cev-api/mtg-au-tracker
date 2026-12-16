@@ -610,8 +610,11 @@ id into millions of stored rows, doesn't retro-fix existing rows, and gives no p
 Umami custom events. **`AnalyticsEvents` in `analytics.ts` is the event catalogue** — every
 name and payload is typed there, and `track()` is the only way to send one; don't call
 `window.umami` directly.
-- `data-domains` limits reporting to `scrymarket.au`, so dev and contributors' builds send
-  nothing. Without it, any build on any host reported into the production site — the likely
+- Umami is opt-in via `NEXT_PUBLIC_UMAMI_SCRIPT_URL` + `NEXT_PUBLIC_UMAMI_WEBSITE_ID`
+  (both build-time); unset means `<Analytics />` renders nothing and the CSP adds no
+  external analytics origin. `data-domains` defaults to `mtgmarket.net,www.mtgmarket.net`
+  (override with `NEXT_PUBLIC_ANALYTICS_DOMAINS`), so dev and contributors' builds send
+  nothing. Without it, any build on any host reported into the production site - the likely
   source of `search: "v1"` events arriving after v1 was deleted. To test events locally, temporarily add `localhost` to
   `ANALYTICS_DOMAINS` in `lib/config.ts`.
 - The script loads `afterInteractive`, after hydration, so events fired from mount effects

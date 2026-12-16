@@ -121,10 +121,13 @@ export const MTG_CARD_ASPECT_RATIO = "63/88";
 // ── Domains & external URLs ──────────────────────────────────────────────────
 
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://mtgmarket.net";
-export const ANALYTICS_SCRIPT_URL = "https://umami.scrymarket.au/script.js";
-export const ANALYTICS_WEBSITE_ID = "ba5a4121-875c-4ad2-a05e-dbab6b207c03";
+// Self-hosted Umami analytics is optional. Both script URL and website id are
+// build-time NEXT_PUBLIC_* config; leave either unset and <Analytics /> renders nothing.
+export const ANALYTICS_SCRIPT_URL = process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL?.trim() || "";
+export const ANALYTICS_WEBSITE_ID = process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID?.trim() || "";
 /** Hosts allowed to report to Umami. Anything else — dev, a contributor's branch — sends nothing. */
-export const ANALYTICS_DOMAINS = "scrymarket.au";
+export const ANALYTICS_DOMAINS =
+  process.env.NEXT_PUBLIC_ANALYTICS_DOMAINS?.trim() || "mtgmarket.net,www.mtgmarket.net";
 
 // ── Theme ────────────────────────────────────────────────────────────────────
 // Read by the inline script in layout.tsx before first paint, and written by ThemeToggle.

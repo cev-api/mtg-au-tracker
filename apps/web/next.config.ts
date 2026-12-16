@@ -1,16 +1,32 @@
 import type { NextConfig } from "next";
 import path from "path";
 
+// Optional self-hosted Umami origin. Derived from the same build-time env vars as
+// the tracker script so no third-party analytics origin is allowed unless configured.
+function umamiOrigin(): string | null {
+  if (!process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL?.trim()) return null;
+  if (!process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID?.trim()) return null;
+  try {
+    return new URL(process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+const umami = umamiOrigin();
+const scriptExtra = umami ? ` ${umami}` : "";
+const connectExtra = umami ? ` ${umami}` : "";
+
 const securityHeaders = [
   {
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://umami.scrymarket.au",
+      `script-src 'self' 'unsafe-inline' 'unsafe-eval'${scriptExtra}`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "font-src 'self'",
-      "connect-src 'self' https://umami.scrymarket.au",
+      `connect-src 'self'${connectExtra}`,
       "frame-ancestors 'none'",
     ].join("; "),
   },

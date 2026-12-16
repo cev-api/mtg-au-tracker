@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { getStoresWithStock } from "@/lib/db";
 import { applyAffiliateParams, getAffiliateConfig } from "@/lib/affiliate";
 import { retailerLabel } from "@/lib/retailer-location";
+import { AboutStoreLink } from "@/app/AboutStoreLink";
 
 export const metadata: Metadata = {
   title: "About — MTGMarket",
@@ -43,15 +44,14 @@ export default async function AboutPage() {
             const logoSrc = store.logo_url
               ?? `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
             return (
-              <a
+              <AboutStoreLink
                 key={store.id}
+                storeId={store.id}
                 href={applyAffiliateParams(store.base_url, store.id, {
                   campaignId: affiliate.campaignId,
                   rotationId: affiliate.rotationId,
                   customId: "about-stores",
                 })}
-                target="_blank"
-                rel="noopener noreferrer"
                 title={store.name}
                 className="flex flex-col items-center gap-1.5 p-2.5 rounded-lg border border-accent-border hover:border-accent transition-colors text-center group"
               >
@@ -66,7 +66,7 @@ export default async function AboutPage() {
                 <span className="text-xs text-cream-dim group-hover:text-cream transition-colors leading-tight">
                   {<RetailerName label={retailerLabel(store.name, store.id)} />}
                 </span>
-              </a>
+              </AboutStoreLink>
             );
           })}
         </div>

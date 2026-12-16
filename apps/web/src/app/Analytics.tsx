@@ -9,6 +9,8 @@ import { flushQueue } from "@/lib/analytics";
  * fired before the script arrived — see `track()` in `lib/analytics.ts`.
  */
 export function Analytics() {
+  if (!ANALYTICS_SCRIPT_URL || !ANALYTICS_WEBSITE_ID) return null;
+
   return (
     <Script
       src={ANALYTICS_SCRIPT_URL}
