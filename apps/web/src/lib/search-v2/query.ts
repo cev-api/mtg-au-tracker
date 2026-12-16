@@ -5,7 +5,8 @@ import { marketplaceSellers } from "../retailer-location.js";
 import { logger } from "../utils.js";
 import { MAX_SEARCH_OFFSET, SEARCH_MIN_QUERY_LENGTH, SEARCH_FUZZY_MIN_SIMILARITY } from "../config.js";
 import { DEFAULT_TREATMENT, FACET_KEYS, priceFilterApplies, type FacetKey, type SearchState, type SearchView } from "./params.js";
-import { SEARCH_V2_PAGE_SIZE, type Facets, type SearchTile, type SearchV2Result, type UnlistedCard } from "./types.js";
+import { LEGALITY_FORMATS, HIGHLANDER_FORMAT_ID } from "../legality.js";
+import { SEARCH_V2_PAGE_SIZE, type FacetCount, type Facets, type SearchTile, type SearchV2Result, type UnlistedCard } from "./types.js";
 
 /**
  * v2 search — listing-grained, with filters, facets and three view modes.
@@ -76,16 +77,59 @@ function priceRange({ price: { min, max } }: SearchState) {
   return sql`${min === null ? sql`TRUE` : sql`price >= ${min}`} AND ${max === null ? sql`TRUE` : sql`price <= ${max}`}`;
 }
 
-/** AND of every facet filter, optionally leaving one facet's own filter out. Price is separate. */
-function facetPredicate(state: SearchState, except?: FacetKey) {
-  return FACET_KEYS.filter((k) => k !== except && state.filters[k].length > 0).reduce(
-    (acc, k) => sql`${acc} AND ${sql(FACET_COLUMNS[k].value)} = ANY(${state.filters[k]})`,
-    state.stock === "all" ? sql`TRUE` : sql`in_stock = ${state.stock !== "out"}`,
+type FacetException = FacetKey | "legality";
+
+/**
+ * Legality values are `${format}:${status}`. Missing Scryfall legality maps to
+ * `not_legal`; Australian Highlander derives its status from Vintage legality
+ * plus the 7PH points snapshot (`companion` for companion-only point entries).
+ */
+function formatStatusSql(format: string) {
+  return sql`(CASE WHEN legalities->>${format} IN ('legal','banned','restricted','not_legal')
+    THEN legalities->>${format} ELSE 'not_legal' END)`;
+}
+
+function highlanderStatusSql() {
+  return sql`(CASE
+    WHEN COALESCE(legalities->>'vintage','not_legal') = 'banned' THEN 'banned'
+    WHEN COALESCE(legalities->>'vintage','not_legal') NOT IN ('legal','restricted') THEN 'not_legal'
+    WHEN highlander_points IS NOT NULL AND highlander_points->>'companionOnly' = 'true' THEN 'companion'
+    ELSE COALESCE(highlander_points->>'points','0')
+  END)`;
+}
+
+function legalityPredicate(state: SearchState) {
+  const byFormat = new Map<string, string[]>();
+  for (const value of state.legality) {
+    const colon = value.indexOf(":");
+    if (colon <= 0) continue;
+    const format = value.slice(0, colon);
+    const status = value.slice(colon + 1);
+    const statuses = byFormat.get(format);
+    if (statuses) statuses.push(status);
+    else byFormat.set(format, [status]);
+  }
+  return [...byFormat].reduce(
+    (acc, [format, statuses]) => sql`${acc} AND ${format === HIGHLANDER_FORMAT_ID
+      ? highlanderStatusSql()
+      : formatStatusSql(format)} = ANY(${statuses})`,
+    sql`TRUE`,
   );
 }
 
+/** AND of every facet filter, optionally leaving one facet's own filter out. Price is separate. */
+function facetPredicate(state: SearchState, except?: FacetException) {
+  let predicate = state.stock === "all" ? sql`TRUE` : sql`in_stock = ${state.stock !== "out"}`;
+  for (const k of FACET_KEYS) {
+    if (k === except || state.filters[k].length === 0) continue;
+    predicate = sql`${predicate} AND ${sql(FACET_COLUMNS[k].value)} = ANY(${state.filters[k]})`;
+  }
+  if (except !== "legality") predicate = sql`${predicate} AND ${legalityPredicate(state)}`;
+  return predicate;
+}
+
 /** Every active filter, price included — what a tile has to pass. */
-function filterPredicate(state: SearchState, except?: FacetKey) {
+function filterPredicate(state: SearchState, except?: FacetException) {
   return sql`${facetPredicate(state, except)} AND ${priceFilterApplies(state) ? priceRange(state) : sql`TRUE`}`;
 }
 
@@ -105,7 +149,7 @@ function orderBy(state: SearchState) {
 
 export async function searchListings(state: SearchState): Promise<SearchV2Result> {
   const empty: SearchV2Result = {
-    tiles: [], counts: { card: 0, printing: 0, listings: 0 },
+    tiles: [], counts: { card: 0, printing: 0, listings: 0 }, legality: [],
     capped: false, fuzzy: false, topCardId: null, facets: emptyFacets(),
     unlisted: [], unlistedCount: 0,
   };
@@ -152,7 +196,34 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
       ${FACET_COLUMNS[k].omit ? sql`AND ${sql(FACET_COLUMNS[k].value)} <> ${FACET_COLUMNS[k].omit}` : sql``}
     GROUP BY 2
   `);
-  const facetUnion = facetQueries.slice(1).reduce((acc, f) => sql`${acc} UNION ALL ${f}`, facetQueries[0]);
+  // Legality facets are ${format}:${status} keys. The format query expands each
+  // listing once per format; count(DISTINCT group key) keeps listing view from
+  // counting those expanded rows more than once.
+  const distinctTileCount = sql`count(DISTINCT ${groupKey})`;
+  const formatIds = LEGALITY_FORMATS.filter((format) => format.id !== HIGHLANDER_FORMAT_ID).map((format) => format.id);
+  const legalityFacetQueries = [
+    sql`
+      SELECT 'legality'::text AS facet,
+        f.format_id || ':' || CASE WHEN legalities->>f.format_id IN ('legal','banned','restricted','not_legal')
+          THEN legalities->>f.format_id ELSE 'not_legal' END AS value,
+        ''::text AS label, ${distinctTileCount}::int AS count
+      FROM listings
+      CROSS JOIN unnest(${formatIds}::text[]) AS f(format_id)
+      WHERE ${filterPredicate(state, "legality")}
+      GROUP BY 2
+    `,
+    sql`
+      SELECT 'legality'::text AS facet,
+        'highlander:' || ${highlanderStatusSql()} AS value,
+        ''::text AS label, ${distinctTileCount}::int AS count
+      FROM listings
+      WHERE ${filterPredicate(state, "legality")}
+      GROUP BY 2
+    `,
+  ];
+  const facetUnion = [...facetQueries, ...legalityFacetQueries]
+    .slice(1)
+    .reduce((acc, f) => sql`${acc} UNION ALL ${f}`, facetQueries[0]);
 
   // "+N more stores from $X" only means something when a tile groups several listings.
   const others = state.view === "listings"
@@ -166,7 +237,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
   const started = performance.now();
   const [row] = await sql<{
     tiles: SearchTile[] | null;
-    facets: { facet: FacetKey; value: string; label: string; count: number }[] | null;
+    facets: { facet: FacetKey | "legality"; value: string; label: string; count: number }[] | null;
     counts: SearchV2Result["counts"];
     unlisted: UnlistedCard[] | null;
     unlisted_count: number;
@@ -181,8 +252,11 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     -- *cards* rather than on this page's tiles keeps every page and every filter
     -- combination of one query in the same mode.
     WITH lit AS MATERIALIZED (
-      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, row_number() OVER (ORDER BY ${nameRank}) AS rnk
+      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, c.legalities,
+        h.points -> c.id AS highlander_points,
+        row_number() OVER (ORDER BY ${nameRank}) AS rnk
       FROM cards c
+      LEFT JOIN australian_highlander_snapshot h ON h.id = 1
       WHERE c.name ILIKE ${"%" + escapeLike(q) + "%"}
          OR EXISTS (SELECT 1 FROM printings fp
                      WHERE fp.card_id = c.id AND fp.flavor_name ILIKE ${"%" + escapeLike(q) + "%"})
@@ -190,8 +264,11 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
       LIMIT ${SEARCH_V2_CARD_CAP + 1}
     ),
     fz AS MATERIALIZED (
-      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, row_number() OVER (ORDER BY ${nameRank}) AS rnk
+      SELECT c.id, c.slug, c.name, c.mana_cost, c.colors, c.legalities,
+        h.points -> c.id AS highlander_points,
+        row_number() OVER (ORDER BY ${nameRank}) AS rnk
       FROM cards c
+      LEFT JOIN australian_highlander_snapshot h ON h.id = 1
       WHERE NOT EXISTS (SELECT 1 FROM lit)
         AND ${q} <% c.name AND word_similarity(${q}, c.name) >= ${SEARCH_FUZZY_MIN_SIMILARITY}
       ORDER BY ${nameRank}
@@ -203,7 +280,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     listings AS MATERIALIZED (
       SELECT
         sp.id::text AS listing_id,
-        c.id AS card_id, c.slug, c.name, c.mana_cost, c.colors,
+        c.id AS card_id, c.slug, c.name, c.mana_cost, c.colors, c.legalities, c.highlander_points,
         p.id AS printing_id, p.set_code, p.set_name, p.collector_number, p.flavor_name, p.rarity,
         p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
         p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
@@ -302,7 +379,12 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
   else logger.info(log, "v2 search");
 
   const facets = emptyFacets();
-  for (const f of row?.facets ?? []) facets[f.facet].push({ value: f.value, label: f.label, count: f.count });
+  const legality: FacetCount[] = [];
+  for (const f of row?.facets ?? []) {
+    const facet: FacetCount = { value: f.value, label: f.label, count: f.count };
+    if (f.facet === "legality") legality.push(facet);
+    else facets[f.facet].push(facet);
+  }
 
   return {
     // json numerics arrive as JS numbers already; Number() covers a driver that sends strings.
@@ -312,6 +394,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
       other_min: t.other_min === null ? null : Number(t.other_min),
     })),
     counts: row?.counts ?? empty.counts,
+    legality,
     capped: (row?.cand_count ?? 0) > SEARCH_V2_CARD_CAP,
     fuzzy: row?.fuzzy ?? false,
     topCardId: row?.top_card_id ?? null,

@@ -71,6 +71,8 @@ export type SearchV2Result = {
   tiles: SearchTile[];
   /** Tile count each view would show for the same query and filters. */
   counts: Record<SearchView, number>;
+  /** Counts for `${format}:${status}` legality options, independent of the legality filter itself. */
+  legality: FacetCount[];
   /** True when the name matched more than SEARCH_V2_CARD_CAP cards. */
   capped: boolean;
   /** No card name contained the query; these come from the trigram fallback. */

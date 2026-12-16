@@ -104,7 +104,12 @@ export async function recordSourceStart(storeId: string): Promise<void> {
   `);
 }
 
-/** Mark a run completed, extending the next due time from the completion. */
+/**
+ * Mark a run completed. The cadence is anchored to the run's start, not its
+ * completion: anchoring to completion makes a daily source that takes longer
+ * than the cron's due tolerance miss the next morning's firing and skip a
+ * whole day (48h between scrapes), even though its prices are already stale.
+ */
 export async function recordSourceRun(storeId: string, status: string): Promise<void> {
   await db.execute(sql`
     INSERT INTO source_schedule(store_id, interval_minutes, next_due_at, last_completed_at, last_status, updated_at)
@@ -112,7 +117,8 @@ export async function recordSourceRun(storeId: string, status: string): Promise<
       now() + (${intervalMinutesFor(storeId)})::int * INTERVAL '1 minute', now(), ${status}, now())
     ON CONFLICT(store_id) DO UPDATE SET
       interval_minutes = excluded.interval_minutes,
-      next_due_at = excluded.next_due_at,
+      next_due_at = COALESCE(source_schedule.last_started_at, now())
+        + excluded.interval_minutes * INTERVAL '1 minute',
       last_completed_at = now(),
       last_status = excluded.last_status,
       updated_at = now()

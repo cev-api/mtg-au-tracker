@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  parseSearchParams, toQueryString, toggleFilter, activeFilterCount, clearFilters, facetValueLabel,
+  parseSearchParams, toQueryString, toggleFilter, toggleLegality, activeFilterCount, clearFilters, facetValueLabel,
   priceFilterApplies, stickyFilters, describeRefinement, setPrice,
 } from "./params.js";
 
@@ -167,5 +167,28 @@ describe("availability", () => {
       expect(clearFilters(state).stock).toBe("in");
       expect(activeFilterCount(state)).toBe(1);
     }
+  });
+});
+
+describe("legality", () => {
+  it("round-trips validated values, carries them and clears them", () => {
+    const s = parseSearchParams({ q: "bolt", legality: "standard:banned,pioneer:not_legal,bogus:legal" });
+    expect(s.legality).toEqual(["standard:banned", "pioneer:not_legal"]);
+    expect(toQueryString(s)).toBe("q=bolt&legality=standard%3Abanned%2Cpioneer%3Anot_legal");
+    expect(parseSearchParams(Object.fromEntries(new URLSearchParams(toQueryString(s)))).legality).toEqual(s.legality);
+    expect(stickyFilters(s)).toContain("legality=standard%3Abanned%2Cpioneer%3Anot_legal");
+    expect(clearFilters(s).legality).toEqual([]);
+    expect(activeFilterCount(s)).toBe(2);
+  });
+
+  it("toggles one value, resets page and reports refinements", () => {
+    const base = { ...parseSearchParams({ q: "bolt" }), page: 3 };
+    const added = toggleLegality(base, "modern:restricted");
+    expect(added.legality).toEqual(["modern:restricted"]);
+    expect(added.page).toBe(1);
+    expect(describeRefinement(base, added)).toEqual({ kind: "facet-add", key: "legality", value: "modern:restricted" });
+    expect(describeRefinement(added, toggleLegality(added, "modern:restricted"))).toEqual({
+      kind: "facet-remove", key: "legality", value: "modern:restricted",
+    });
   });
 });

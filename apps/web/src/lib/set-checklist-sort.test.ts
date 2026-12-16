@@ -3,7 +3,7 @@ import type { SetCard } from "./set-catalog.js";
 import { orderChecklist, type ChecklistSort, type SortDirection } from "./set-checklist-sort.js";
 
 function card(collectorNumber: string, name: string, rarity: string, colours: string[], typeLine: string, flavorName: string | null = null): SetCard {
-  return { collectorNumber, name, flavorName, rarity, colours, typeLine, imageUri: null };
+  return { cardId: collectorNumber, collectorNumber, name, flavorName, rarity, colours, typeLine, imageUri: null, legalities: {}, highlanderPoints: null };
 }
 
 const cards = [

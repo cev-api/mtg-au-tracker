@@ -3,10 +3,10 @@ import type { SetCard } from "./set-catalog.js";
 import { coveragePercent, filterCatalogue, summarizeSetMarket } from "./set-catalogue-view.js";
 
 const cards: SetCard[] = [
-  { collectorNumber: "6", name: "Captain Benjamin Sisko", flavorName: "Benjamin Sisko, Emissary", rarity: "rare", colours: ["W"], typeLine: "Creature", imageUri: null },
-  { collectorNumber: "60", name: "Télescope", flavorName: null, rarity: "rare", colours: [], typeLine: "Artifact", imageUri: null },
-  { collectorNumber: "106a", name: "Defiant", flavorName: null, rarity: "common", colours: [], typeLine: "Artifact", imageUri: null },
-  { collectorNumber: "30", name: "Unavailable", flavorName: null, rarity: "mythic", colours: [], typeLine: "Artifact", imageUri: null },
+  { cardId: "sisko", collectorNumber: "6", name: "Captain Benjamin Sisko", flavorName: "Benjamin Sisko, Emissary", rarity: "rare", colours: ["W"], typeLine: "Creature", imageUri: null, legalities: {}, highlanderPoints: null },
+  { cardId: "telescope", collectorNumber: "60", name: "Télescope", flavorName: null, rarity: "rare", colours: [], typeLine: "Artifact", imageUri: null, legalities: {}, highlanderPoints: null },
+  { cardId: "defiant", collectorNumber: "106a", name: "Defiant", flavorName: null, rarity: "common", colours: [], typeLine: "Artifact", imageUri: null, legalities: {}, highlanderPoints: null },
+  { cardId: "unavailable", collectorNumber: "30", name: "Unavailable", flavorName: null, rarity: "mythic", colours: [], typeLine: "Artifact", imageUri: null, legalities: {}, highlanderPoints: null },
 ];
 
 describe("set catalogue search and market overview", () => {

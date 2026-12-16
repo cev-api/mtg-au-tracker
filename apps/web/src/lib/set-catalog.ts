@@ -3,6 +3,7 @@ import { CACHE_REVALIDATE_HOUR, CACHE_STALE_WHILE_REVALIDATE_DAY, SCRYFALL_USER_
 import { sql } from "./db/client";
 import { freshListing } from "./db/freshness.js";
 import { cardHref, logger } from "./utils";
+import type { HighlanderPoints } from "./legality";
 
 export type CatalogSet = {
   code: string;
@@ -15,6 +16,8 @@ export type CatalogSet = {
 };
 
 export type SetCard = {
+  /** Scryfall oracle id (cards.id), used to attach the 7PH points snapshot. */
+  cardId: string | null;
   collectorNumber: string;
   name: string;
   /** The name printed on this entry, when it is a reskin (Scryfall's `flavor_name`). */
@@ -24,6 +27,8 @@ export type SetCard = {
   manaCost?: string | null;
   typeLine: string;
   imageUri: string | null;
+  legalities: Record<string, string>;
+  highlanderPoints: HighlanderPoints | null;
 };
 
 export type SetStoreCoverage = { id: string; name: string; inStock: number };
@@ -40,9 +45,12 @@ export const getSetCatalog = unstable_cache(async (): Promise<CatalogSet[]> => {
 
 type ScryfallChecklistPage = {
   data: {
+    id: string;
+    oracle_id?: string;
     collector_number: string;
     name: string;
     flavor_name?: string;
+    legalities?: Record<string, string>;
     rarity: string;
     colors?: string[];
     mana_cost?: string;
@@ -87,6 +95,7 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
     received += result.data.length;
     for (const card of result.data) {
       cards.set(card.collector_number, {
+        cardId: card.oracle_id ?? null,
         collectorNumber: card.collector_number,
         name: card.name,
         flavorName: card.flavor_name ?? null,
@@ -95,6 +104,8 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
         manaCost: card.mana_cost || card.card_faces?.[0]?.mana_cost || null,
         typeLine: card.type_line,
         imageUri: card.image_uris?.normal ?? card.card_faces?.[0]?.image_uris?.normal ?? null,
+        legalities: card.legalities ?? {},
+        highlanderPoints: null,
       });
     }
     if (!result.has_more) {
@@ -103,24 +114,39 @@ const getScryfallChecklist = unstable_cache(async (code: string): Promise<SetCar
     }
   }
   throw new Error("Scryfall checklist exceeded the page limit");
-}, ["scryfall-set-checklist-names-mana"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
+}, ["scryfall-set-checklist-legality"], { revalidate: CACHE_STALE_WHILE_REVALIDATE_DAY });
+
+/** Attach the current 7PH points entry (if any) for each card's oracle id. */
+async function attachHighlanderPoints(cards: SetCard[]): Promise<SetCard[]> {
+  const ids = [...new Set(cards.flatMap((card) => card.cardId ? [card.cardId] : []))];
+  if (ids.length === 0) return cards;
+  const rows = await sql<{ id: string; points: HighlanderPoints | null }[]>`
+    SELECT ids.id, h.points -> ids.id AS points
+    FROM unnest(${ids}::text[]) AS ids(id)
+    LEFT JOIN australian_highlander_snapshot h ON h.id = 1
+  `;
+  const points = new Map(rows.map((row) => [row.id, row.points]));
+  return cards.map((card) => ({ ...card, highlanderPoints: card.cardId ? points.get(card.cardId) ?? null : null }));
+}
 
 export async function getSetChecklist(set: CatalogSet) {
   if (set.cardCount === 0) return { cards: [], verified: true };
   try {
-    return { cards: await getScryfallChecklist(set.code), verified: true };
+    return { cards: await attachHighlanderPoints(await getScryfallChecklist(set.code)), verified: true };
   } catch (error) {
     logger.warn({ set: set.code, err: error }, "Set checklist unavailable from Scryfall");
     const cards = await sql<SetCard[]>`
       SELECT DISTINCT ON (p.collector_number) p.collector_number AS "collectorNumber",
-        c.name, p.flavor_name AS "flavorName", p.rarity, c.colors AS colours, c.mana_cost AS "manaCost", c.type_line AS "typeLine", p.image_uri AS "imageUri"
+        c.id AS "cardId", c.name, p.flavor_name AS "flavorName", p.rarity, c.colors AS colours,
+        c.mana_cost AS "manaCost", c.type_line AS "typeLine", p.image_uri AS "imageUri", c.legalities
       FROM printings p JOIN cards c ON c.id = p.card_id
       WHERE p.set_code = ${set.code}
       ORDER BY p.collector_number, (p.language = 'en') DESC, p.id
     `;
+    const withPoints = await attachHighlanderPoints(cards);
     const collator = new Intl.Collator("en", { numeric: true });
-    cards.sort((a, b) => collator.compare(a.collectorNumber, b.collectorNumber));
-    return { cards, verified: false };
+    withPoints.sort((a, b) => collator.compare(a.collectorNumber, b.collectorNumber));
+    return { cards: withPoints, verified: false };
   }
 }
 

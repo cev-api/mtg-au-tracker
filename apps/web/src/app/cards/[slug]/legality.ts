@@ -1,4 +1,6 @@
-export type HighlanderPoints = { points: number; companionOnly: boolean };
+import type { HighlanderPoints } from "@/lib/legality";
+
+export type { HighlanderPoints };
 
 export function highlanderLabel(vintage: string | undefined, points: HighlanderPoints | null, updatedAt: string | null): string {
   if (!updatedAt || !vintage) return "Unavailable";

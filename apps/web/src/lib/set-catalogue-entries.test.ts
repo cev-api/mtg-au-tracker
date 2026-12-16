@@ -4,8 +4,8 @@ import { expandCatalogueFinishes } from "./set-catalogue-entries.js";
 import { orderChecklist } from "./set-checklist-sort.js";
 import { summarizeSetMarket } from "./set-catalogue-view.js";
 
-const deepSpace: SetCard = { collectorNumber: "479", name: "Deep Space 9", flavorName: null,
-  rarity: "mythic", colours: [], typeLine: "Artifact", imageUri: null };
+const deepSpace: SetCard = { cardId: "deep-space", collectorNumber: "479", name: "Deep Space 9", flavorName: null,
+  rarity: "mythic", colours: [], typeLine: "Artifact", imageUri: null, legalities: {}, highlanderPoints: null };
 const other: SetCard = { ...deepSpace, collectorNumber: "509", name: "Death Is Irrelevant" };
 
 describe("catalogue finish entries", () => {

@@ -84,7 +84,7 @@ function Results({ result, rendered, filtersHidden }: { result: SearchV2Result; 
               «
             </button>
           </div>
-          <FilterSidebar facets={result.facets} />
+          <FilterSidebar facets={result.facets} legality={result.legality} />
         </aside>
       ) : (
         <button
@@ -97,7 +97,7 @@ function Results({ result, rendered, filtersHidden }: { result: SearchV2Result; 
         </button>
       )}
       <FilterDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} total={total} pending={pending}>
-        <FilterSidebar facets={result.facets} framed={false} />
+        <FilterSidebar facets={result.facets} legality={result.legality} framed={false} />
       </FilterDrawer>
 
       <div className="min-w-0 flex-1">

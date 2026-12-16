@@ -17,6 +17,9 @@ import { coveragePercent, DEFAULT_GALLERY_DENSITY, filterCatalogue, GALLERY_DENS
 import { catalogueEntryKey, expandCatalogueFinishes } from "@/lib/set-catalogue-entries";
 import { variantBadgeWithFoil, VARIANT_LABELS } from "@/lib/variant-utils";
 import { CHECKLIST_SORTS, orderChecklist, type ChecklistSort, type SortDirection } from "@/lib/set-checklist-sort";
+import { LEGALITY_FORMATS, filterCardsByLegality, legalityOptionCounts, parseLegalityFilter } from "@/lib/legality";
+import type { LegalityChoiceGroup } from "@/app/LegalityFilter";
+import { SetLegalityMenu } from "./SetLegalityMenu";
 import { cardHref, fmtAUD, plural } from "@/lib/utils";
 import { cardNames } from "@/lib/card-names";
 import { ChecklistCardName } from "./ChecklistCardName";
@@ -54,7 +57,7 @@ type Route = { params: Promise<{ code: string }> };
 type CatalogueView = "list" | "gallery";
 type CatalogueParams = {
   store?: string; full?: boolean; to?: number; by?: ChecklistSort; order?: SortDirection;
-  mode?: CatalogueView; search?: string; size?: GalleryDensity["value"];
+  mode?: CatalogueView; search?: string; size?: GalleryDensity["value"]; legality?: string;
 };
 
 function CatalogueViewToggle({ view, listHref, galleryHref }: { view: CatalogueView; listHref: string; galleryHref: string }) {
@@ -87,7 +90,7 @@ export default async function SetPage({
   searchParams,
 }: Route & { searchParams: Promise<{
   store?: string; coverage?: string; page?: string; sort?: string; direction?: string;
-  view?: string; q?: string; density?: string;
+  view?: string; q?: string; density?: string; legality?: string;
 }> }) {
   const [{ code }, query] = await Promise.all([params, searchParams]);
   const set = (await getSetCatalog()).find((entry) => entry.code === code.toLowerCase());
@@ -97,7 +100,11 @@ export default async function SetPage({
   const { cards, verified } = await getSetChecklist(set);
   const total = cards.length;
   const search = typeof query.q === "string" ? query.q.trim().slice(0, 120) : "";
-  const matches = filterCatalogue(cards, search);
+  const selectedLegality = parseLegalityFilter(typeof query.legality === "string" ? query.legality : undefined);
+  const legalityParam = selectedLegality.join(",");
+  const searched = filterCatalogue(cards, search);
+  const matches = filterCardsByLegality(searched, selectedLegality);
+  const legalityCounts = legalityOptionCounts(searched);
   const sort = CHECKLIST_SORTS.find((option) => option.key === query.sort) ?? CHECKLIST_SORTS[0];
   const direction = query.direction === "desc" ? "desc" : "asc";
   const reverse = direction === "asc" ? "desc" : "asc";
@@ -152,7 +159,7 @@ export default async function SetPage({
 
   function catalogueParams({
     store = selectedStore?.id, full = fullOnly, to = 1, by = sort.key, order = direction, mode = view,
-    search: text = search, size = density.value,
+    search: text = search, size = density.value, legality: legalityText = legalityParam,
   }: CatalogueParams = {}) {
     const next = new URLSearchParams();
     next.set("prefs", "1");
@@ -163,6 +170,7 @@ export default async function SetPage({
     if (mode === "gallery") next.set("view", mode);
     if (size !== DEFAULT_GALLERY_DENSITY.value) next.set("density", size);
     if (text) next.set("q", text);
+    if (legalityText) next.set("legality", legalityText);
     if (to > 1) next.set("page", String(to));
     return next;
   }
@@ -185,6 +193,22 @@ export default async function SetPage({
   }
 
   const scryfallSet = `https://scryfall.com/sets/${set.code}`;
+  const legalityGroups: LegalityChoiceGroup[] = LEGALITY_FORMATS.map((format) => ({
+    id: format.id,
+    label: format.label,
+    choices: format.statuses.map((status) => {
+      const value = `${format.id}:${status.value}`;
+      const selected = selectedLegality.includes(value);
+      const next = selected ? selectedLegality.filter((item) => item !== value) : [...selectedLegality, value];
+      return {
+        value,
+        label: status.label,
+        count: legalityCounts[value] ?? 0,
+        selected,
+        href: `${href({ legality: next.join(","), to: 1 })}#set-cards`,
+      };
+    }),
+  }));
 
   return (
     <div className="space-y-7">
@@ -268,6 +292,7 @@ export default async function SetPage({
               params={[...catalogueParams({ search: "" })]}
               clearHref={`${href({ search: "" })}#set-cards`} buttonClassName={toolbarControl} />
             <div className="flex flex-wrap items-center justify-end gap-2">
+              <SetLegalityMenu groups={legalityGroups} activeCount={selectedLegality.length} />
               <CatalogueMenu label={`Sort: ${sort.label}`} ariaLabel={`Sort catalogue: ${sort.label}`} options={CHECKLIST_SORTS.map((option) => ({
                 label: option.label,
                 selected: option.key === sort.key,
@@ -294,7 +319,7 @@ export default async function SetPage({
           </div>
         )}
         <p className="text-xs text-cream-dim">Finishes are listed separately. Store coverage counts each collector number once.</p>
-        {search && <p className="text-xs text-cream-dim">{plural(catalogueCards.length, "matching printing")}</p>}
+        {(search || selectedLegality.length > 0) && <p className="text-xs text-cream-dim">{plural(catalogueCards.length, "matching printing")}</p>}
         {entries.length ? (
           <>
             {view === "gallery" ? (
@@ -374,7 +399,7 @@ export default async function SetPage({
               </nav>
             )}
           </>
-        ) : <p className="text-sm text-cream-dim">{search ? "No cards match your search." : "No catalogue entries available."}</p>}
+        ) : <p className="text-sm text-cream-dim">{search || selectedLegality.length > 0 ? "No cards match your filters." : "No catalogue entries available."}</p>}
       </section>
     </div>
   );

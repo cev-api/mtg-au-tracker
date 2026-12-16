@@ -9,6 +9,7 @@
  */
 
 import type { SearchRefinement } from "../analytics.js";
+import { parseLegalityFilter } from "../legality.js";
 
 const SEARCH_VIEWS = ["card", "printing", "listings"] as const;
 export type SearchView = (typeof SEARCH_VIEWS)[number];
@@ -34,6 +35,8 @@ export type SearchState = {
   /** 1-based. */
   page: number;
   filters: SearchFilters;
+  /** Validated `${format}:${status}` values, e.g. `standard:banned`, `highlander:3`. */
+  legality: string[];
   price: PriceRange;
 };
 
@@ -83,7 +86,7 @@ export const LAST_QUERY_COOKIE = "search_last_q";
  * searched, so carried into a different name it would mostly empty the results.
  */
 const STICKY_KEYS: FacetKey[] = ["store", "location", "condition", "finish", "treatment"];
-const FILTER_PARAMS = [...FACET_KEYS, "min", "max", "stock"];
+const FILTER_PARAMS = [...FACET_KEYS, "legality", "min", "max", "stock"];
 
 type RawParams = Record<string, string | string[] | undefined>;
 
@@ -133,6 +136,7 @@ export function parseSearchParams(params: RawParams, fallbackView?: string, fall
     sort: oneOf(SEARCH_SORTS, first(params.sort)) ?? DEFAULT_SORT,
     page: Number.isFinite(page) && page > 0 ? page : 1,
     filters,
+    legality: parseLegalityFilter(first(params.legality)),
     price: { min, max },
   };
 }
@@ -142,6 +146,7 @@ export function parseSearchParams(params: RawParams, fallbackView?: string, fall
 function appendFilters(params: URLSearchParams, state: SearchState, keys: readonly FacetKey[]): void {
   if (state.stock && state.stock !== "in") params.set("stock", state.stock);
   for (const key of keys) if (state.filters[key].length) params.set(key, state.filters[key].join(","));
+  if (state.legality.length) params.set("legality", state.legality.join(","));
   if (state.price.min !== null) params.set("min", String(state.price.min));
   if (state.price.max !== null) params.set("max", String(state.price.max));
 }
@@ -166,13 +171,24 @@ export function toggleFilter(state: SearchState, key: FacetKey, value: string): 
   return { ...state, page: 1, filters: { ...state.filters, [key]: next } };
 }
 
+/** Toggle one validated legality value, resetting pagination like every other filter. */
+export function toggleLegality(state: SearchState, value: string): SearchState {
+  const next = state.legality.includes(value)
+    ? state.legality.filter((v) => v !== value)
+    : [...state.legality, value];
+  return { ...state, page: 1, legality: parseLegalityFilter(next) };
+}
+
 /**
  * Ticked facet values plus a price range — the Filters badge count. Price counts even in
  * card view, where it isn't applied: it's still remembered and carried to the next
  * search, so Clear has to stay reachable.
  */
 export function activeFilterCount(state: SearchState): number {
-  return (state.stock && state.stock !== "in" ? 1 : 0) + FACET_KEYS.reduce((n, key) => n + state.filters[key].length, 0) + (hasPrice(state) ? 1 : 0);
+  return (state.stock && state.stock !== "in" ? 1 : 0)
+    + FACET_KEYS.reduce((n, key) => n + state.filters[key].length, 0)
+    + state.legality.length
+    + (hasPrice(state) ? 1 : 0);
 }
 
 /** The carry-over part of the state, for FILTERS_COOKIE. Already cookie-safe: URLSearchParams escapes `,` `;` and spaces. */
@@ -185,7 +201,7 @@ export function stickyFilters(state: SearchState): string {
 export function clearFilters(state: SearchState): SearchState {
   const filters = {} as SearchFilters;
   for (const key of FACET_KEYS) filters[key] = [];
-  return { ...state, stock: "in", page: 1, filters, price: { min: null, max: null } };
+  return { ...state, stock: "in", page: 1, filters, legality: [], price: { min: null, max: null } };
 }
 
 export function setPrice(state: SearchState, price: PriceRange): SearchState {
@@ -212,6 +228,12 @@ export function describeRefinement(prev: SearchState, next: SearchState): Search
     for (const value of prev.filters[key]) {
       if (!next.filters[key].includes(value)) changes.push({ kind: "facet-remove", key, value });
     }
+  }
+  for (const value of next.legality) {
+    if (!prev.legality.includes(value)) changes.push({ kind: "facet-add", key: "legality", value });
+  }
+  for (const value of prev.legality) {
+    if (!next.legality.includes(value)) changes.push({ kind: "facet-remove", key: "legality", value });
   }
 
   if (changes.length === 1 && !priceChanged) return changes[0];

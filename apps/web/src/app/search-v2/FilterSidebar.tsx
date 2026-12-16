@@ -8,9 +8,11 @@ import { useState } from "react";
 import { OptionItem, pillClass } from "@/app/Dropdown";
 import {
   activeFilterCount, clearFilters, facetValueLabel, parsePrice, priceFilterApplies, setPrice, toggleFilter,
-  FACET_TITLES, type FacetKey,
+  toggleLegality, FACET_TITLES, type FacetKey,
 } from "@/lib/search-v2/params";
 import type { FacetCount, Facets } from "@/lib/search-v2/types";
+import { LEGALITY_FORMATS, legalityValueLabel } from "@/lib/legality";
+import { LegalityFormatChooser, type LegalityChoiceGroup } from "@/app/LegalityFilter";
 import { useSearchNav } from "./SearchNav";
 import { FILTER_CLEAR_CLASS, FilterGroup, selectionSummary } from "@/app/FilterGroup";
 
@@ -182,6 +184,38 @@ function FacetGroup({ facetKey, options, folded }: { facetKey: FacetKey; options
   );
 }
 
+function LegalityGroup({ counts, folded }: { counts: FacetCount[]; folded: boolean }) {
+  const { state, navigate } = useSearchNav();
+  const countByValue = new Map(counts.map((entry) => [entry.value, entry.count]));
+  const groups: LegalityChoiceGroup[] = LEGALITY_FORMATS.map((format) => ({
+    id: format.id,
+    label: format.label,
+    choices: format.statuses.map((status) => {
+      const value = `${format.id}:${status.value}`;
+      return {
+        value,
+        label: status.label,
+        count: countByValue.get(value) ?? 0,
+        selected: state.legality.includes(value),
+      };
+    }),
+  }));
+  return (
+    <FilterGroup
+      title="Legality"
+      active={state.legality.length}
+      summary={folded ? selectionSummary(state.legality.map(legalityValueLabel)) : undefined}
+      defaultOpen={!folded}
+      openIfActive={!folded}
+    >
+      <LegalityFormatChooser
+        groups={groups}
+        onToggle={(value) => navigate(toggleLegality(state, value))}
+      />
+    </FilterGroup>
+  );
+}
+
 /**
  * Filter groups with counts. Each group's counts apply every active filter except
  * its own (see searchListings()), so ticking a second store shows what it adds
@@ -190,7 +224,11 @@ function FacetGroup({ facetKey, options, folded }: { facetKey: FacetKey; options
  * Framed like the card page's price list. `framed={false}` inside the mobile
  * drawer, which is already the frame.
  */
-export function FilterSidebar({ facets, framed = true }: { facets: Facets; framed?: boolean }) {
+export function FilterSidebar({ facets, legality, framed = true }: {
+  facets: Facets;
+  legality: FacetCount[];
+  framed?: boolean;
+}) {
   const { state, navigate } = useSearchNav();
   return (
     <div className={`flex flex-col divide-y divide-subtle/60 ${framed ? "rounded-lg border border-subtle bg-surface overflow-hidden" : ""}`}>
@@ -203,6 +241,7 @@ export function FilterSidebar({ facets, framed = true }: { facets: Facets; frame
         </select>
       </div>
       {GROUP_ORDER.map((key) => <FacetGroup key={key} facetKey={key} options={facets[key]} folded={!framed} />)}
+      <LegalityGroup counts={legality} folded={!framed} />
       {state.view !== "card" && <PriceGroup key={`${state.price.min}:${state.price.max}`} folded={!framed} />}
     </div>
   );
