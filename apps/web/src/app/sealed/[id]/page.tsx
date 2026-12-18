@@ -43,7 +43,8 @@ function checkedAt(value: Date | string): string {
 }
 export default async function SealedProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ sort?: string }> }) {
   const { id } = await params;
-  const { sort = "lowest" } = await searchParams;
+  const { sort: rawSort = "lowest" } = await searchParams;
+  const sort = rawSort === "highest" ? "highest" : "lowest";
   const [product] = await sql`SELECT * FROM sealed_products WHERE id = ${id}`;
   if (!product) notFound();
   type RelatedRow = {
@@ -101,7 +102,7 @@ export default async function SealedProductPage({ params, searchParams }: { para
     ...(setName ? { setName } : {}),
     ...(category ? { category } : {}),
     ...(subtype ? { subtype } : {}),
-  }} /><a href="/sealed" className="inline-block text-accent">← Sealed products</a>
+  }} /><a href="/sealed" className="inline-flex w-fit items-center text-sm text-accent transition-colors hover:text-accent-light">← Sealed products</a>
     <div className="flex flex-col gap-6 rounded-xl border border-subtle bg-surface/40 p-4 sm:flex-row sm:items-start sm:p-5">
       {image && <SealedImage src={image} alt={product.name} />}
       <div className="min-w-0 flex-1 space-y-3">
@@ -117,7 +118,51 @@ export default async function SealedProductPage({ params, searchParams }: { para
         {contents.length > 0 && <section><h2 className="font-semibold">Product contents</h2><ul className="list-disc pl-5 text-sm text-cream-dim">{contents.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul></section>}
       </div>
     </div>
-    <div className="flex justify-between items-center gap-2"><h2 className="text-xl font-semibold">Retailer offers</h2><form><label className="text-sm">Sort by <select name="sort" defaultValue={sort} className="bg-muted p-2 rounded"><option value="lowest">Lowest price</option><option value="highest">Highest price</option></select></label> <button className="bg-muted p-2 rounded">Apply</button></form></div>{offers.length === 0 && <p>No matched retailer offers yet.</p>}<div>{offers.map((o) => <div className="flex flex-wrap items-center gap-3 py-3 border-b border-subtle" key={`${o.store_id}:${o.source_key}`}><StoreIcon storeId={o.store_id} name={o.store_name} /><div className="min-w-0 flex-1"><p>{o.seller_name ? <>{<RetailerName label={retailerLabel(o.seller_name, o.store_id, o.seller_id)} />} · {o.store_name}</> : <RetailerName label={retailerLabel(o.store_name, o.store_id)} />}</p><p className="text-sm text-cream-dim" title={`Checked ${checkedAt(o.observed_at)}`}><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ${isFresh(o) && o.in_stock === true ? "bg-green-900/50 text-green-400" : isFresh(o) && o.in_stock === false ? "bg-red-900/50 text-red-400" : "bg-muted text-cream-dim"}`}><span aria-hidden="true">●</span>{!isFresh(o) ? "Availability unconfirmed" : o.in_stock === true ? "In stock" : o.in_stock === false ? "Out of stock" : "Availability unknown"}</span>{o.preorder ? " · Preorder" : ""} · {shippingLabel(o)}</p></div>{o.original_price_aud != null && Number(o.original_price_aud) > Number(o.price_aud) && <del className="text-sm text-cream-dim">${Number(o.original_price_aud).toFixed(2)}</del>}<strong>${Number(o.price_aud).toFixed(2)}{Number(product.booster_count) > 1 ? ` · $${(Number(o.price_aud) / product.booster_count).toFixed(2)} / pack` : ""}</strong>{o.url && <SealedStoreLink className="text-accent" href={o.url} storeId={String(o.store_id)} product={String(product.name)} productId={String(product.id)} price={Number(o.price_aud)} />}</div>)}</div>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold">Retailer offers</h2>
+        <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-muted p-0.5" role="group" aria-label="Sort offers">
+          {[{ value: "lowest", label: "Lowest price" }, { value: "highest", label: "Highest price" }].map((option) => (
+            <a
+              key={option.value}
+              href={option.value === "highest" ? `/sealed/${encodeURIComponent(id)}?sort=highest` : `/sealed/${encodeURIComponent(id)}`}
+              aria-current={sort === option.value ? "true" : undefined}
+              className={`rounded px-2.5 py-1.5 text-xs transition-colors ${sort === option.value ? "bg-surface text-cream shadow-sm" : "text-cream-dim/70 hover:text-cream-dim"}`}
+            >
+              {option.label}
+            </a>
+          ))}
+        </div>
+      </div>
+      {offers.length === 0 && <p className="text-cream-dim">No matched retailer offers yet.</p>}
+      <div>
+        {offers.map((o) => (
+          <div className="flex items-start gap-3 border-b border-subtle py-3.5" key={`${o.store_id}:${o.source_key}`}>
+            <span className="mt-0.5 shrink-0"><StoreIcon storeId={o.store_id} name={o.store_name} /></span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <p className="min-w-0 break-words text-cream">
+                  {o.seller_name ? <>{<RetailerName label={retailerLabel(o.seller_name, o.store_id, o.seller_id)} />} · {o.store_name}</> : <RetailerName label={retailerLabel(o.store_name, o.store_id)} />}
+                </p>
+                <div className="flex shrink-0 items-baseline gap-2">
+                  {o.original_price_aud != null && Number(o.original_price_aud) > Number(o.price_aud) && <del className="text-sm text-cream-dim">${Number(o.original_price_aud).toFixed(2)}</del>}
+                  <strong className="tabular-nums">${Number(o.price_aud).toFixed(2)}{Number(product.booster_count) > 1 ? ` · $${(Number(o.price_aud) / product.booster_count).toFixed(2)} / pack` : ""}</strong>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                <p className="text-sm text-cream-dim" title={`Checked ${checkedAt(o.observed_at)}`}>
+                  <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 font-medium ${isFresh(o) && o.in_stock === true ? "bg-green-900/50 text-green-400" : isFresh(o) && o.in_stock === false ? "bg-red-900/50 text-red-400" : "bg-muted text-cream-dim"}`}>
+                    <span aria-hidden="true">●</span>{!isFresh(o) ? "Availability unconfirmed" : o.in_stock === true ? "In stock" : o.in_stock === false ? "Out of stock" : "Availability unknown"}
+                  </span>
+                  {o.preorder ? " · Preorder" : ""} · {shippingLabel(o)}
+                </p>
+                {o.url && <SealedStoreLink className="shrink-0 text-sm text-accent transition-colors hover:text-accent-light" href={o.url} storeId={String(o.store_id)} product={String(product.name)} productId={String(product.id)} price={Number(o.price_aud)} />}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
     {related.length > 0 && <section className="space-y-3"><h2 className="text-xl font-semibold">More sealed products from {setName ?? "this set"}</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{related.map((item) => <SealedProductTile key={item.id} product={item as Parameters<typeof SealedProductTile>[0]["product"]} />)}</div><a href={`/sealed?set=${encodeURIComponent(product.set_code)}`} className="inline-block text-sm text-accent hover:underline">View all products from this set →</a></section>}
   </div>;
 }

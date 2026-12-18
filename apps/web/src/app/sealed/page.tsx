@@ -1,24 +1,30 @@
 import sql from "@/lib/db/client";
+import { cookies } from "next/headers";
 import { freshSealedListing } from "@/lib/db/freshness";
 import { marketplaceSellers, retailerLabel } from "@/lib/retailer-location";
 import locations from "@/lib/retailer-locations.json";
 import { sealedLabel } from "./labels";
 import { SealedProductTile } from "./SealedProductTile";
 import { SealedSearchTracker } from "./SealedTracker";
+import { SealedBrowser, SealedGrid, SealedPagination } from "./SealedBrowser";
+import {
+  SEALED_SIDEBAR_COOKIE, hasSealedQuery, parseSealedParams, sealedEditionPattern, sealedLanguagePattern,
+  type SealedOptions,
+} from "./params";
+
 export const dynamic = "force-dynamic";
-type Search = { q?: string; category?: string; subtype?: string; set?: string; store?: string; state?: string; available?: string; preorder?: string; language?: string; edition?: string; min?: string; max?: string; sort?: string; page?: string };
-export default async function SealedPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const params = await searchParams;
-  const { q = "", category = "", subtype = "", set = "", store = "", state = "", available = "1", preorder = "include", language = "", edition = "", min = "", max = "", sort = "price" } = params;
-  const states = ["ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"];
-  const selectedState = states.includes(state) ? state : "";
-  const stateStores = locations.filter((location) => location.state === selectedState).map((location) => location.id);
+
+export default async function SealedPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const state = parseSealedParams(await searchParams);
+  const { q, filters, available, preorder, min: minimum, max: maximum, sort, page: pageNumber } = state;
+  const { set, category, subtype, store, state: selectedStates, language, edition } = filters;
+
+  const hasStateFilter = selectedStates.length > 0;
+  const stateStores = locations.filter((location) => location.state !== null && selectedStates.includes(location.state)).map((location) => location.id);
   const stateSellers = Object.entries(marketplaceSellers).filter(([, id]) => stateStores.includes(id)).map(([id]) => id);
-  const pageNumber = Math.min(1000, Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1));
-  const languagePattern = ["English", "Japanese", "French", "German", "Spanish", "Italian", "Portuguese", "Korean", "Chinese"].includes(language) ? `(^|[^[:alpha:]])${language}([^[:alpha:]]|$)` : "";
-  const editionPattern = edition === "collectors" ? "collector.?s? edition" : edition === "gift" ? "gift bundle" : "";
-  const minimum = min.trim() && Number.isFinite(Number(min)) && Number(min) >= 0 ? Number(min) : null;
-  const maximum = max.trim() && Number.isFinite(Number(max)) && Number(max) >= 0 ? Number(max) : null;
+  const languagePattern = sealedLanguagePattern(language);
+  const editionPattern = sealedEditionPattern(edition);
+
   const rows = await sql`WITH scoped AS MATERIALIZED (
     SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.release_date, p.booster_count,
       l.product_id AS listing_product_id, l.price_aud, l.in_stock, l.image_url, l.preorder,
@@ -26,12 +32,12 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
       (${freshSealedListing("l")}) AS fresh
     FROM sealed_products p
     LEFT JOIN sealed_listings l ON l.product_id = p.id
-      AND (${store} = '' OR l.store_id = ${store} OR EXISTS (SELECT 1 FROM marketplace_sellers m WHERE m.marketplace_store_id = l.store_id AND m.seller_id = l.seller_id AND m.linked_store_id = ${store}))
+      AND (cardinality(${store}::text[]) = 0 OR l.store_id = ANY(${store}::text[]) OR EXISTS (SELECT 1 FROM marketplace_sellers m WHERE m.marketplace_store_id = l.store_id AND m.seller_id = l.seller_id AND m.linked_store_id = ANY(${store}::text[])))
       AND (${preorder} <> 'exclude' OR l.preorder IS NOT TRUE)
-      AND (${selectedState} = '' OR (l.store_id NOT IN ('game_locker', 'ebay_au') AND l.store_id = ANY(${stateStores}::text[])) OR (l.store_id = 'game_locker' AND l.seller_id::text = ANY(${stateSellers}::text[])))
+      AND (NOT ${hasStateFilter} OR (l.store_id NOT IN ('game_locker', 'ebay_au') AND l.store_id = ANY(${stateStores}::text[])) OR (l.store_id = 'game_locker' AND l.seller_id::text = ANY(${stateSellers}::text[])))
     LEFT JOIN marketplace_sellers ms ON ms.marketplace_store_id = l.store_id AND ms.seller_id = l.seller_id
-    WHERE p.name ILIKE ${`%${q}%`} AND (${category} = '' OR p.category = ${category})
-      AND (${subtype} = '' OR p.subtype = ${subtype}) AND (${set} = '' OR p.set_code = ${set})
+    WHERE p.name ILIKE ${`%${q}%`} AND (cardinality(${category}::text[]) = 0 OR p.category = ANY(${category}::text[]))
+      AND (cardinality(${subtype}::text[]) = 0 OR p.subtype = ANY(${subtype}::text[])) AND (cardinality(${set}::text[]) = 0 OR p.set_code = ANY(${set}::text[]))
       AND (${languagePattern} = '' OR p.name ~* ${languagePattern}) AND (${editionPattern} = '' OR p.name ~* ${editionPattern})
   ), resolved AS MATERIALIZED (
     SELECT *, COALESCE(BOOL_OR(fresh) OVER (PARTITION BY id), false) AS has_fresh_row
@@ -50,7 +56,7 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
     (COUNT(listing_product_id) > 0 AND NOT COALESCE(BOOL_OR(fresh), false)) AS stale
   FROM usable
   GROUP BY id, name, set_name, set_code, category, subtype, release_date, booster_count
-  HAVING (${selectedState} = '' OR COUNT(listing_product_id) > 0)
+  HAVING (NOT ${hasStateFilter} OR COUNT(listing_product_id) > 0)
       AND (${available} <> '1' OR COUNT(*) FILTER (WHERE in_stock = true) > 0)
       AND (${minimum}::numeric IS NULL OR MIN(price_aud) FILTER (WHERE in_stock = true) >= ${minimum}::numeric)
       AND (${maximum}::numeric IS NULL OR MIN(price_aud) FILTER (WHERE in_stock = true) <= ${maximum}::numeric)
@@ -64,58 +70,76 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
   const pageRows = rows.slice(0, 100);
   const staleRows = pageRows.filter((row) => row.stale === true);
   const allStale = pageRows.length > 0 && staleRows.length === pageRows.length;
-  const linkToPage = (page: number) => { const values = new URLSearchParams(); for (const [key, value] of Object.entries({ q, category, subtype, set, store, state: selectedState, available, preorder, language, edition, min, max, sort })) if (value) values.set(key, value); values.set("page", String(page)); return `/sealed?${values.toString()}`; };
-  const [categories, subtypes, sets, stores] = await Promise.all([
+
+  const [categories, subtypes, sets, stores, jar] = await Promise.all([
     sql`SELECT DISTINCT category FROM sealed_products WHERE category IS NOT NULL ORDER BY category`,
     sql`SELECT DISTINCT subtype FROM sealed_products WHERE subtype IS NOT NULL ORDER BY subtype`,
     sql`SELECT DISTINCT set_code, set_name FROM sealed_products WHERE set_code IS NOT NULL ORDER BY set_name`,
     sql`SELECT DISTINCT s.id, s.name FROM stores s JOIN sealed_listings l ON l.store_id = s.id ORDER BY s.name`,
+    cookies(),
   ]);
-  const selectClass = "min-w-0 w-full h-10 rounded-lg border border-subtle bg-muted px-3 text-sm text-cream";
-  const selectedSetName = sets.find((x) => x.set_code === set)?.set_name ?? null;
-  const hasActiveFilters = Boolean(
-    q || set || category || subtype || store || selectedState || language || edition ||
-    minimum != null || maximum != null || pageNumber > 1 || available !== "1" ||
-    preorder !== "include" || sort !== "price",
-  );
+  const options: SealedOptions = {
+    sets: sets.map((row) => ({ code: String(row.set_code), name: String(row.set_name) })),
+    categories: categories.map((row) => {
+      const value = String(row.category);
+      return { value, label: sealedLabel(value) ?? value };
+    }),
+    subtypes: subtypes.map((row) => {
+      const value = String(row.subtype);
+      return { value, label: sealedLabel(value) ?? value };
+    }),
+    stores: stores.map((row) => {
+      const id = String(row.id);
+      const name = String(row.name);
+      return { id, name, label: retailerLabel(name, id) };
+    }),
+  };
+  const sidebarHidden = jar.get(SEALED_SIDEBAR_COOKIE)?.value === "hidden";
+
+  const active = hasSealedQuery(state);
+  const selectedSetNames = options.sets.filter((option) => set.includes(option.code)).map((option) => option.name);
   const searchPayload = {
     results: pageRows.length,
     ...(hasMore ? { hasMore: true } : {}),
     ...(q ? { query: q } : {}),
-    ...(set ? { set } : {}),
-    ...(selectedSetName ? { setName: selectedSetName } : {}),
-    ...(category ? { category } : {}),
-    ...(subtype ? { subtype } : {}),
-    ...(store ? { store } : {}),
-    ...(selectedState ? { state: selectedState } : {}),
-    ...(language ? { language } : {}),
-    ...(edition ? { edition } : {}),
-    ...(minimum != null ? { min: minimum } : {}),
-    ...(maximum != null ? { max: maximum } : {}),
+    ...(set.length ? { set: set.join(",") } : {}),
+    ...(selectedSetNames.length ? { setName: selectedSetNames.join(", ") } : {}),
+    ...(category.length ? { category: category.join(",") } : {}),
+    ...(subtype.length ? { subtype: subtype.join(",") } : {}),
+    ...(store.length ? { store: store.join(",") } : {}),
+    ...(selectedStates.length ? { state: selectedStates.join(",") } : {}),
+    ...(language.length ? { language: language.join(",") } : {}),
+    ...(edition.length ? { edition: edition.join(",") } : {}),
+    ...(minimum !== null ? { min: minimum } : {}),
+    ...(maximum !== null ? { max: maximum } : {}),
     ...(sort !== "price" ? { sort } : {}),
     ...(pageNumber > 1 ? { page: pageNumber } : {}),
   };
-  return <div className="space-y-5"><SealedSearchTracker active={hasActiveFilters} payload={searchPayload} />
-    <div className="flex justify-between items-center"><h1 className="text-2xl font-bold">Sealed products</h1><a href="/sealed/wishlist" className="text-accent">Sealed Want List</a></div>
-    <form className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" action="/sealed"><input className={selectClass} name="q" defaultValue={q} placeholder="Search products" aria-label="Search products"/>
-      <select className={selectClass} name="set" defaultValue={set}><option value="">All sets</option>{sets.map((x) => <option key={x.set_code} value={x.set_code}>{x.set_name}</option>)}</select>
-      <select className={selectClass} name="category" defaultValue={category}><option value="">All categories</option>{categories.map((c) => <option key={c.category} value={c.category}>{sealedLabel(c.category) ?? c.category}</option>)}</select>
-      <select className={selectClass} name="subtype" defaultValue={subtype}><option value="">All subtypes</option>{subtypes.map((x) => <option key={x.subtype} value={x.subtype}>{sealedLabel(x.subtype) ?? x.subtype}</option>)}</select>
-      <select className={selectClass} name="store" defaultValue={store}><option value="">All retailers</option>{stores.map((x) => <option key={x.id} value={x.id}>{retailerLabel(x.name, x.id)}</option>)}</select>
-      <select className={selectClass} name="state" defaultValue={selectedState} aria-label="Retailer state"><option value="">All states</option>{states.map((value) => <option key={value} value={value}>{value}</option>)}</select>
-      <select className={selectClass} name="language" defaultValue={language}><option value="">Any language (including unknown)</option>{["English", "Japanese", "French", "German", "Spanish", "Italian", "Portuguese", "Korean", "Chinese"].map((x) => <option key={x} value={x}>{x} explicitly named</option>)}</select>
-      <select className={selectClass} name="edition" defaultValue={edition}><option value="">All editions</option><option value="collectors">Collector&apos;s Edition</option><option value="gift">Gift Bundle</option></select>
-      <select className={selectClass} name="available" defaultValue={available}><option value="1">Available</option><option value="0">All products</option></select>
-      <select className={selectClass} name="preorder" defaultValue={preorder}><option value="include">Include preorders</option><option value="exclude">Exclude identified preorders</option></select>
-      <input className={selectClass} type="number" min="0" step="0.01" name="min" defaultValue={min} placeholder="Min price" aria-label="Minimum price"/><input className={selectClass} type="number" min="0" step="0.01" name="max" defaultValue={max} placeholder="Max price" aria-label="Maximum price"/>
-      <select className={selectClass} name="sort" defaultValue={sort}><option value="price">Lowest price</option><option value="highest">Highest price</option><option value="per_pack">Lowest price per booster</option><option value="name">Name</option><option value="release">Release date</option><option value="offers">Most retailers</option></select><button className="h-10 rounded-lg bg-cta px-4 text-sm font-semibold text-white hover:bg-price">Search</button></form>
-    {pageRows.length === 0 && <p>No products found.</p>}
-    {staleRows.length > 0 && (
-      <p role="status" className="rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">
-        {allStale ? "Sealed price feeds haven’t refreshed recently. Showing last-known prices — availability is unconfirmed." : "Some sealed prices are last known rather than freshly confirmed. Check availability with the retailer before buying."}
-      </p>
-    )}
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{pageRows.map((p) => <SealedProductTile key={p.id} product={p as Parameters<typeof SealedProductTile>[0]["product"]} />)}</div>
-    <nav className="flex gap-4 items-center" aria-label="Search pages">{pageNumber > 1 && <a className="text-accent" href={linkToPage(pageNumber - 1)}>← Previous</a>}<span>Page {pageNumber}</span>{hasMore && <a className="text-accent" href={linkToPage(pageNumber + 1)}>Next →</a>}</nav>
+
+  return <div className="space-y-5">
+    <SealedSearchTracker active={active} payload={searchPayload} />
+    <h1 className="text-2xl font-bold text-cream">Sealed products</h1>
+    <SealedBrowser state={state} options={options} count={pageRows.length} hasMore={hasMore} sidebarHidden={sidebarHidden}>
+      {staleRows.length > 0 && (
+        <p role="status" className="mb-4 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">
+          {allStale ? "Sealed price feeds haven’t refreshed recently. Showing last-known prices — availability is unconfirmed." : "Some sealed prices are last known rather than freshly confirmed. Check availability with the retailer before buying."}
+        </p>
+      )}
+      {pageRows.length === 0 ? (
+        <div className="rounded-lg border border-subtle bg-surface px-6 py-10 text-center">
+          <p className="text-cream">No sealed products found.</p>
+          {active && (
+            <p className="mt-1 text-sm text-cream-dim">
+              Try widening your search or <a href="/sealed" className="text-accent transition-colors hover:text-accent-light">start over</a>.
+            </p>
+          )}
+        </div>
+      ) : (
+        <SealedGrid>
+          {pageRows.map((p) => <SealedProductTile key={p.id} product={p as Parameters<typeof SealedProductTile>[0]["product"]} />)}
+        </SealedGrid>
+      )}
+      <SealedPagination page={pageNumber} hasMore={hasMore} />
+    </SealedBrowser>
   </div>;
 }

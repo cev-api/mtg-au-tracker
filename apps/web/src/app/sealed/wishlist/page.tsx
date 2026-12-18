@@ -1,2 +1,8 @@
-import { WishlistView } from "../Wishlist";
-export default function SealedWishlistPage() { return <div className="space-y-5"><a href="/sealed" className="text-accent">← Sealed products</a><h1 className="text-2xl font-bold">Sealed Want List</h1><WishlistView /></div>; }
+import { redirect } from "next/navigation";
+
+export const dynamic = "force-dynamic";
+
+/** Kept so old links land on the sealed section of the Want List. */
+export default function SealedWishlistPage() {
+  redirect("/want-list#sealed-want-list");
+}

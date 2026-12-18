@@ -19,6 +19,7 @@ import { PrefsBar, PrefsSheet, activePrefCount } from "./PrefsBar";
 import { StoreSection } from "./StoreSection";
 import { usePrintingNames } from "./usePrintingNames";
 import { CardPreviewProvider } from "@/app/CardPreview";
+import { WishlistView } from "@/app/sealed/Wishlist";
 import { useOptimiser } from "./useOptimiser";
 
 const UNAVAILABLE_REASON: Record<Unavailable["reason"], string> = {
@@ -349,6 +350,17 @@ export function WantListView({ stores, rates }: { stores: StoreSummary[]; rates:
         )}
 
         <ImportCards onImported={(summary) => { setImported(summary); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+
+        <section id="sealed-want-list" aria-labelledby="sealed-want-list-heading" className="mt-10 scroll-mt-4 border-t border-subtle pt-6">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+            <div>
+              <h2 id="sealed-want-list-heading" className="text-xl font-bold text-cream">Sealed Want List</h2>
+              <p className="mt-0.5 text-sm text-cream-dim">Sealed products you’re watching, priced from Australian retailers.</p>
+            </div>
+            <a href="/sealed" className="text-sm text-accent transition-colors hover:text-accent-light">Browse sealed products →</a>
+          </div>
+          <WishlistView />
+        </section>
       </div>
     </CardPreviewProvider>
   );

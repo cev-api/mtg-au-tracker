@@ -24,7 +24,7 @@ export function Dropdown({
   buttonClassName,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   ariaLabel?: string;
   active?: boolean;
   align?: "left" | "right";

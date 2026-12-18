@@ -52,7 +52,7 @@ export function FilterGroup({
           {title}
           {active > 0 && <span className="ml-1.5 text-xs text-accent-light">({active})</span>}
         </button>
-        {summary && <span className="shrink-0 truncate text-xs text-cream-dim">{summary}</span>}
+        {summary && <span className="max-w-[55%] shrink-0 truncate text-xs text-cream-dim">{summary}</span>}
         {info && <InfoTip text={info} label={`About ${title}`} />}
         <span aria-hidden className="w-4 shrink-0 text-center text-[9px] text-cream-dim/50">{open ? "▲" : "▼"}</span>
       </div>
