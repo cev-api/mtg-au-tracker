@@ -88,6 +88,7 @@ export function ListingTile({ tile, view, query, priority = false, children }: {
   const names = cardNames(tile.name, tile.flavor_name);
   const badges = [
     tile.in_stock === false && "Out of stock",
+    tile.fresh === false && "Stale price",
     tile.language && tile.language !== "en" && tile.language.toUpperCase(),
     tile.finish !== "nonfoil" && (tile.promo_types?.includes("surgefoil") ? "Surge Foil" : facetValueLabel("finish", tile.finish)),
     tile.treatment !== DEFAULT_TREATMENT && facetValueLabel("treatment", tile.treatment),
@@ -130,7 +131,7 @@ export function ListingTile({ tile, view, query, priority = false, children }: {
         {badges.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {badges.map((b) => (
-              <span key={b} className={`text-[10px] px-1.5 py-px rounded ${b === "Out of stock" ? "bg-red-950 text-red-200" : "bg-muted text-cream-dim"}`}>{b}</span>
+              <span key={b} className={`text-[10px] px-1.5 py-px rounded ${b === "Out of stock" ? "bg-red-950 text-red-200" : b === "Stale price" ? "bg-amber-900/40 text-amber-300" : "bg-muted text-cream-dim"}`}>{b}</span>
             ))}
           </div>
         )}

@@ -23,6 +23,8 @@ export type SearchTile = {
   language?: string;
   in_stock?: boolean;
   scraped_at?: string;
+  /** Server-computed; false when this tile is a last-known fallback after fresh data ran out. */
+  fresh?: boolean;
   is_foil: boolean;
   finish: "nonfoil" | "foil" | "etched";
   treatment: string;
@@ -77,6 +79,8 @@ export type SearchV2Result = {
   capped: boolean;
   /** No card name contained the query; these come from the trigram fallback. */
   fuzzy: boolean;
+  /** Showing last-known listings because no fresh listing matched the query and filters. */
+  stale: boolean;
   /** Best name match, for card_searches demand logging. Null when nothing matched. */
   topCardId: string | null;
   facets: Facets;

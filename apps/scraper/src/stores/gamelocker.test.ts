@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChallengeDetectedError, RetryableHttpError } from "./base-scraper.js";
 
@@ -5,12 +6,25 @@ const pageState = vi.hoisted(() => ({
   tracked: new Map<string, string>(),
   due: [] as { pageKey: string; pageUrl: string; lastVerifiedAt: Date | null; offerCount: number }[],
   registered: [] as { pageKey: string; pageUrl: string }[],
+  reconciled: [] as { present: string[]; absent: string[] }[],
+  pendingPages: [] as { pageKey: string; pageUrl: string }[],
 }));
 vi.mock("../lib/page-state.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/page-state.js")>()),
   loadTrackedPages: async () => pageState.tracked,
   registerDiscoveredPages: async (_store: string, pages: { pageKey: string; pageUrl: string }[]) => {
     pageState.registered.push(...pages);
+  },
+  reconcileSitemapMembership: async (
+    _store: string,
+    present: ReadonlySet<string>,
+    absent: readonly string[],
+  ) => {
+    pageState.reconciled.push({ present: [...present], absent: [...absent] });
+    return { pending: absent.length, returned: 0 };
+  },
+  registerPendingSitemapPages: async (_store: string, pages: { pageKey: string; pageUrl: string }[]) => {
+    pageState.pendingPages.push(...pages);
   },
   selectDuePages: async () => ({ pages: pageState.due, due: pageState.due.length }),
   persistPageObservations: async () => undefined,
@@ -26,10 +40,12 @@ vi.mock("../lib/db.js", async (importOriginal) => ({
   db: { execute: async () => [] },
 }));
 import {
+  catalogueIdFromPageUrl,
   collectorOf,
   isEligibleItem,
   PageRateLimiter,
   GameLockerScraper,
+  readCardPage,
   readCatalogueItems,
   readSellers,
   scryfallSetName,
@@ -40,7 +56,7 @@ import {
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-const URL = "https://gamelocker.co/cards/magic-the-gathering/the-lost-caverns-of-ixalan/braided-net/";
+const PAGE_URL = "https://gamelocker.co/cards/magic-the-gathering/the-lost-caverns-of-ixalan/braided-net/";
 
 /** Build one RSC flight chunk. `double` reproduces the twice-encoded entries. */
 function chunk(payload: unknown, double = false): string {
@@ -51,6 +67,19 @@ function chunk(payload: unknown, double = false): string {
 
 function page(...scripts: string[]): string {
   return `<html><body>${scripts.join("")}</body></html>`;
+}
+
+function queryPage(...queries: { key: unknown[]; data: unknown }[]): string {
+  return page(chunk({
+    state: {
+      mutations: [],
+      queries: queries.map((query) => ({
+        dehydratedAt: 1,
+        state: { data: query.data },
+        queryKey: query.key,
+      })),
+    },
+  }));
 }
 
 function listing(overrides: Partial<GameLockerListing> = {}): GameLockerListing {
@@ -81,6 +110,20 @@ function item(overrides: Partial<GameLockerItem> = {}): GameLockerItem {
   };
 }
 
+const LIVE_URL = "https://gamelocker.co/cards/magic-the-gathering/the-lost-caverns-of-ixalan/braided-net-braided-quipu/000398f3-948a-4a15-97d8-dc8e7d8a9233";
+const LIVE_ID = item().catalogueId;
+
+function detailQuery(overrides: Partial<GameLockerItem> = {}, id = LIVE_ID): { key: unknown[]; data: unknown } {
+  return {
+    key: ["catalogue", "item", id],
+    data: { ...item(), catalogueId: id, prices: { NM: 0.4 }, ...overrides },
+  };
+}
+
+function offersQuery(data: unknown, id = LIVE_ID): { key: unknown[]; data: unknown } {
+  return { key: ["marketplace", "sell-prices", id], data };
+}
+
 describe("Game Locker collector numbers", () => {
   it("takes the collector number before the slash and rejects tokens", () => {
     expect(collectorOf("47/291")).toBe("47");
@@ -94,28 +137,118 @@ describe("Game Locker collector numbers", () => {
 describe("Game Locker catalogue parsing", () => {
   it("merges the detail and offers entries of one card", () => {
     const html = page(
-      chunk({ dehydratedAt: 1, state: { data: { ...item(), prices: { NM: 0.4 } } } }),
-      chunk({ dehydratedAt: 2, state: { data: { catalogueId: item().catalogueId, locations: [listing()] } } }, true),
+      chunk({ state: { mutations: [], queries: [{
+        dehydratedAt: 1,
+        state: { data: { ...item(), prices: { NM: 0.4 } } },
+        queryKey: ["catalogue", "item", LIVE_ID],
+      }] } }),
+      chunk({ state: { mutations: [], queries: [{
+        dehydratedAt: 2,
+        state: { data: { catalogueId: LIVE_ID, locations: [listing()] } },
+        queryKey: ["marketplace", "sell-prices", LIVE_ID],
+      }] } }, true),
     );
-    const items = readCatalogueItems(html);
+    const items = readCatalogueItems(html, LIVE_ID);
     expect(items).toHaveLength(1);
     expect(items[0].itemName).toBe("Braided Net // Braided Quipu");
     expect(items[0].listings).toHaveLength(1);
   });
 
+  it("reads the catalogue id from the card URL and rejects other shapes", () => {
+    expect(catalogueIdFromPageUrl(LIVE_URL)).toBe(LIVE_ID);
+    expect(catalogueIdFromPageUrl("https://gamelocker.co/cards/magic-the-gathering/set/card")).toBeNull();
+  });
+
   it("keeps one row when both flight views surface the same seller", () => {
-    const cards = toCards(item({ listings: [listing()] }), URL);
-    const duplicated = toCards(item({ listings: [listing(), listing()] }), URL);
+    const cards = toCards(item({ listings: [listing()] }), PAGE_URL);
+    const duplicated = toCards(item({ listings: [listing(), listing()] }), PAGE_URL);
     expect(cards).toHaveLength(1);
     expect(duplicated).toHaveLength(1);
   });
 
   it("does not lose an offers entry that carries no name of its own", () => {
-    const html = page(
-      chunk({ state: { data: { catalogueId: item().catalogueId, itemName: "Braided Net", isSingle: true, productType: "SINGLES" } } }),
-      chunk({ state: { data: { catalogueId: item().catalogueId, locations: [listing(), listing({ locationId: "b" })] } } }),
+    const html = queryPage(
+      detailQuery({ itemName: "Braided Net", isSingle: true, productType: "SINGLES" }),
+      offersQuery({ catalogueId: LIVE_ID, locations: [listing(), listing({ locationId: "b" })] }),
     );
-    expect(readCatalogueItems(html)[0].listings).toHaveLength(2);
+    expect(readCatalogueItems(html, LIVE_ID)[0].listings).toHaveLength(2);
+  });
+});
+
+describe("Game Locker page completeness", () => {
+  it("accepts a normal card page with its offers payload", () => {
+    const html = queryPage(detailQuery(), offersQuery({ catalogueId: LIVE_ID, locations: [listing()] }));
+    const parsed = readCardPage(html, LIVE_ID);
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.inventoryComplete).toBe(true);
+  });
+
+  it("accepts a sold-out card page only when the offers query returned null", () => {
+    const html = queryPage(detailQuery({ prices: {} }), offersQuery(null));
+    const parsed = readCardPage(html, LIVE_ID);
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.inventoryComplete).toBe(true);
+  });
+
+  it("accepts a sold-out page whose detail price guide is still populated", () => {
+    const html = queryPage(detailQuery({ prices: { NM: 84.02 } }), offersQuery(null));
+    expect(readCardPage(html, LIVE_ID).inventoryComplete).toBe(true);
+  });
+
+  it("rejects prices:{} without an explicit null offers response", () => {
+    const html = queryPage(detailQuery({ prices: {} }));
+    expect(readCardPage(html, LIVE_ID).inventoryComplete).toBe(false);
+  });
+
+  it("rejects a page that has a priced detail entry but no offers payload", () => {
+    const html = queryPage(detailQuery({ prices: { NM: 0.4 } }));
+    const parsed = readCardPage(html, LIVE_ID);
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.inventoryComplete).toBe(false);
+  });
+
+  it("rejects a page whose offer rows lost the fields the parser needs", () => {
+    const html = queryPage(detailQuery(), offersQuery({ catalogueId: LIVE_ID, locations: [{ locationId: "x" }] }));
+    expect(readCardPage(html, LIVE_ID).inventoryComplete).toBe(false);
+  });
+
+  it("rejects an offers payload from a different catalogue item", () => {
+    const otherId = "47aea8b8-07dc-4df9-977c-b662dd47e953";
+    const html = queryPage(
+      detailQuery(),
+      {
+        key: ["marketplace", "sell-prices", otherId],
+        data: { catalogueId: otherId, locations: [listing()] },
+      },
+    );
+    expect(readCardPage(html, LIVE_ID).inventoryComplete).toBe(false);
+  });
+
+  it("rejects an ambiguous page with two different results for the requested card", () => {
+    const html = queryPage(
+      detailQuery(),
+      detailQuery({ itemName: "Other printing", prices: { NM: 0.5 } }),
+      offersQuery({ catalogueId: LIVE_ID, locations: [listing()] }),
+    );
+    expect(readCardPage(html, LIVE_ID).inventoryComplete).toBe(false);
+  });
+});
+
+describe("Game Locker page completeness fixtures", () => {
+  const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+  const fellId = "47aea8b8-07dc-4df9-977c-b662dd47e953";
+
+  it("accepts the live and explicit sold-out fixture pages", () => {
+    expect(readCardPage(fixture("gamelocker-card-live.html"), fellId)).toMatchObject({
+      inventoryComplete: true,
+      items: [expect.objectContaining({ itemName: "Fell" })],
+    });
+    expect(readCardPage(fixture("gamelocker-card-soldout.html"), fellId).inventoryComplete).toBe(true);
+  });
+
+  it("rejects incomplete fixtures that only look sold out", () => {
+    expect(readCardPage(fixture("gamelocker-card-soldout-without-null.html"), fellId).inventoryComplete).toBe(false);
+    expect(readCardPage(fixture("gamelocker-card-mismatched-id.html"), fellId).inventoryComplete).toBe(false);
   });
 });
 
@@ -140,15 +273,15 @@ describe("Game Locker offers", () => {
           listing({ locationId: "c", sellPrice: 1.2 }),
         ],
       }),
-      URL,
+      PAGE_URL,
     );
     expect(nm).toMatchObject({ condition: "NM", price: "0.50", finish: "nonfoil", sellerId: listing().locationId });
     expect(lp).toMatchObject({ condition: "MP", price: "0.24" });
     expect(foil.sellerId).toBe("c");
 
-    const [foilCard] = toCards(item({ variant: "Foil", isFoil: true, listings: [listing()] }), URL);
+    const [foilCard] = toCards(item({ variant: "Foil", isFoil: true, listings: [listing()] }), PAGE_URL);
     expect(foilCard).toMatchObject({ finish: "foil", isFoil: true });
-    expect(toCards(item({ variant: "Etched", isFoil: true, listings: [listing()] }), URL)[0].finish).toBe("etched");
+    expect(toCards(item({ variant: "Etched", isFoil: true, listings: [listing()] }), PAGE_URL)[0].finish).toBe("etched");
   });
 
   it("drops graded copies, other currencies, unpriced and unavailable stock", () => {
@@ -158,12 +291,12 @@ describe("Game Locker offers", () => {
       listing({ sellPrice: 0 }),
       listing({ available: 0 }),
     ]) {
-      expect(toCards(item({ listings: [bad] }), URL)).toEqual([]);
+      expect(toCards(item({ listings: [bad] }), PAGE_URL)).toEqual([]);
     }
   });
 
   it("carries the set name, English language and the page it came from", () => {
-    const [card] = toCards(item({ listings: [listing()] }), URL);
+    const [card] = toCards(item({ listings: [listing()] }), PAGE_URL);
     expect(card).toMatchObject({
       rawName: "Braided Net // Braided Quipu",
       setName: "The Lost Caverns of Ixalan",
@@ -171,15 +304,15 @@ describe("Game Locker offers", () => {
       language: "en",
       priceType: "sell",
       inStock: true,
-      sourceUrl: URL,
+      sourceUrl: PAGE_URL,
     });
   });
 
   it("maps the catalogue's language names onto Scryfall codes", () => {
-    expect(toCards(item({ listings: [listing()] }), URL)[0].language).toBe("en");
-    expect(toCards(item({ language: "Japanese", listings: [listing()] }), URL)[0].language).toBe("ja");
-    expect(toCards(item({ language: "Traditional Chinese", listings: [listing()] }), URL)[0].language).toBe("zht");
-    expect(toCards(item({ language: "", listings: [listing()] }), URL)[0].language).toBeUndefined();
+    expect(toCards(item({ listings: [listing()] }), PAGE_URL)[0].language).toBe("en");
+    expect(toCards(item({ language: "Japanese", listings: [listing()] }), PAGE_URL)[0].language).toBe("ja");
+    expect(toCards(item({ language: "Traditional Chinese", listings: [listing()] }), PAGE_URL)[0].language).toBe("zht");
+    expect(toCards(item({ language: "", listings: [listing()] }), PAGE_URL)[0].language).toBeUndefined();
   });
 });
 
@@ -263,26 +396,30 @@ describe("Game Locker incomplete crawls", () => {
       loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]>;
       fetchCardPage(url: string): Promise<string>;
     };
+    const goodUrl = "https://gamelocker.co/cards/magic-the-gathering/lci/good/000398f3-948a-4a15-97d8-dc8e7d8a9233";
+    const transientUrl = "https://gamelocker.co/cards/magic-the-gathering/lci/transient/000398f3-948a-4a15-97d8-dc8e7d8a9233";
     pageState.tracked = new Map();
     pageState.registered = [];
+    pageState.reconciled = [];
+    pageState.pendingPages = [];
     pageState.due = [
-      { pageKey: "https://gamelocker.co/good", pageUrl: "https://gamelocker.co/good", lastVerifiedAt: null, offerCount: 0 },
-      { pageKey: "https://gamelocker.co/transient", pageUrl: "https://gamelocker.co/transient", lastVerifiedAt: null, offerCount: 0 },
+      { pageKey: goodUrl, pageUrl: goodUrl, lastVerifiedAt: null, offerCount: 0 },
+      { pageKey: transientUrl, pageUrl: transientUrl, lastVerifiedAt: null, offerCount: 0 },
     ];
     vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
     vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
-      { setSlug: "lci", url: "https://gamelocker.co/good", lastmod: null },
-      { setSlug: "lci", url: "https://gamelocker.co/transient", lastmod: null },
+      { setSlug: "lci", url: goodUrl, lastmod: null },
+      { setSlug: "lci", url: transientUrl, lastmod: null },
     ]);
-    const html = page(chunk({ state: { data: { ...item(), listings: [listing()] } } }));
-    return { scraper, internal, html };
+    const html = queryPage(detailQuery(), offersQuery({ catalogueId: LIVE_ID, locations: [listing()] }));
+    return { scraper, internal, html, goodUrl, transientUrl };
   }
 
   it("retries an exhausted transient page after the other pages and completes when it recovers", async () => {
     const { scraper, internal, html } = scraperWithPages();
     let failures = 0;
     const fetch = vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) => {
-      if (url.endsWith("transient") && failures++ === 0) throw new RetryableHttpError(502, url);
+      if (url.includes("/transient/") && failures++ === 0) throw new RetryableHttpError(502, url);
       return html;
     });
     const offers = [];
@@ -295,7 +432,7 @@ describe("Game Locker incomplete crawls", () => {
   it("publishes verified pages and marks the crawl incomplete when one page keeps failing", async () => {
     const { scraper, internal, html } = scraperWithPages();
     vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) => {
-      if (url.endsWith("transient")) throw new RetryableHttpError(502, url);
+      if (url.includes("/transient/")) throw new RetryableHttpError(502, url);
       return html;
     });
     const offers = [];
@@ -350,6 +487,49 @@ describe("Game Locker incomplete crawls", () => {
     expect(calls).toBe(1);
     expect(scraper.budgetExhausted).toBe(true);
     expect(scraper.crawlComplete).toBe(false);
+  });
+
+  it("does not verify a page that returned no complete inventory", async () => {
+    const { scraper, internal, html } = scraperWithPages();
+    vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) => {
+      if (url.includes("/transient/")) {
+        return queryPage(detailQuery({ prices: { NM: 0.4 } }));
+      }
+      return html;
+    });
+    const offers = [];
+    for await (const card of scraper.scrapeAll()) offers.push(card);
+    expect(offers).toHaveLength(1);
+    const broken = scraper.takePageObservations().filter((o) => o.pageUrl.includes("/transient/"));
+    expect(broken).toEqual([expect.objectContaining({
+      verified: false, offers: 0, error: "incomplete_inventory",
+    })]);
+  });
+
+  it("keeps sitemap-only absences pending instead of retiring them", async () => {
+    const scraper = new GameLockerScraper();
+    const internal = scraper as unknown as {
+      loadSellers(): Promise<never[]>;
+      loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]>;
+      fetchCardPage(url: string): Promise<string>;
+    };
+    const absentUrl = "https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell/47aea8b8-07dc-4df9-977c-b662dd47e953";
+    const presentUrl = "https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell-the-profane/11111111-1111-1111-1111-111111111111";
+    pageState.tracked = new Map([[absentUrl, absentUrl]]);
+    pageState.due = [];
+    pageState.registered = [];
+    pageState.reconciled = [];
+    pageState.pendingPages = [];
+    vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
+    vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
+      { setSlug: "bloomburrow", url: presentUrl, lastmod: null },
+    ]);
+    const fetch = vi.spyOn(internal, "fetchCardPage");
+    for await (const _ of scraper.scrapeAll()) { /* consume */ }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(pageState.reconciled).toEqual([{ present: [presentUrl], absent: [absentUrl] }]);
+    // Sitemap absence is queued for page verification, never emitted as a retirement.
+    expect(scraper.takePageObservations()).toEqual([]);
   });
 
   it("honours the configured in-flight request limit", async () => {

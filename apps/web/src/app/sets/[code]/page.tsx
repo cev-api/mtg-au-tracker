@@ -142,6 +142,7 @@ export default async function SetPage({
         : `https://scryfall.com/card/${set.code}/${encodeURIComponent(card.collectorNumber)}`,
       imageUri: offer?.imageUri ?? card.imageUri,
       price: offer?.price == null ? null : Number(offer.price),
+      stale: offer?.stale === true,
       storeName: offer?.storeName ?? null,
       otherStores: offer?.otherStores ?? 0,
       otherMin: offer?.otherMin == null ? null : Number(offer.otherMin),
@@ -226,7 +227,7 @@ export default async function SetPage({
         {!verified && <p role="status" className="mt-2 text-sm text-cream-dim">The Scryfall checklist is temporarily unavailable. Coverage is based on tracked entries.</p>}
       </header>
 
-      <SetMarketOverview market={market} total={total} />
+      <SetMarketOverview market={market} total={total} stale={[...marketOffers.values()].some((offer) => offer.stale)} />
 
       <section aria-labelledby="coverage-heading" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -340,7 +341,7 @@ export default async function SetPage({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-subtle/60">
-                      {entries.map(({ card, entryKey, offer, names, href: link, price, imageUri, wishlistItem }) => (
+                      {entries.map(({ card, entryKey, offer, names, href: link, price, imageUri, wishlistItem, stale }) => (
                         <tr key={entryKey} className="hover:bg-muted/40 focus-within:bg-muted/40">
                           <td className="px-3 py-2">
                             <div className="flex items-start gap-2">
@@ -366,6 +367,7 @@ export default async function SetPage({
                             {price !== null && offer?.storeId ? (
                               <>
                                 <span className="font-semibold text-price tabular-nums">{fmtAUD(price)}</span>
+                                {stale && <span className="ml-1 rounded bg-amber-900/40 px-1.5 py-px text-[10px] text-amber-300" title="The source has not re-confirmed this offer recently; check the store before buying">Unconfirmed</span>}
                                 <span className="block text-xs text-cream-dim">
                                   {offer.url ? (
                                     <BuyLink href={offer.url} card={names.primary} price={price} source="set-browser"

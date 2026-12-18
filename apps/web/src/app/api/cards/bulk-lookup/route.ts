@@ -116,13 +116,13 @@ async function lookupBySetCollector(
       sp.url
     FROM printings p
     JOIN cards c ON c.id = p.card_id
-    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
+    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
       AND sp.in_stock = true
       AND sp.price_type = 'sell'
     JOIN stores s ON s.id = sp.store_id
     WHERE LOWER(p.set_code) = ${setCode.toLowerCase()}
       AND p.collector_number = ${collectorNumber}
-    ORDER BY sp.price_aud::numeric ASC
+    ORDER BY (${freshListing("sp")}) DESC, sp.price_aud::numeric ASC
     LIMIT 1
   `;
 
@@ -162,12 +162,12 @@ async function lookupByName(inputName: string, qty: number, cardId: string | nul
       sp.url
     FROM cards c
     JOIN printings p ON p.card_id = c.id
-    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed AND ${freshListing("sp")}
+    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND NOT sp.suppressed
       AND sp.in_stock = true
       AND sp.price_type = 'sell'
     JOIN stores s ON s.id = sp.store_id
     WHERE c.id = ${cardId}
-    ORDER BY sp.price_aud::numeric ASC
+    ORDER BY (${freshListing("sp")}) DESC, sp.price_aud::numeric ASC
     LIMIT 1
   `;
 

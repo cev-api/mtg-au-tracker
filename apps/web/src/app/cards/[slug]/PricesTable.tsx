@@ -246,6 +246,11 @@ export function PricesTable({
     });
   }
 
+  const hasFreshInStock = useMemo(
+    () => printings.some((printing) => printing.prices.some((price) => price.inStock && price.fresh)),
+    [printings],
+  );
+
   const rows = useMemo<Row[]>(() => {
     const flat: Row[] = [];
     for (const printing of printings) {
@@ -258,11 +263,13 @@ export function PricesTable({
       for (const price of printing.prices) {
         // `fresh` is computed by the query from the server's clock and config.
         // "Out of stock" means explicitly delisted; an offer the source has stopped
-        // re-confirming is unverified, not out of stock, so it only appears under
-        // "All listings" where it is labelled and linked for manual checking.
+        // re-confirming is unverified, not out of stock. Show it under "In stock"
+        // only when there are no fresh in-stock offers at all, so a failed scrape
+        // degrades to last-known prices instead of an empty table.
         const stale = price.inStock ? !price.fresh : false;
         const current = price.inStock && price.fresh;
-        if (stock === "in" && !current) continue;
+        const staleFallback = !hasFreshInStock && price.inStock && !price.fresh;
+        if (stock === "in" && !current && !staleFallback) continue;
         if (stock === "out" && price.inStock) continue;
         const displayName = price.sellerName ?? price.storeName;
         if (selectedStores.size > 0 && !selectedStores.has(displayName)) continue;
@@ -299,7 +306,7 @@ export function PricesTable({
     return stock === "all"
       ? flat.sort((a, b) => compareListings(a, b, compare))
       : flat.sort(compare);
-  }, [printings, language, stock, selectedVariants, selectedStores, selectedSets, sortBy]);
+  }, [printings, language, stock, selectedVariants, selectedStores, selectedSets, sortBy, hasFreshInStock]);
 
   // When filters change, update the displayed image to the first visible printing
   // (or the selected/default printing when no rows match). Depends on filter state so
@@ -440,6 +447,11 @@ export function PricesTable({
               <span className="font-semibold text-green-400">{inStockCount}</span> in stock
             </>
           )}
+        </p>
+      )}
+      {stock !== "out" && !hasFreshInStock && rows.length > 0 && (
+        <p role="status" className="mb-2 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">
+          No current stock confirmations for these printings. Showing last-known listings — check availability with the retailer before buying.
         </p>
       )}
 

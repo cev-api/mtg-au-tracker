@@ -7,6 +7,7 @@ import { useSearchNav } from "./SearchNav";
 import { filtersButtonClass } from "@/app/FilterGroup";
 
 const SORT_LABELS: Record<SearchSort, string> = {
+  relevance: "Relevance",
   price_asc: "Price: low → high",
   price_desc: "Price: high → low",
   name: "Name",
@@ -59,7 +60,7 @@ export function SearchToolbar({
           ))}
         </div>
 
-        <Dropdown label="Sort" active={state.sort !== "price_asc"} align="right" rounded>
+        <Dropdown label="Sort" active={state.sort !== "relevance"} align="right" rounded>
           <div className="py-1">
             {SEARCH_SORTS.map((sort) => (
               <OptionItem

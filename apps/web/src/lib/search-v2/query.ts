@@ -140,6 +140,9 @@ function filterPredicate(state: SearchState, except?: FacetException) {
 function orderBy(state: SearchState) {
   const tail = sql`retailer_key, condition_rank, group_key`;
   switch (state.sort) {
+    // Name-match rank first, so an exact card name always leads its own search
+    // instead of being buried behind cheaper substring matches.
+    case "relevance":  return sql`card_rank, price, ${tail}`;
     case "price_desc": return sql`price DESC, ${tail}`;
     case "name":       return sql`name, price, ${tail}`;
     case "set":        return sql`released_at DESC, set_code, collector_number, price, ${tail}`;
@@ -147,13 +150,13 @@ function orderBy(state: SearchState) {
   }
 }
 
-export async function searchListings(state: SearchState): Promise<SearchV2Result> {
+async function runSearch(state: SearchState, allowStale: boolean): Promise<{ result: SearchV2Result; candCount: number }> {
   const empty: SearchV2Result = {
     tiles: [], counts: { card: 0, printing: 0, listings: 0 }, legality: [],
-    capped: false, fuzzy: false, topCardId: null, facets: emptyFacets(),
+    capped: false, fuzzy: false, stale: false, topCardId: null, facets: emptyFacets(),
     unlisted: [], unlistedCount: 0,
   };
-  if (state.q.length < SEARCH_MIN_QUERY_LENGTH) return empty;
+  if (state.q.length < SEARCH_MIN_QUERY_LENGTH) return { result: empty, candCount: 0 };
 
   const offset = Math.min((state.page - 1) * SEARCH_V2_PAGE_SIZE, MAX_SEARCH_OFFSET);
   const groupKey = sql(GROUP_KEY[state.view]);
@@ -234,6 +237,43 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
         (SELECT min(f.price) FROM filtered f
           WHERE f.${groupKey} = pg.group_key AND f.retailer_key <> pg.retailer_key) AS other_min`;
 
+  const listingRows = sql`
+    SELECT
+      sp.id::text AS listing_id,
+      c.rnk AS card_rank,
+      c.id AS card_id, c.slug, c.name, c.mana_cost, c.colors, c.legalities, c.highlander_points,
+      p.id AS printing_id, p.set_code, p.set_name, p.collector_number, p.flavor_name, p.rarity,
+      p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
+      p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
+      sp.in_stock, sp.scraped_at, sp.price_aud::numeric AS price, sp.shipping_aud, sp.condition, sp.url,
+      sp.store_id, sp.seller_id, sp.seller_name, sp.retailer_key,
+      (${freshListing("sp")}) AS fresh,
+      CASE ${stateCase} ELSE NULL END AS store_location,
+      -- A marketplace seller is the shop a buyer deals with, so it is the label;
+      -- the marketplace is named as provenance rather than as the retailer.
+      CASE WHEN sp.seller_name IS NOT NULL
+           THEN sp.seller_name || ' (via ' || s.name || ')'
+           ELSE s.name END AS store_name,
+      -- Unnormalised and missing conditions share one bucket, so the facet has a
+      -- value to filter on instead of NULL (which = ANY can never match).
+      CASE WHEN sp.condition IN ('NM','LP','MP','HP','DMG') THEN sp.condition ELSE 'unknown' END AS condition_key,
+      CASE sp.condition WHEN 'NM' THEN 0 WHEN 'LP' THEN 1 WHEN 'MP' THEN 2 WHEN 'HP' THEN 3 WHEN 'DMG' THEN 4 ELSE 5 END AS condition_rank
+    FROM cand c
+    JOIN printings p ON p.card_id = c.id
+    JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell' AND NOT sp.suppressed
+      ${allowStale ? sql`` : sql`AND ${freshListing("sp")}`}
+    JOIN stores s ON s.id = sp.store_id
+    WHERE c.rnk <= ${SEARCH_V2_CARD_CAP}
+  `;
+  const listingCtes = allowStale
+    ? sql`all_listings AS MATERIALIZED (${listingRows}),
+      fresh_cards AS MATERIALIZED (SELECT DISTINCT card_id FROM all_listings WHERE fresh),
+      listings AS MATERIALIZED (
+        SELECT a.* FROM all_listings a
+        WHERE a.fresh OR NOT EXISTS (SELECT 1 FROM fresh_cards fc WHERE fc.card_id = a.card_id)
+      )`
+    : sql`listings AS MATERIALIZED (${listingRows})`;
+
   const started = performance.now();
   const [row] = await sql<{
     tiles: SearchTile[] | null;
@@ -277,31 +317,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     cand AS (
       SELECT * FROM lit UNION ALL SELECT * FROM fz
     ),
-    listings AS MATERIALIZED (
-      SELECT
-        sp.id::text AS listing_id,
-        c.id AS card_id, c.slug, c.name, c.mana_cost, c.colors, c.legalities, c.highlander_points,
-        p.id AS printing_id, p.set_code, p.set_name, p.collector_number, p.flavor_name, p.rarity,
-        p.language, CASE WHEN p.language = 'en' THEN 'en' ELSE 'nonenglish' END AS language_group,
-        p.is_foil, p.finish, p.treatment, p.border_color, p.frame_effects, p.promo_types, p.image_uri, p.released_at,
-        sp.in_stock, sp.scraped_at, sp.price_aud::numeric AS price, sp.shipping_aud, sp.condition, sp.url,
-        sp.store_id, sp.seller_id, sp.seller_name, sp.retailer_key,
-        CASE ${stateCase} ELSE NULL END AS store_location,
-        -- A marketplace seller is the shop a buyer deals with, so it is the label;
-        -- the marketplace is named as provenance rather than as the retailer.
-        CASE WHEN sp.seller_name IS NOT NULL
-             THEN sp.seller_name || ' (via ' || s.name || ')'
-             ELSE s.name END AS store_name,
-        -- Unnormalised and missing conditions share one bucket, so the facet has a
-        -- value to filter on instead of NULL (which = ANY can never match).
-        CASE WHEN sp.condition IN ('NM','LP','MP','HP','DMG') THEN sp.condition ELSE 'unknown' END AS condition_key,
-        CASE sp.condition WHEN 'NM' THEN 0 WHEN 'LP' THEN 1 WHEN 'MP' THEN 2 WHEN 'HP' THEN 3 WHEN 'DMG' THEN 4 ELSE 5 END AS condition_rank
-      FROM cand c
-      JOIN printings p ON p.card_id = c.id
-      JOIN card_listings sp ON sp.card_id = p.card_id AND sp.printing_id = p.id AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
-      JOIN stores s ON s.id = sp.store_id
-      WHERE c.rnk <= ${SEARCH_V2_CARD_CAP}
-    ),
+    ${listingCtes},
     filtered AS (
       SELECT *, ${groupKey} AS group_key FROM listings WHERE ${filterPredicate(state)}
     ),
@@ -345,7 +361,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
           'key', group_key, 'card_id', card_id, 'slug', slug, 'name', name, 'mana_cost', mana_cost, 'colors', colors, 'flavor_name', flavor_name,
           'printing_id', printing_id, 'set_code', set_code, 'set_name', set_name,
           'collector_number', collector_number, 'rarity', rarity, 'is_foil', is_foil,
-          'in_stock', in_stock, 'scraped_at', scraped_at, 'language', language, 'finish', finish, 'treatment', treatment, 'border_color', border_color,
+          'in_stock', in_stock, 'scraped_at', scraped_at, 'fresh', fresh, 'language', language, 'finish', finish, 'treatment', treatment, 'border_color', border_color,
           'frame_effects', frame_effects, 'promo_types', promo_types, 'image_uri', image_uri, 'price', price,
           'shipping_aud', shipping_aud, 'condition', condition,
           'url', url, 'store_id', store_id, 'seller_id', seller_id, 'store_name', store_name,
@@ -374,7 +390,7 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
   // Latency per query — v2 reads listings live (card_listings),
   // which the old search's denormalised columns avoid. Grafana: component="search-v2".
   const ms = Math.round(performance.now() - started);
-  const log = { component: "search-v2", q: state.q, view: state.view, page: state.page, ms, cards: row?.cand_count ?? 0, fuzzy: row?.fuzzy ?? false };
+  const log = { component: "search-v2", q: state.q, view: state.view, page: state.page, ms, cards: row?.cand_count ?? 0, fuzzy: row?.fuzzy ?? false, staleFallback: allowStale };
   if (ms > SLOW_SEARCH_MS) logger.warn(log, "slow v2 search");
   else logger.info(log, "v2 search");
 
@@ -386,20 +402,37 @@ export async function searchListings(state: SearchState): Promise<SearchV2Result
     else facets[f.facet].push(facet);
   }
 
+  // json numerics arrive as JS numbers already; Number() covers a driver that sends strings.
+  const tiles = (row?.tiles ?? []).map((t) => ({
+    ...t,
+    price: Number(t.price),
+    other_min: t.other_min === null ? null : Number(t.other_min),
+  }));
   return {
-    // json numerics arrive as JS numbers already; Number() covers a driver that sends strings.
-    tiles: (row?.tiles ?? []).map((t) => ({
-      ...t,
-      price: Number(t.price),
-      other_min: t.other_min === null ? null : Number(t.other_min),
-    })),
-    counts: row?.counts ?? empty.counts,
-    legality,
-    capped: (row?.cand_count ?? 0) > SEARCH_V2_CARD_CAP,
-    fuzzy: row?.fuzzy ?? false,
-    topCardId: row?.top_card_id ?? null,
-    facets,
-    unlisted: row?.unlisted ?? [],
-    unlistedCount: row?.unlisted_count ?? 0,
+    result: {
+      tiles,
+      counts: row?.counts ?? empty.counts,
+      legality,
+      capped: (row?.cand_count ?? 0) > SEARCH_V2_CARD_CAP,
+      fuzzy: row?.fuzzy ?? false,
+      stale: tiles.some((t) => t.fresh === false),
+      topCardId: row?.top_card_id ?? null,
+      facets,
+      unlisted: row?.unlisted ?? [],
+      unlistedCount: row?.unlisted_count ?? 0,
+    },
+    candCount: row?.cand_count ?? 0,
   };
+}
+
+/**
+ * Search listings live. Prefer fresh observations; only when the query matched cards
+ * but no fresh listing matched (for example every scraper has been down past the
+ * freshness window) retry without the freshness join and label those tiles stale.
+ */
+export async function searchListings(state: SearchState): Promise<SearchV2Result> {
+  const fresh = await runSearch(state, false);
+  if (fresh.result.tiles.length > 0 || fresh.candCount === 0) return fresh.result;
+  const fallback = await runSearch(state, true);
+  return fallback.result;
 }

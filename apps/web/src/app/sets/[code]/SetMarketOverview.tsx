@@ -3,7 +3,7 @@ import { fmtAUD, fmtCents, plural } from "@/lib/utils";
 
 type MarketStat = { label: string; value: string; detail: string; href?: string };
 
-export function SetMarketOverview({ market, total }: { market: ReturnType<typeof summarizeSetMarket>; total: number }) {
+export function SetMarketOverview({ market, total, stale = false }: { market: ReturnType<typeof summarizeSetMarket>; total: number; stale?: boolean }) {
   const { available, lowestCombinedCents, mostExpensive, fewestSellers, fewestSellersTies } = market;
   const stats: MarketStat[] = [
     {
@@ -35,6 +35,7 @@ export function SetMarketOverview({ market, total }: { market: ReturnType<typeof
   return (
     <section aria-labelledby="market-heading" className="space-y-3">
       <h2 id="market-heading" className="text-lg font-semibold text-cream">Market overview</h2>
+      {stale && <p role="status" className="rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">Some market prices are last known rather than freshly confirmed.</p>}
       <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {stats.map(({ label, value, detail, href }) => {
           const body = (

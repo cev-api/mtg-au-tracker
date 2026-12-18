@@ -14,7 +14,7 @@ vi.mock("../lib/db.js", async (importOriginal) => {
   return { ...actual, db: { execute: async () => [], transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx) } };
 });
 
-const { runStore } = await import("./run-all.js");
+const { pageDelistReliable, runStore } = await import("./run-all.js");
 
 function card(i: number): ScrapedCard {
   return {
@@ -85,5 +85,34 @@ describe("runStore health", () => {
       matcherHitting(95) as never,
     );
     expect(health.issue).toBe("ok");
+  });
+});
+
+describe("pageDelistReliable", () => {
+  it("trusts verified incremental pages even when most old offers disappeared", () => {
+    expect(pageDelistReliable({
+      incremental: true, verifiedEmpty: false, total: 1, matched: 1, previous: 38,
+    })).toBe(true);
+  });
+
+  it("allows an incremental run that verified only empty pages", () => {
+    expect(pageDelistReliable({
+      incremental: true, verifiedEmpty: false, total: 0, matched: 0, previous: 38,
+    })).toBe(true);
+  });
+
+  it("keeps the shrink guard for non-incremental runs", () => {
+    expect(pageDelistReliable({
+      incremental: false, verifiedEmpty: false, total: 100, matched: 100, previous: 400,
+    })).toBe(false);
+    expect(pageDelistReliable({
+      incremental: false, verifiedEmpty: false, total: 100, matched: 100, previous: 150,
+    })).toBe(true);
+  });
+
+  it("rejects an incremental run whose match rate collapsed", () => {
+    expect(pageDelistReliable({
+      incremental: true, verifiedEmpty: false, total: 100, matched: 10, previous: 100,
+    })).toBe(false);
   });
 });

@@ -566,6 +566,9 @@ export const sourcePageState = pgTable(
     // 1+ when recent demand (card searches) names this page's card. Shortens the
     // interval only; a page is never considered stable because it has no demand.
     priority: integer("priority").notNull().default(0),
+    // Absent from the current sitemap. Absence is only a hint to re-verify the
+    // page, never evidence its offers disappeared. Cleared when it reappears.
+    sitemapAbsent: boolean("sitemap_absent").notNull().default(false),
     sitemapLastmod: timestamp("sitemap_lastmod"),
     lastError: text("last_error"),
   },
@@ -712,6 +715,10 @@ export const scrapeRuns = pgTable("scrape_runs", {
   matchingRate: numeric("matching_rate"), durationMs: bigint("duration_ms", { mode: "number" }),
   sourceDiagnostics: jsonb("source_diagnostics"),
   published: boolean("published").notNull().default(false), reliable: boolean("reliable").notNull().default(false),
+  // Health/shrink sanity for the pages this run actually verified, independent of
+  // whether the whole crawl reached every due page. Lets a verified page retire its
+  // own missing offers on a partial incremental run.
+  pagesReliable: boolean("pages_reliable").notNull().default(false),
   // "full" reconciles the whole catalogue; "incremental" re-verifies the targets
   // whose refresh is due. Reported separately so an incremental run is never
   // presented as having checked the entire catalogue.

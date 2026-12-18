@@ -33,7 +33,7 @@ export default async function AboutPage() {
         </p>
         <p className="text-cream-dim leading-relaxed">
           Prices are currently available from {stores.length} Australian retailers, including singles and sealed-product sources.
-          A source appears here only while it has fresh, in-stock listings.
+          A source appears here while it has in-stock listings; if no source has fresh prices, the last-known tracked stores are shown.
         </p>
       </header>
 

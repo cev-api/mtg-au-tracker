@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   medium: [] as { id: string }[],
   refresh: vi.fn<() => Promise<void>>(),
   rebuild: vi.fn<(cards: readonly string[], reason: string) => Promise<void>>(),
+  matcherBuilds: 0,
 }));
 
 vi.mock("../lib/db.js", async (importOriginal) => {
@@ -41,7 +42,7 @@ vi.mock("../lib/scheduling.js", () => ({
 }));
 vi.mock("../matching/card-matcher.js", () => ({
   CardMatcher: class {
-    async build() {}
+    async build() { state.matcherBuilds++; }
     match() { return { printingId: "p1", matchType: "exact", confidence: 1 }; }
   },
 }));
@@ -58,6 +59,7 @@ vi.mock("../market/refresh-card-aggregates.js", () => ({ refreshCardPrices: stat
 vi.mock("../market/card-listings.js", () => ({ publishCardListings: state.rebuild }));
 
 const { runAllStores, SCRAPERS } = await import("./run-all.js");
+const { invalidateCardMatcher } = await import("../lib/card-matcher-cache.js");
 
 const card: ScrapedCard = {
   rawName: "Test card", setCode: null, setName: null, collectorNumber: null,
@@ -84,7 +86,23 @@ beforeEach(() => {
   state.rebuild.mockResolvedValue(undefined);
   state.stores = [];
   state.medium = [];
+  invalidateCardMatcher();
+  state.matcherBuilds = 0;
 });
+
+describe("shared matcher", () => {
+  it("builds once across runs and rebuilds after invalidation", async () => {
+    state.stores = [{ id: "fast" }];
+    register("fast");
+    await runAllStores();
+    await runAllStores();
+    expect(state.matcherBuilds).toBe(1);
+    invalidateCardMatcher();
+    await runAllStores();
+    expect(state.matcherBuilds).toBe(2);
+  });
+});
+
 
 describe("publishing completed groups when per-store publication is disabled", () => {
   it("makes a finished store visible while a heavy store is still scraping", async () => {
@@ -106,6 +124,9 @@ describe("publishing completed groups when per-store publication is disabled", (
   it("serializes publication when groups finish together", async () => {
     const firstRefresh = deferred();
     const slowFinished = deferred();
+    // Both start after the (empty) fast lane, so their finishes can overlap
+    // regardless of STORE_CONCURRENCY.
+    state.medium = [{ id: "fast" }];
     state.stores = [{ id: "fast" }, { id: "slow" }];
     register("fast");
     register("slow", async () => { slowFinished.resolve(); });
@@ -120,7 +141,7 @@ describe("publishing completed groups when per-store publication is disabled", (
       await run;
     }
     expect(state.refresh).toHaveBeenCalledTimes(2);
-    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast", "group:heavy"]);
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:medium", "group:heavy"]);
   });
 
   it("does not publish a failed store transaction", async () => {
@@ -167,6 +188,31 @@ describe("publishing completed groups when per-store publication is disabled", (
   });
 });
 
+
+describe("fast lane pool and lane filtering", () => {
+  it("runs only the requested lanes", async () => {
+    state.stores = [{ id: "fast" }, { id: "slow" }];
+    register("fast");
+    register("slow");
+    await runAllStores({ lanes: ["fast"], publishPerStore: false });
+    expect(state.rebuild.mock.calls.map((call) => call[1])).toEqual(["group:fast"]);
+  });
+
+  it("scrapes two fast stores concurrently", async () => {
+    const gate = deferred();
+    let started = 0;
+    state.stores = [{ id: "fast_a" }, { id: "fast_b" }];
+    register("fast_a", async () => { started++; await gate.promise; });
+    register("fast_b", async () => { started++; await gate.promise; });
+    const run = runAllStores({ lanes: ["fast"] });
+    try {
+      await vi.waitFor(() => expect(started).toBe(2));
+    } finally {
+      gate.resolve();
+      await run;
+    }
+  });
+});
 
 describe("per-store publication", () => {
   it("publishes a finished store before another store in the same lane completes", async () => {

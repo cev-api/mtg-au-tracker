@@ -159,26 +159,49 @@ export const findSimilar = derivedCache(
     );
     results = results.slice(0, 48);
     // Only enrich the final bounded results with listing/tile information.
+    const offerIds = results.map((c) => c.id);
     const offers = results.length
       ? await sql<(SearchTile & { card_id: string })[]>`
     WITH eligible_sources AS MATERIALIZED (
       SELECT store_id FROM (SELECT DISTINCT ON(store_id) * FROM scrape_runs ORDER BY store_id,started_at DESC) runs
       WHERE reliable AND published AND crawl_complete AND status='success' AND completed_at >= now()-INTERVAL '3 days'
       UNION SELECT s.id FROM stores s WHERE s.id <> 'ebay_au' AND NOT EXISTS(SELECT 1 FROM scrape_runs r WHERE r.store_id=s.id)
-    ), retailer_offers AS (
-      SELECT DISTINCT ON(c.id,p.id,cl.retailer_key)
+    ), all_offers AS MATERIALIZED (
+      SELECT
         c.id AS card_id, c.slug, c.name, p.id AS printing_id, p.flavor_name,
         p.set_code, p.set_name, p.collector_number, p.rarity, p.language, p.is_foil, p.finish, p.treatment,
         p.border_color, p.frame_effects, p.promo_types, p.image_uri, cl.price_aud::numeric AS price, cl.shipping_aud,
-        cl.condition, cl.url, cl.store_id, cl.seller_id, COALESCE(cl.seller_name, s.name) AS store_name,
+        cl.condition, cl.url, cl.store_id, cl.seller_id, cl.retailer_key, cl.id AS listing_id,
+        COALESCE(cl.seller_name, s.name) AS store_name,
+        (${freshListing("cl")}) AS fresh,
         NULL::int AS other_stores, NULL::numeric AS other_min
       FROM cards c JOIN printings p ON p.card_id = c.id
       JOIN card_listings cl ON cl.card_id = c.id AND cl.printing_id = p.id JOIN stores s ON s.id = cl.store_id
-      JOIN eligible_sources h ON h.store_id=cl.store_id
-      WHERE c.id = ANY(${results.map((c) => c.id)}::text[]) AND cl.in_stock
-        AND cl.price_type = 'sell' AND cl.condition = 'NM' AND p.language = 'en' AND ${freshListing("cl")}
-      ORDER BY c.id,p.id,cl.retailer_key,cl.price_aud::numeric,(cl.seller_id IS NULL) DESC,cl.id
-    ) SELECT DISTINCT ON(card_id) * FROM retailer_offers ORDER BY card_id,price,printing_id,store_id
+      WHERE c.id = ANY(${offerIds}::text[]) AND cl.in_stock
+        AND cl.price_type = 'sell' AND cl.condition = 'NM' AND p.language = 'en' AND NOT cl.suppressed
+        -- Keep the existing reliable-source filter while any eligible source has a
+        -- fresh offer; if none does, fall back to every source's last-known rows.
+        AND (
+          EXISTS (SELECT 1 FROM eligible_sources h WHERE h.store_id = cl.store_id)
+          OR NOT EXISTS (
+            SELECT 1 FROM eligible_sources h
+            JOIN card_listings cf ON cf.store_id = h.store_id AND cf.in_stock
+              AND cf.price_type = 'sell' AND cf.condition = 'NM' AND NOT cf.suppressed
+              AND ${freshListing("cf")}
+            JOIN printings cfp ON cfp.id = cf.printing_id AND cfp.language = 'en'
+            WHERE cf.card_id = ANY(${offerIds}::text[])
+          )
+        )
+    ), fresh_cards AS MATERIALIZED (
+      SELECT DISTINCT card_id FROM all_offers WHERE fresh
+    ), usable AS MATERIALIZED (
+      SELECT * FROM all_offers o
+      WHERE o.fresh OR NOT EXISTS (SELECT 1 FROM fresh_cards f WHERE f.card_id = o.card_id)
+    ), retailer_offers AS (
+      SELECT DISTINCT ON(card_id, printing_id, retailer_key) *
+      FROM usable
+      ORDER BY card_id, printing_id, retailer_key, fresh DESC, price, (seller_id IS NULL) DESC, listing_id
+    ) SELECT DISTINCT ON(card_id) * FROM retailer_offers ORDER BY card_id, fresh DESC, price, printing_id, store_id
   `
       : [];
     return {

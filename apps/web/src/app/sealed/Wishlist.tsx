@@ -4,7 +4,7 @@ import { HeartIcon } from "@/app/HeartIcon";
 
 const KEY = "scrymarket-sealed-wishlist-v1";
 type Item = { id: string; name: string; quantity: number; savedPrice?: number | null };
-type Price = { id: string; cheapest: string | null; image_url: string | null };
+type Price = { id: string; cheapest: string | null; image_url: string | null; stale?: boolean | null };
 function read(): Item[] {
   try { const value = JSON.parse(localStorage.getItem(KEY) ?? "[]"); return Array.isArray(value) ? value.filter((x) => typeof x.id === "string" && typeof x.name === "string" && Number.isInteger(x.quantity) && x.quantity > 0) : []; } catch { return []; }
 }
@@ -42,10 +42,10 @@ export function WishlistView() {
     return <div key={item.id} className="flex items-center gap-3 border-b border-subtle py-3">
       <a href={`/sealed/${encodeURIComponent(item.id)}`} className="flex h-20 w-16 shrink-0 items-center justify-center rounded bg-muted">{row?.image_url ? <img src={row.image_url} alt="" className="h-full w-full object-contain" /> : <span className="text-xs text-cream-dim">No image</span>}</a>
       <div className="min-w-0 flex-1"><a className="font-semibold hover:text-accent" href={`/sealed/${encodeURIComponent(item.id)}`}>{item.name}</a>
-        <p className="text-sm text-cream-dim">{current != null ? `Current from $${current.toFixed(2)}` : "No current in-stock price"}</p>
+        <p className="text-sm text-cream-dim">{current != null ? (row?.stale ? `Last known from $${current.toFixed(2)}` : `Current from $${current.toFixed(2)}`) : "No current in-stock price"}{row?.stale && current != null && <span className="ml-1.5 rounded bg-amber-900/40 px-1.5 py-px text-[10px] text-amber-300">Unconfirmed</span>}</p>
         <p className="text-sm text-cream-dim">{baseline != null ? `When added: $${baseline.toFixed(2)}` : "No price recorded when added"}{delta != null && <span className={delta < 0 ? " ml-2 text-green-400" : delta > 0 ? " ml-2 text-red-400" : " ml-2"}>{delta === 0 ? "Unchanged" : `${delta < 0 ? "↓" : "↑"} $${(Math.abs(delta) / 100).toFixed(2)}`}</span>}</p>
       </div>
       <label className="text-sm">Qty <input aria-label={`Quantity for ${item.name}`} className="w-16 bg-muted p-1" type="number" min="1" value={item.quantity} onChange={(e) => { const quantity = Number(e.target.value); if (Number.isInteger(quantity) && quantity > 0) save(read().map((x) => x.id === item.id ? { ...x, quantity } : x)); }} /></label><WishlistButton id={item.id} name={item.name} />
     </div>;
-  })}{items.length > 0 && <p>Estimated subtotal for available items: ${subtotal.toFixed(2)}. Stock quantities and shipping are not confirmed.</p>}</div>;
+  })}{items.length > 0 && <p>Estimated subtotal for available items: ${subtotal.toFixed(2)}. Stock quantities and shipping are not confirmed.{items.some((item) => prices[item.id]?.stale) ? " Some prices are last known and unconfirmed." : ""}</p>}</div>;
 }

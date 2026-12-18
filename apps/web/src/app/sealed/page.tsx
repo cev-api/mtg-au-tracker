@@ -19,13 +19,13 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
   const editionPattern = edition === "collectors" ? "collector.?s? edition" : edition === "gift" ? "gift bundle" : "";
   const minimum = min.trim() && Number.isFinite(Number(min)) && Number(min) >= 0 ? Number(min) : null;
   const maximum = max.trim() && Number.isFinite(Number(max)) && Number(max) >= 0 ? Number(max) : null;
-  const rows = await sql`SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.release_date, p.booster_count,
-    MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) AS cheapest,
-    (SELECT MIN(w.price_aud) FROM sealed_listings w WHERE w.product_id = p.id AND w.in_stock = true AND (${freshSealedListing("w")})) AS wishlist_price,
-    (array_agg(l.image_url ORDER BY l.price_aud) FILTER (WHERE l.in_stock = true AND l.image_url IS NOT NULL AND (${freshSealedListing("l")})))[1] AS image_url,
-    COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) AS stores,
-    bool_or(l.preorder IS TRUE AND l.in_stock = true AND (${freshSealedListing("l")})) AS has_preorder
-    FROM sealed_products p LEFT JOIN sealed_listings l ON l.product_id = p.id
+  const rows = await sql`WITH scoped AS MATERIALIZED (
+    SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.release_date, p.booster_count,
+      l.product_id AS listing_product_id, l.price_aud, l.in_stock, l.image_url, l.preorder,
+      COALESCE(ms.linked_store_id, l.seller_id, l.store_id) AS retailer_key,
+      (${freshSealedListing("l")}) AS fresh
+    FROM sealed_products p
+    LEFT JOIN sealed_listings l ON l.product_id = p.id
       AND (${store} = '' OR l.store_id = ${store} OR EXISTS (SELECT 1 FROM marketplace_sellers m WHERE m.marketplace_store_id = l.store_id AND m.seller_id = l.seller_id AND m.linked_store_id = ${store}))
       AND (${preorder} <> 'exclude' OR l.preorder IS NOT TRUE)
       AND (${selectedState} = '' OR (l.store_id NOT IN ('game_locker', 'ebay_au') AND l.store_id = ANY(${stateStores}::text[])) OR (l.store_id = 'game_locker' AND l.seller_id::text = ANY(${stateSellers}::text[])))
@@ -33,18 +33,37 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
     WHERE p.name ILIKE ${`%${q}%`} AND (${category} = '' OR p.category = ${category})
       AND (${subtype} = '' OR p.subtype = ${subtype}) AND (${set} = '' OR p.set_code = ${set})
       AND (${languagePattern} = '' OR p.name ~* ${languagePattern}) AND (${editionPattern} = '' OR p.name ~* ${editionPattern})
-    GROUP BY p.id HAVING (${selectedState} = '' OR COUNT(l.product_id) > 0)
-      AND (${available} <> '1' OR COUNT(*) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) > 0)
-      AND (${minimum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) >= ${minimum}::numeric)
-      AND (${maximum}::numeric IS NULL OR MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) <= ${maximum}::numeric)
-    ORDER BY CASE WHEN ${sort} = 'highest' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END DESC NULLS LAST,
-      CASE WHEN ${sort} = 'per_pack' AND p.booster_count > 0 THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) / p.booster_count END ASC NULLS LAST,
-      CASE WHEN ${sort} = 'release' THEN p.release_date END DESC NULLS LAST,
-      CASE WHEN ${sort} = 'offers' THEN COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END DESC,
-      CASE WHEN ${sort} = 'price' THEN MIN(l.price_aud) FILTER (WHERE l.in_stock = true AND (${freshSealedListing("l")})) END ASC NULLS LAST,
-      p.name LIMIT 101 OFFSET ${(pageNumber - 1) * 100}`;
+  ), resolved AS MATERIALIZED (
+    SELECT *, COALESCE(BOOL_OR(fresh) OVER (PARTITION BY id), false) AS has_fresh_row
+    FROM scoped
+  ), usable AS MATERIALIZED (
+    -- Prefer fresh listings whenever the product has any fresh observation. Only a
+    -- product with no fresh rows at all falls back to its last-known (stale) offers.
+    SELECT * FROM resolved WHERE NOT has_fresh_row OR fresh
+  )
+  SELECT id, name, set_name, set_code, category, subtype, release_date, booster_count,
+    MIN(price_aud) FILTER (WHERE in_stock = true) AS cheapest,
+    MIN(price_aud) FILTER (WHERE in_stock = true) AS wishlist_price,
+    (array_agg(image_url ORDER BY price_aud) FILTER (WHERE in_stock = true AND image_url IS NOT NULL))[1] AS image_url,
+    COUNT(DISTINCT retailer_key) FILTER (WHERE in_stock = true) AS stores,
+    bool_or(preorder IS TRUE AND in_stock = true) AS has_preorder,
+    (COUNT(listing_product_id) > 0 AND NOT COALESCE(BOOL_OR(fresh), false)) AS stale
+  FROM usable
+  GROUP BY id, name, set_name, set_code, category, subtype, release_date, booster_count
+  HAVING (${selectedState} = '' OR COUNT(listing_product_id) > 0)
+      AND (${available} <> '1' OR COUNT(*) FILTER (WHERE in_stock = true) > 0)
+      AND (${minimum}::numeric IS NULL OR MIN(price_aud) FILTER (WHERE in_stock = true) >= ${minimum}::numeric)
+      AND (${maximum}::numeric IS NULL OR MIN(price_aud) FILTER (WHERE in_stock = true) <= ${maximum}::numeric)
+  ORDER BY CASE WHEN ${sort} = 'highest' THEN MIN(price_aud) FILTER (WHERE in_stock = true) END DESC NULLS LAST,
+      CASE WHEN ${sort} = 'per_pack' AND booster_count > 0 THEN MIN(price_aud) FILTER (WHERE in_stock = true) / booster_count END ASC NULLS LAST,
+      CASE WHEN ${sort} = 'release' THEN release_date END DESC NULLS LAST,
+      CASE WHEN ${sort} = 'offers' THEN COUNT(DISTINCT retailer_key) FILTER (WHERE in_stock = true) END DESC,
+      CASE WHEN ${sort} = 'price' THEN MIN(price_aud) FILTER (WHERE in_stock = true) END ASC NULLS LAST,
+      name LIMIT 101 OFFSET ${(pageNumber - 1) * 100}`;
   const hasMore = rows.length > 100;
   const pageRows = rows.slice(0, 100);
+  const staleRows = pageRows.filter((row) => row.stale === true);
+  const allStale = pageRows.length > 0 && staleRows.length === pageRows.length;
   const linkToPage = (page: number) => { const values = new URLSearchParams(); for (const [key, value] of Object.entries({ q, category, subtype, set, store, state: selectedState, available, preorder, language, edition, min, max, sort })) if (value) values.set(key, value); values.set("page", String(page)); return `/sealed?${values.toString()}`; };
   const [categories, subtypes, sets, stores] = await Promise.all([
     sql`SELECT DISTINCT category FROM sealed_products WHERE category IS NOT NULL ORDER BY category`,
@@ -90,7 +109,13 @@ export default async function SealedPage({ searchParams }: { searchParams: Promi
       <select className={selectClass} name="preorder" defaultValue={preorder}><option value="include">Include preorders</option><option value="exclude">Exclude identified preorders</option></select>
       <input className={selectClass} type="number" min="0" step="0.01" name="min" defaultValue={min} placeholder="Min price" aria-label="Minimum price"/><input className={selectClass} type="number" min="0" step="0.01" name="max" defaultValue={max} placeholder="Max price" aria-label="Maximum price"/>
       <select className={selectClass} name="sort" defaultValue={sort}><option value="price">Lowest price</option><option value="highest">Highest price</option><option value="per_pack">Lowest price per booster</option><option value="name">Name</option><option value="release">Release date</option><option value="offers">Most retailers</option></select><button className="h-10 rounded-lg bg-cta px-4 text-sm font-semibold text-white hover:bg-price">Search</button></form>
-    {pageRows.length === 0 && <p>No products found.</p>}<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{pageRows.map((p) => <SealedProductTile key={p.id} product={p as Parameters<typeof SealedProductTile>[0]["product"]} />)}</div>
+    {pageRows.length === 0 && <p>No products found.</p>}
+    {staleRows.length > 0 && (
+      <p role="status" className="rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">
+        {allStale ? "Sealed price feeds haven’t refreshed recently. Showing last-known prices — availability is unconfirmed." : "Some sealed prices are last known rather than freshly confirmed. Check availability with the retailer before buying."}
+      </p>
+    )}
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{pageRows.map((p) => <SealedProductTile key={p.id} product={p as Parameters<typeof SealedProductTile>[0]["product"]} />)}</div>
     <nav className="flex gap-4 items-center" aria-label="Search pages">{pageNumber > 1 && <a className="text-accent" href={linkToPage(pageNumber - 1)}>← Previous</a>}<span>Page {pageNumber}</span>{hasMore && <a className="text-accent" href={linkToPage(pageNumber + 1)}>Next →</a>}</nav>
   </div>;
 }

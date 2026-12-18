@@ -14,7 +14,7 @@ import { useWantList, toWantListItem } from "@/app/WantListContext";
 import { findWantedItem } from "@/lib/want-list-item";
 import { track } from "@/lib/analytics";
 import { requestedPrinting, resolvePrinting } from "@/lib/printing-selection";
-import { initialListingStock } from "@/lib/listing-stock";
+import { initialListingStock, preferFresh } from "@/lib/listing-stock";
 import { cardNames } from "@/lib/card-names";
 import { defaultPrinting as pickDefaultPrinting } from "@/lib/card-image";
 import { pillClass } from "@/app/Dropdown";
@@ -90,8 +90,9 @@ export function CardDetailView({
   function toggleWanted() {
     if (wanted) { removeItem(wanted.id); return; }
     const candidates = scope;
-    const offers = candidates.flatMap((printing) => printing.prices.filter((price) => price.inStock && price.fresh)
-      .map((price) => ({ printing, price }))).sort((a, b) => Number(a.price.priceAud) - Number(b.price.priceAud));
+    const inStockOffers = candidates.flatMap((printing) => printing.prices.filter((price) => price.inStock)
+      .map((price) => ({ printing, price, fresh: price.fresh })));
+    const offers = preferFresh(inStockOffers).rows.sort((a, b) => Number(a.price.priceAud) - Number(b.price.priceAud));
     const printing = offers[0]?.printing ?? candidates[0];
     if (!printing) return;
     const price = offers[0]?.price;
@@ -115,18 +116,20 @@ export function CardDetailView({
     const selected = scope;
     const inStockPrices = selected
       .flatMap((p) => p.prices)
-      .filter((p) => p.inStock && p.fresh)
-      .map((p) => parseFloat(p.priceAud))
-      .filter((n) => !isNaN(n));
-    if (inStockPrices.length === 0) return null;
+      .filter((p) => p.inStock)
+      .map((p) => ({ value: parseFloat(p.priceAud), fresh: p.fresh }))
+      .filter((p) => !isNaN(p.value));
+    const { rows: prices, stale } = preferFresh(inStockPrices);
+    if (prices.length === 0) return null;
     const usdPrices = selected
       .filter((p) => !p.isFoil && p.usdPrice)
       .map((p) => parseFloat(p.usdPrice!))
       .filter((n) => !isNaN(n));
     return {
-      low: Math.min(...inStockPrices),
-      high: Math.max(...inStockPrices),
+      low: Math.min(...prices.map((p) => p.value)),
+      high: Math.max(...prices.map((p) => p.value)),
       usd: usdPrices.length > 0 ? Math.min(...usdPrices) : null,
+      stale,
     };
   }, [scope]);
 
@@ -233,6 +236,11 @@ export function CardDetailView({
                     <div className="text-cream-dim font-semibold">{fmtAUD(snapshot.high)}</div>
                   </div>
                 </div>
+                {snapshot.stale && (
+                  <div className="mt-1 text-center text-[10px] font-medium text-amber-400 sm:text-right" title="The source has not re-confirmed these offers inside the current-stock window; check the store before relying on the price">
+                    Last known · unconfirmed
+                  </div>
+                )}
               </div>
             )}
             <a href={`/cards/${card.slug ?? card.id}/similar`} className="rounded-lg border border-accent-border bg-muted px-4 py-2 text-sm font-medium text-accent-light hover:text-cream">Find Similar</a>

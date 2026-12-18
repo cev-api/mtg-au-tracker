@@ -309,16 +309,24 @@ export async function getCardMetadata(slug: string): Promise<CardMetadata | null
       c.name,
       c.type_line,
       (
-        SELECT MIN(sp.price_aud::numeric)::text
+        SELECT sp.price_aud::numeric::text
         FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        ORDER BY (${freshListing("sp")}) DESC, sp.price_aud::numeric ASC
+        LIMIT 1
       ) AS cheapest_price,
       (
         -- Distinct retailers, not distinct scraping sources: a marketplace
-        -- seller that is also scraped directly is one retailer.
-        SELECT COUNT(DISTINCT sp.retailer_key)::int
-        FROM card_listings sp
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
+        -- seller that is also scraped directly is one retailer. Prefer fresh
+        -- observations, but fall back to last-known ones if none are fresh.
+        SELECT (CASE WHEN COUNT(*) FILTER (WHERE fresh) > 0
+                     THEN COUNT(DISTINCT retailer_key) FILTER (WHERE fresh)
+                     ELSE COUNT(DISTINCT retailer_key) END)::int
+        FROM (
+          SELECT sp.retailer_key, (${freshListing("sp")}) AS fresh
+          FROM card_listings sp
+          WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        ) scoped
       ) AS store_count,
       (
         SELECT CASE WHEN sp.seller_name IS NOT NULL
@@ -326,8 +334,8 @@ export async function getCardMetadata(slug: string): Promise<CardMetadata | null
                     ELSE s.name END
         FROM card_listings sp
         JOIN stores s ON s.id = sp.store_id
-        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed AND ${freshListing("sp")}
-        ORDER BY sp.price_aud::numeric ASC
+        WHERE sp.card_id = c.id AND sp.in_stock = true AND sp.price_type = 'sell' AND NOT sp.suppressed
+        ORDER BY (${freshListing("sp")}) DESC, sp.price_aud::numeric ASC
         LIMIT 1
       ) AS cheapest_store,
       (
@@ -362,7 +370,7 @@ export async function getStores(): Promise<StoreRow[]> {
  * describes, so it is excluded.
  */
 export async function getStoresWithStock(): Promise<StoreRow[]> {
-  return sql<StoreRow[]>`
+  const fresh = await sql<StoreRow[]>`
     SELECT s.id, s.name, s.base_url, s.logo_url
     FROM stores s
     WHERE s.id <> 'ebay_au' AND (
@@ -377,6 +385,14 @@ export async function getStoresWithStock(): Promise<StoreRow[]> {
       )
     )
     ORDER BY s.name
+  `;
+  if (fresh.length > 0) return fresh;
+  // Never leave the store grid empty when every feed has aged out.
+  return sql<StoreRow[]>`
+    SELECT id, name, base_url, logo_url
+    FROM stores
+    WHERE id <> 'ebay_au' AND scraper_enabled = true
+    ORDER BY name
   `;
 }
 

@@ -33,6 +33,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, schema, withSourceScrapeLock } from "../lib/db.js";
 import {
   CHECKPOINT_PUBLISH_MINUTES,
+  FAST_STORE_CONCURRENCY,
   STAGE_BATCH_SIZE,
   STORE_CONCURRENCY,
   STORE_PUBLISH_PER_STORE,
@@ -40,6 +41,8 @@ import {
 import { requestWebRevalidation } from "../lib/web-revalidate.js";
 import { matchRate, mapWithConcurrency } from "../lib/utils.js";
 import { CardMatcher, type MatchResult } from "../matching/card-matcher.js";
+import { getSharedCardMatcher } from "../lib/card-matcher-cache.js";
+import { PrioritySemaphore } from "../lib/semaphore.js";
 import { matchSourceCard } from "../matching/match-source-card.js";
 import { SourceMatchCache } from "../lib/match-cache.js";
 import type { PageObservation } from "../lib/page-state.js";
@@ -82,6 +85,11 @@ import { logger } from "../lib/logger.js";
 import { canonicalPageKey } from "../matching/identity.js";
 
 const log = logger.child({ component: "run-all" });
+
+// Fast API/Shopify stores have their own lightweight pool; all slower lanes share
+// STORE_CONCURRENCY so a heavy or Game Locker crawl stays single-flight on the VPS.
+const fastStoreSlots = new PrioritySemaphore(FAST_STORE_CONCURRENCY);
+const otherStoreSlots = new PrioritySemaphore(STORE_CONCURRENCY);
 
 // ── Scraper registry ──────────────────────────────────────────────────────────
 // To add a Shopify or CrystalCommerce store, add an entry to stores.config.ts.
@@ -138,6 +146,26 @@ function classifyStoreHealth(total: number, matched: number): StoreHealth["issue
   if (matched === 0) return "zero_matched";
   if (matchRate(matched, total) < LOW_MATCH_RATE_PERCENT) return "low_match_rate";
   return "ok";
+}
+
+/**
+ * Whether this run's verified pages may retire missing offers on those pages.
+ *
+ * Incremental crawls trust per-page verification: Game Locker only marks a page
+ * verified after a complete inventory or an explicit sold-out response, so a
+ * short run that verifies mostly sold-out pages must still delist them instead of
+ * failing a store-wide shrink comparison against the stale offers it is removing.
+ * Full crawls keep the conservative shrink guard because they can delist every
+ * unseen offer in the store.
+ */
+export function pageDelistReliable(input: {
+  incremental: boolean; verifiedEmpty: boolean; total: number; matched: number; previous: number;
+}): boolean {
+  if (input.verifiedEmpty) return true;
+  const healthOk = classifyStoreHealth(input.total, input.matched) === "ok"
+    || (input.incremental && input.total === 0);
+  if (input.incremental) return healthOk;
+  return healthOk && input.matched >= input.previous / 2;
 }
 
 export function offerIdentityOf(card: ScrapedCard): string {
@@ -364,12 +392,14 @@ export async function runStore(
   const verifiedEmpty = scraper instanceof CardCritterScraper && scraper.confirmedEmpty;
   const previous = await previousInStockCount(storeId, runId, incremental).catch(() => 0);
   // An incremental run that verified only empty pages is healthy, not "zero
-  // products": there was nothing to find, and saying otherwise would suppress the
-  // restock it is supposed to be able to detect.
+  // products": there was nothing to find (or the verified pages genuinely sold
+  // out), and saying otherwise would suppress both restocks and delistings.
   const healthOk = classifyStoreHealth(total, matched) === "ok"
-    || (incremental && total === 0 && previous === 0);
+    || (incremental && total === 0);
   const crawlComplete = scraper.crawlComplete !== false && crawlError === null;
-  // Conservative catastrophic-shrink guard. A partial crawl never infers loss.
+  // Page-level delisting trusts each verified page, while whole-store delisting
+  // keeps the conservative catastrophic-shrink guard.
+  const pagesReliable = pageDelistReliable({ incremental, verifiedEmpty, total, matched, previous });
   const reliable = crawlComplete && (verifiedEmpty || (healthOk && matched >= previous / 2));
 
   await completeStagedRun(runId, {
@@ -380,6 +410,7 @@ export async function runStore(
     // A positively verified empty catalogue may delist; "retrieved nothing" may not.
     verifiedEmpty,
     reliable,
+    pagesReliable,
     httpRequests: crawlStats.httpRequests,
     httpRequestsSkipped: crawlStats.requestsSkipped,
     targetsDiscovered: incremental ? crawlStats.targetsDiscovered : null,
@@ -575,9 +606,13 @@ function buildUnmatchedRow(
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
+export type StoreLane = "fast" | "medium" | "heavy" | "game-locker" | "marketplace";
+
 export interface StoreRunOptions {
   /** Restrict the run to these ids. Used by the Game Locker cron and manual runs. */
   only?: readonly string[];
+  /** Restrict the run to particular lanes, so a fast-store tick can be a short job. */
+  lanes?: readonly StoreLane[];
   /** Ignore the persisted schedule. Used by explicit/manual invocations. */
   force?: boolean;
   /** Override the configured publication cadence for this run. */
@@ -585,9 +620,14 @@ export interface StoreRunOptions {
 }
 
 export async function runAllStores(options: StoreRunOptions = {}): Promise<void> {
+  const fastOnly = options.lanes?.length === 1 && options.lanes[0] === "fast";
   await scrapeAllStores(options);
-  await refreshInventorySnapshot().catch((err) =>
-    log.error({ err }, "Inventory snapshot refresh failed after store pass"));
+  // Keep the fast-lane scheduler job short so queued Game Locker/eBay/market
+  // work is not held up by derived-data rebuilds; the slow-lane job refreshes them.
+  if (!fastOnly) {
+    await refreshInventorySnapshot().catch((err) =>
+      log.error({ err }, "Inventory snapshot refresh failed after store pass"));
+  }
 }
 
 /**
@@ -636,10 +676,6 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
     return;
   }
 
-  log.info("Building card matcher index");
-  const matcher = new CardMatcher();
-  await matcher.build();
-
   // Group stores by how many requests their adapter needs. Website publication is
   // per store by default, or per lane when STORE_PUBLISH_PER_STORE is false.
   //
@@ -648,21 +684,37 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   // 100,073 requests (one per card); a Shopify store holding 50k products needs a few
   // hundred cursored queries.
   //
-  // Game Locker is its own lane and is dispatched LAST. It holds the same share of the
-  // catalogue as every other store combined but needs an order of magnitude more
-  // requests, so while it runs it owns the box's slow disks. In its own lane it starts
-  // immediately and the rest of the catalogue is fresh within minutes.
+  // Game Locker is its own lane. It holds the same share of the catalogue as every
+  // other store combined but needs an order of magnitude more requests, so while it
+  // runs it owns the box's slow disks.
   const gameLockerIds = new Set(["game_locker"]);
   const marketplaceIds = new Set(["bzaar", "fetch_tcg"]);
   const heavyIds = new Set(crystalCommerceStores().map((c) => c.id));
   // One page per set (Playwright), one page per product (WooCommerce), or one page per
   // 36 listings (Magento): slow, but not hours.
   const mediumIds = new Set([...wooCommerceStores().map((c) => c.id), ...magentoStores().map((c) => c.id), "mtg_mate"]);
-  const gameLockerStores = enabledStores.filter((s) => gameLockerIds.has(s.id));
-  const marketplaceStores = enabledStores.filter((s) => marketplaceIds.has(s.id));
-  const heavyStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && heavyIds.has(s.id));
-  const mediumStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !heavyIds.has(s.id) && mediumIds.has(s.id));
-  const fastStores = enabledStores.filter((s) => !gameLockerIds.has(s.id) && !marketplaceIds.has(s.id) && !heavyIds.has(s.id) && !mediumIds.has(s.id));
+  const laneFor = (storeId: string): StoreLane => {
+    if (gameLockerIds.has(storeId)) return "game-locker";
+    if (marketplaceIds.has(storeId)) return "marketplace";
+    if (heavyIds.has(storeId)) return "heavy";
+    if (mediumIds.has(storeId)) return "medium";
+    return "fast";
+  };
+  const selectedLanes = options.lanes ? new Set(options.lanes) : null;
+  const scopedStores = selectedLanes
+    ? enabledStores.filter((store) => selectedLanes.has(laneFor(store.id)))
+    : enabledStores;
+  if (scopedStores.length === 0) {
+    log.info({ lanes: options.lanes }, "No sources due in requested lanes — done");
+    return;
+  }
+  const gameLockerStores = scopedStores.filter((s) => laneFor(s.id) === "game-locker");
+  const marketplaceStores = scopedStores.filter((s) => laneFor(s.id) === "marketplace");
+  const heavyStores = scopedStores.filter((s) => laneFor(s.id) === "heavy");
+  const mediumStores = scopedStores.filter((s) => laneFor(s.id) === "medium");
+  const fastStores = scopedStores.filter((s) => laneFor(s.id) === "fast");
+
+  const matcher = await getSharedCardMatcher();
 
   log.info(
     {
@@ -672,6 +724,7 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
       gameLocker: gameLockerStores.map((s) => s.id),
       marketplace: marketplaceStores.map((s) => s.id),
       concurrency: STORE_CONCURRENCY,
+      fast_concurrency: FAST_STORE_CONCURRENCY,
     },
     "Starting store scrapes",
   );
@@ -699,11 +752,18 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
   const fastGroupPublished = new Promise<void>((resolve) => {
     openGameLocker = resolve;
   });
-  const runLane = (group: string, stores: typeof fastStores, concurrency: number) =>
-    mapWithConcurrency(stores, concurrency, async (store) => {
+  const runLane = (group: string, stores: typeof fastStores, concurrency: number, priority: number) => {
+    const slots = group === "fast" ? fastStoreSlots : otherStoreSlots;
+    return mapWithConcurrency(stores, concurrency, async (store) => {
       const onCheckpoint = (cardIds: readonly string[], reason: string) =>
         queueRefresh(reason, [store.id], cardIds);
-      const health = await scrapeStore(store.id, matcher, onCheckpoint);
+      const release = await slots.acquire(priority);
+      let health: StoreHealth;
+      try {
+        health = await scrapeStore(store.id, matcher, onCheckpoint);
+      } finally {
+        release();
+      }
       if (publishPerStore) await publishStores(`store:${store.id}`, [health]);
       return health;
     }).then(async (health) => {
@@ -711,19 +771,25 @@ async function scrapeAllStores(options: StoreRunOptions): Promise<void> {
       if (!publishPerStore) await publishStores(`group:${group}`, health);
       return health;
     });
+  };
 
-  const fastLane = runLane("fast", fastStores, STORE_CONCURRENCY).finally(openGameLocker);
-  const mediumLane = runLane("medium", mediumStores, 1);
-  const heavyLane = runLane("heavy", heavyStores, 1);
-  const gameLockerLane = fastGroupPublished.then(() => runLane("game-locker", gameLockerStores, 1));
-  const marketplaceLane = fastGroupPublished.then(() => runLane("marketplace", marketplaceStores, 1));
+  // Fast stores use their own lightweight pool and finish/publish first; everything
+  // else then shares STORE_CONCURRENCY slots. Game Locker and marketplaces take
+  // priority over slow medium/heavy stores once the fast group is complete.
+  const fastLane = runLane("fast", fastStores, FAST_STORE_CONCURRENCY, 0).finally(openGameLocker);
+  const mediumLane = fastGroupPublished.then(() => runLane("medium", mediumStores, 1, 2));
+  const heavyLane = fastGroupPublished.then(() => runLane("heavy", heavyStores, 1, 2));
+  const gameLockerLane = fastGroupPublished.then(() => runLane("game-locker", gameLockerStores, 1, 1));
+  const marketplaceLane = fastGroupPublished.then(() => runLane("marketplace", marketplaceStores, 1, 1));
 
   const [fastHealth, mediumHealth, heavyHealth, gameLockerHealth, marketplaceHealth] = await Promise.all([
     fastLane, mediumLane, heavyLane, gameLockerLane, marketplaceLane,
   ]);
 
   logLaneDone("all", [...fastHealth, ...mediumHealth, ...heavyHealth, ...gameLockerHealth, ...marketplaceHealth]);
-  await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
+  if (!options.lanes || options.lanes.some((lane) => lane !== "fast")) {
+    await refreshMarket().catch((err) => log.error({ err }, "Prospective market refresh failed"));
+  }
 }
 
 /**

@@ -305,28 +305,28 @@ export const CC_CONCURRENCY = positiveIntEnv("CC_CONCURRENCY", 3);
 // offers, so it dominates a run. The crawl is now incremental: every page has a
 // persisted due time, and only due pages are fetched. These intervals are the
 // scheduling classes; `GL_MAX_VERIFICATION_AGE_HOURS` is the hard bound that no
-// class may exceed, and it exists because the site treats an offer older than
-// three days as no longer current (search-v2, similar cards, market refresh).
+// class may exceed. The freshness SLA is 24h for every source.
 
 export const GL_CONCURRENCY = positiveIntEnv("GL_CONCURRENCY", 5);
 export const GL_RATE = positiveIntEnv("GL_RATE", 4);
 /** Diagnostic runs only: truncates the page count and marks inventory incomplete. 0 = no cap. */
 export const GL_MAX_CARDS = nonNegativeIntEnv("GL_MAX_CARDS", 0);
 
+// The whole catalogue is refreshed inside 24h. Class intervals are 18h rather
+// than 24h so a 3-hourly run plus publication/scheduler slack still lands inside
+// the 24h ceiling.
 /** Pages that changed on the last verification, and pages never verified. */
-export const GL_CHANGED_REFRESH_HOURS = positiveIntEnv("GL_CHANGED_REFRESH_HOURS", 24);
+export const GL_CHANGED_REFRESH_HOURS = positiveIntEnv("GL_CHANGED_REFRESH_HOURS", 18);
 /** Pages verified unchanged, but whose offers still need to look current. */
-export const GL_STABLE_REFRESH_HOURS = positiveIntEnv("GL_STABLE_REFRESH_HOURS", 48);
+export const GL_STABLE_REFRESH_HOURS = positiveIntEnv("GL_STABLE_REFRESH_HOURS", 18);
 /** Verified pages with no in-stock offers. Nothing can go stale, so this is the longest class. */
-export const GL_EMPTY_REFRESH_HOURS = positiveIntEnv("GL_EMPTY_REFRESH_HOURS", 168);
+export const GL_EMPTY_REFRESH_HOURS = positiveIntEnv("GL_EMPTY_REFRESH_HOURS", 18);
 /**
- * Hard ceiling on how long any offer-bearing page may go unverified. 72h is the
- * freshness window the web app's "current price" queries already apply, so a
- * longer interval would silently drop stock from those views rather than merely
- * showing it older. Raising it requires moving those readers to page-level
- * verification first (see docs/scraper-performance.md).
+ * Hard ceiling on how long any offer-bearing page may go unverified. The
+ * freshness SLA is 24h; the web app's current-price filter remains wider as a
+ * safety net for outages.
  */
-export const GL_MAX_VERIFICATION_AGE_HOURS = positiveIntEnv("GL_MAX_VERIFICATION_AGE_HOURS", 72);
+export const GL_MAX_VERIFICATION_AGE_HOURS = positiveIntEnv("GL_MAX_VERIFICATION_AGE_HOURS", 24);
 /** A single run will not fetch more than this; the remainder stays due and is reported overdue. */
 export const GL_MAX_PAGES_PER_RUN = positiveIntEnv("GL_MAX_PAGES_PER_RUN", 40_000);
 /** Failed-page retry backoff, doubled per consecutive failure up to one day. */
@@ -343,8 +343,8 @@ export const GL_FAILURE_RETRY_MINUTES = positiveIntEnv("GL_FAILURE_RETRY_MINUTES
  * already in flight are awaited, their pages are staged and published, and anything
  * unprocessed stays due for the next run.
  *
- * Default 120 min against a 240 min source interval leaves half the interval as
- * headroom for retries, publication and scheduler jitter.
+ * Default 120 min against a 180 min source interval leaves an hour for retries,
+ * publication and scheduler jitter.
  */
 export const GL_MAX_RUN_MINUTES = positiveIntEnv("GL_MAX_RUN_MINUTES", 120);
 /**
@@ -352,7 +352,7 @@ export const GL_MAX_RUN_MINUTES = positiveIntEnv("GL_MAX_RUN_MINUTES", 120);
  * often. It can only *shorten* an interval — demand never extends one, and a run
  * with no demand data behaves exactly as before.
  */
-export const GL_DEMAND_REFRESH_HOURS = positiveIntEnv("GL_DEMAND_REFRESH_HOURS", 24);
+export const GL_DEMAND_REFRESH_HOURS = positiveIntEnv("GL_DEMAND_REFRESH_HOURS", 18);
 /** How far back to look for demand. Older searches say nothing about current interest. */
 export const GL_DEMAND_WINDOW_DAYS = positiveIntEnv("GL_DEMAND_WINDOW_DAYS", 30);
 /** Cap on demanded card names folded into one run's priority pass. */
@@ -363,7 +363,7 @@ export const GL_DEMAND_MAX_CARDS = positiveIntEnv("GL_DEMAND_MAX_CARDS", 5000);
  * usually genuinely empty. An empty page carries no offer that can go stale, so
  * the verification-age ceiling does not apply to it; this interval is the bound.
  */
-export const GL_RESTOCK_REFRESH_HOURS = positiveIntEnv("GL_RESTOCK_REFRESH_HOURS", 48);
+export const GL_RESTOCK_REFRESH_HOURS = positiveIntEnv("GL_RESTOCK_REFRESH_HOURS", 18);
 
 // ── Durable staging ──────────────────────────────────────────────────────────
 
@@ -392,7 +392,7 @@ export const CARD_LISTINGS_INCREMENTAL_MAX_CARDS = positiveIntEnv("CARD_LISTINGS
  * no longer has to finish Game Locker before it can complete, and a long crawl no
  * longer makes tomorrow's whole run a no-op. Empty string disables it.
  */
-export const CRON_GAME_LOCKER = stringEnv("SCRAPE_CRON_GAME_LOCKER", "0 */4 * * *");
+export const CRON_GAME_LOCKER = stringEnv("SCRAPE_CRON_GAME_LOCKER", "0 */3 * * *");
 
 // ── Persistent matching reuse ────────────────────────────────────────────────
 
@@ -432,13 +432,16 @@ export function parserRevisionFor(storeId: string): number {
 // ── Store orchestration ──────────────────────────────────────────────────────
 
 /**
- * Stores scraped in parallel by runAllStores(). CrystalCommerce stores (1.5–4h)
- * don't count against this — they run in their own lane beside the pool.
+ * Maximum concurrent non-fast store scrapers across the medium, heavy, Game Locker
+ * and marketplace lanes. Fast Shopify/API stores have their own lightweight pool
+ * (`FAST_STORE_CONCURRENCY`) because they need no browser and can finish quickly.
  *
  * Kept low because a store that hits a bot challenge launches its own Chromium
  * via BaseScraper — this bounds the worst-case number of live browsers.
  */
 export const STORE_CONCURRENCY = positiveIntEnv("STORE_CONCURRENCY", 3);
+/** Concurrent fast-lane (Shopify/Storefront API) stores. */
+export const FAST_STORE_CONCURRENCY = positiveIntEnv("FAST_STORE_CONCURRENCY", 2);
 /** Refresh website listings as each store completes; false publishes after each lane. */
 export const STORE_PUBLISH_PER_STORE = boolEnv("STORE_PUBLISH_PER_STORE", true);
 
@@ -451,8 +454,11 @@ export const STORE_PUBLISH_PER_STORE = boolEnv("STORE_PUBLISH_PER_STORE", true);
  */
 export const SCHEDULE_ENABLED = boolEnv("SCHEDULE_ENABLED", true);
 
-/** Cadence for a source with no explicit override. 24h preserves the old nightly behaviour. */
-export const SCHEDULE_DEFAULT_INTERVAL_MINUTES = positiveIntEnv("SCHEDULE_DEFAULT_INTERVAL_MINUTES", 1440);
+/**
+ * Cadence for a source with no explicit override. 20h leaves 4h of slack for
+ * cron ticks and queue waits so no store exceeds the 24h freshness SLA.
+ */
+export const SCHEDULE_DEFAULT_INTERVAL_MINUTES = positiveIntEnv("SCHEDULE_DEFAULT_INTERVAL_MINUTES", 1200);
 
 /** Cheap Storefront/API stores refresh more often; bespoke HTML crawls keep the daily default. */
 export const FAST_SOURCE_INTERVAL_MINUTES = positiveIntEnv("FAST_SOURCE_INTERVAL_MINUTES", 720);
@@ -484,10 +490,11 @@ export const SCHEDULE_DUE_TOLERANCE_MINUTES = positiveIntEnv("SCHEDULE_DUE_TOLER
 export const SOURCE_INTERVAL_MINUTES: Readonly<Record<string, number>> = {
   // Runs in its own cron lane; the page-level scheduler inside the crawl decides
   // which of its 100k pages are actually due.
-  game_locker: positiveIntEnv("GL_SOURCE_INTERVAL_MINUTES", 240),
-  // ~1.5-4h per sweep; a daily cadence keeps its prices current without stacking
-  // two sweeps on the same disks.
-  games_cube: positiveIntEnv("CC_SOURCE_INTERVAL_MINUTES", 1440),
+  game_locker: positiveIntEnv("GL_SOURCE_INTERVAL_MINUTES", 180),
+  // ~1.5-4h per sweep; 20h leaves queue slack while staying under the 24h SLA.
+  games_cube: positiveIntEnv("CC_SOURCE_INTERVAL_MINUTES", 1200),
   // Cloudflare paces MTG Mate to ~45 minutes of probes per run.
-  mtg_mate: positiveIntEnv("MTGMATE_SOURCE_INTERVAL_MINUTES", 1440),
+  mtg_mate: positiveIntEnv("MTGMATE_SOURCE_INTERVAL_MINUTES", 1200),
+  // eBay's API quota is daily; keep it at one run per day and catch up on ticks.
+  ebay_au: positiveIntEnv("EBAY_SOURCE_INTERVAL_MINUTES", 1440),
 };

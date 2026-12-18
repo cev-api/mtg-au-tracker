@@ -3,9 +3,11 @@ import { intervalMinutesFor, retryDelayMinutes, sourceStatusIsFailure } from "./
 
 describe("source scheduling policy", () => {
   it("uses explicit overrides and a faster default for Shopify stores", () => {
-    expect(intervalMinutesFor("game_locker")).toBe(240);
+    expect(intervalMinutesFor("game_locker")).toBe(180);
+    expect(intervalMinutesFor("games_cube")).toBe(1200);
+    expect(intervalMinutesFor("ebay_au")).toBe(1440);
     expect(intervalMinutesFor("guf")).toBe(720);
-    expect(intervalMinutesFor("not_a_registered_store")).toBe(1440);
+    expect(intervalMinutesFor("not_a_registered_store")).toBe(1200);
   });
 
   it("only treats successful or manual runs as non-failures", () => {

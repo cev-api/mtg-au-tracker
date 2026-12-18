@@ -11,6 +11,17 @@ export function initialListingStock(hasPrinting: boolean): ListingStock | null {
 }
 
 /**
+ * Prefer fresh observations; if there are none, fall back to the last-known rows
+ * instead of rendering nothing. `stale` says the fallback happened (and only when
+ * there was something stale to show).
+ */
+export function preferFresh<T extends { fresh: boolean }>(rows: T[]): { rows: T[]; stale: boolean } {
+  const fresh = rows.filter((row) => row.fresh);
+  if (fresh.length > 0) return { rows: fresh, stale: false };
+  return { rows, stale: rows.length > 0 };
+}
+
+/**
  * Keep available offers above unavailable ones while preserving the caller's
  * chosen price order inside each group. Only used when every stock state is shown.
  *

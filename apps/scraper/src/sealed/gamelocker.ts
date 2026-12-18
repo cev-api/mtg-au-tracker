@@ -1,6 +1,12 @@
 import type { ScrapedCard } from "@mtg-au/shared";
 import { BaseScraper } from "../stores/base-scraper.js";
-import { GAMELOCKER_BASE, readCatalogueItems, readSellers, readSitemapCards } from "../stores/gamelocker.js";
+import {
+  catalogueIdFromPageUrl,
+  GAMELOCKER_BASE,
+  readCatalogueItems,
+  readSellers,
+  readSitemapCards,
+} from "../stores/gamelocker.js";
 import { buildSealedMatcher, type SealedMatcher } from "./matching.js";
 
 type Product = { id: string; name: string };
@@ -55,7 +61,8 @@ export class GameLockerSealedScraper extends BaseScraper {
     }
     if (!targets.size) throw new Error("No Game Locker sealed candidates discovered");
     for (const url of targets) {
-      const items = readCatalogueItems(await this.fetchHtmlDirect(url));
+      const catalogueId = catalogueIdFromPageUrl(url);
+      const items = catalogueId ? readCatalogueItems(await this.fetchHtmlDirect(url), catalogueId) : [];
       if (!items.length) throw new Error(`Game Locker product page missing catalogue data: ${url}`);
       for (const item of items) yield* marketplaceOffers(item, url, products, sellerNames);
     }

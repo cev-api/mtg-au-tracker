@@ -7,7 +7,7 @@ import {
 describe("parseSearchParams", () => {
   it("applies defaults", () => {
     const s = parseSearchParams({ q: " bolt " });
-    expect(s).toMatchObject({ q: "bolt", view: "printing", sort: "price_asc", page: 1 });
+    expect(s).toMatchObject({ q: "bolt", view: "printing", sort: "relevance", page: 1 });
     expect(s.filters.store).toEqual([]);
   });
 
@@ -17,7 +17,7 @@ describe("parseSearchParams", () => {
 
   it("rejects unknown view, sort and bad pages", () => {
     const s = parseSearchParams({ view: "grid", sort: "random", page: "-3" });
-    expect(s).toMatchObject({ view: "printing", sort: "price_asc", page: 1 });
+    expect(s).toMatchObject({ view: "printing", sort: "relevance", page: 1 });
   });
 
   it("falls back to the remembered view only when the URL has none", () => {

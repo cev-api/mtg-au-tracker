@@ -32,7 +32,7 @@ export type SetCard = {
 };
 
 export type SetStoreCoverage = { id: string; name: string; inStock: number };
-export type SetMarketOffer = { price: number; sellerCount: number; href?: string };
+export type SetMarketOffer = { price: number; sellerCount: number; href?: string; stale?: boolean };
 
 export const getSetCatalog = unstable_cache(async (): Promise<CatalogSet[]> => {
   return sql<CatalogSet[]>`
@@ -157,21 +157,35 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
   if (!collectorNumbers.length) return { stores, offers };
   const [rows, links] = await Promise.all([sql<{
     id: string | null; name: string | null; inStock: number;
-    collectorNumber: string | null; price: string; sellerCount: number;
+    collectorNumber: string | null; price: string; sellerCount: number; stale: boolean;
   }[]>`
+    WITH candidates AS MATERIALIZED (
+      SELECT l.store_id, l.retailer_key, p.collector_number, l.price_aud::numeric AS price,
+        (${freshListing("l")}) AS fresh
+      FROM printings p
+      JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id)
+        AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+      WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
+    ), usable AS MATERIALIZED (
+      -- Keep fresh offers where a collector number has any; otherwise fall back to
+      -- its last-known offers rather than dropping the card from market stats.
+      SELECT * FROM (
+        SELECT *, COALESCE(BOOL_OR(fresh) OVER (PARTITION BY collector_number), false) AS has_fresh
+        FROM candidates
+      ) c
+      WHERE fresh OR NOT has_fresh
+    )
     SELECT s.id, s.name, coverage."inStock", coverage.collector_number AS "collectorNumber",
-      coverage.price, coverage."sellerCount"
+      coverage.price, coverage."sellerCount", coverage.stale
     FROM (
-      SELECT l.store_id, p.collector_number, COUNT(DISTINCT p.collector_number)::int AS "inStock",
-        MIN(l.price_aud::numeric) AS price,
+      SELECT store_id, collector_number, COUNT(DISTINCT collector_number)::int AS "inStock",
+        MIN(price) AS price,
         -- Retailers, not scrape sources: a marketplace seller linked to a store it is
         -- also scraped from is one shop, and must not be counted twice.
-        COUNT(DISTINCT l.retailer_key)::int AS "sellerCount"
-      FROM printings p
-      JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed AND ${freshListing("l")}
-      WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
-        AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
-      GROUP BY GROUPING SETS ((l.store_id), (p.collector_number))
+        COUNT(DISTINCT retailer_key)::int AS "sellerCount",
+        NOT COALESCE(BOOL_OR(fresh), false) AS stale
+      FROM usable
+      GROUP BY GROUPING SETS ((store_id), (collector_number))
     ) coverage
     LEFT JOIN stores s ON s.id = coverage.store_id
     WHERE coverage.store_id IS NULL OR s.id IS NOT NULL
@@ -187,8 +201,8 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
     LEFT JOIN LATERAL (
       SELECT l.price_aud
       FROM card_listings l
-      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
-      ORDER BY l.price_aud::numeric, l.store_id, l.id
+      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
+      ORDER BY (${freshListing("l")}) DESC, l.price_aud::numeric, l.store_id, l.id
       LIMIT 1
     ) offer ON TRUE
     WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
@@ -200,10 +214,10 @@ export async function getSetMarket(code: string, collectorNumbers: string[]) {
   for (const { collectorNumber, cardId, slug, printingId } of links) {
     hrefs.set(collectorNumber, cardHref(slug, cardId, { printing: printingId }));
   }
-  for (const { id, name, inStock, collectorNumber, price, sellerCount } of rows) {
+  for (const { id, name, inStock, collectorNumber, price, sellerCount, stale } of rows) {
     if (collectorNumber !== null) {
       const href = hrefs.get(collectorNumber);
-      offers.set(collectorNumber, { price: Number(price), sellerCount, ...(href ? { href } : {}) });
+      offers.set(collectorNumber, { price: Number(price), sellerCount, stale, ...(href ? { href } : {}) });
     } else if (id !== null && name !== null) stores.push({ id, name, inStock });
   }
   return { stores, offers };
@@ -226,6 +240,8 @@ export type SetCardOffer = {
   storeId: string | null;
   storeName: string | null;
   price: string | null;
+  /** The offer shown is a last-known fallback because no fresh offer exists for this printing. */
+  stale: boolean;
   url: string | null;
   /** Other tracked stores with this printing in stock, and their cheapest price. */
   otherStores: number;
@@ -242,9 +258,13 @@ export type SetCatalogueFinish = {
 export async function getSetCatalogueFinishes(code: string, collectorNumbers: string[], storeId: string | null) {
   if (!collectorNumbers.length) return [];
   return sql<SetCatalogueFinish[]>`
-    SELECT p.collector_number AS "collectorNumber", p.finish, MIN(l.price_aud::numeric)::text AS price
+    SELECT p.collector_number AS "collectorNumber", p.finish,
+      COALESCE(
+        MIN(l.price_aud::numeric) FILTER (WHERE ${freshListing("l")}),
+        MIN(l.price_aud::numeric)
+      )::text AS price
     FROM printings p
-    LEFT JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed AND ${freshListing("l")}
+    LEFT JOIN card_listings l ON (l.card_id, l.printing_id) = (p.card_id, p.id) AND NOT l.suppressed
       AND l.in_stock AND l.price_type = 'sell'
       ${storeId ? sql`AND l.store_id = ${storeId}` : sql``}
     WHERE p.set_code = ${code} AND p.collector_number = ANY(${collectorNumbers}::text[])
@@ -260,28 +280,29 @@ export async function getSetCardOffers(code: string, collectorNumbers: string[],
       c.id AS "cardId", c.slug, p.id AS "printingId", p.image_uri AS "imageUri", offer.store_id AS "storeId",
       CASE WHEN offer.seller_name IS NOT NULL
         THEN offer.seller_name || ' (via ' || s.name || ')'
-        ELSE s.name END AS "storeName", offer.price_aud AS price, offer.url,
+        ELSE s.name END AS "storeName", offer.price_aud AS price, COALESCE(NOT offer.fresh, false) AS stale, offer.url,
       p.rarity, p.is_foil AS "isFoil", p.finish, p.border_color AS "borderColor", p.frame_effects AS "frameEffects", p.promo_types AS "promoTypes",
       offer.condition, offer.shipping_aud AS "shippingAud",
       -- Same "+N more stores" the search tiles show, for the printing this row displays.
       (SELECT count(DISTINCT l2.retailer_key)::int FROM card_listings l2
         WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
-          AND NOT l2.suppressed AND ${freshListing("l2")}
+          AND NOT l2.suppressed AND (${freshListing("l2")} OR offer.fresh IS NOT TRUE)
           ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
           AND l2.retailer_key IS DISTINCT FROM offer.retailer_key) AS "otherStores",
       (SELECT MIN(l2.price_aud::numeric) FROM card_listings l2
         WHERE l2.card_id = p.card_id AND l2.printing_id = p.id AND l2.in_stock AND l2.price_type = 'sell'
-          AND NOT l2.suppressed AND ${freshListing("l2")}
+          AND NOT l2.suppressed AND (${freshListing("l2")} OR offer.fresh IS NOT TRUE)
           ${storeId ? sql`AND l2.store_id = ${storeId}` : sql``}
           AND l2.retailer_key IS DISTINCT FROM offer.retailer_key) AS "otherMin"
     FROM printings p
     JOIN cards c ON c.id = p.card_id
     LEFT JOIN LATERAL (
-      SELECT l.id, l.store_id, l.retailer_key, l.seller_name, l.price_aud, l.url, l.condition, l.shipping_aud
+      SELECT l.id, l.store_id, l.retailer_key, l.seller_name, l.price_aud, l.url, l.condition, l.shipping_aud,
+        (${freshListing("l")}) AS fresh
       FROM card_listings l
-      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed AND ${freshListing("l")}
+      WHERE (l.card_id, l.printing_id) = (p.card_id, p.id) AND l.in_stock AND l.price_type = 'sell' AND NOT l.suppressed
         ${storeId ? sql`AND l.store_id = ${storeId}` : sql``}
-      ORDER BY l.price_aud::numeric, l.store_id, l.id
+      ORDER BY (${freshListing("l")}) DESC, l.price_aud::numeric, l.store_id, l.id
       LIMIT 1
     ) offer ON TRUE
     LEFT JOIN stores s ON s.id = offer.store_id

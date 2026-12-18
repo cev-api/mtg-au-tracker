@@ -109,6 +109,11 @@ function Results({ result, rendered, filtersHidden }: { result: SearchV2Result; 
             No exact match for &ldquo;{rendered.q}&rdquo;. Showing the closest cards instead.
           </p>
         )}
+        {result.stale && (
+          <p role="status" className="mb-4 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">
+            Live prices haven&rsquo;t refreshed recently. Showing last-known listings — check stock with the retailer before buying.
+          </p>
+        )}
         {result.tiles.length === 0 && total > 0 ? (
           <p className="text-cream-dim">
             There&rsquo;s no page {state.page}.{" "}

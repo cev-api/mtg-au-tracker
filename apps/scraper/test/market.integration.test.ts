@@ -45,8 +45,8 @@ type Engine = {
   transaction: <T>(fn: (tx: Engine) => Promise<T>) => Promise<T>;
 };
 let pg: Engine;
-async function rows<T = Record<string, unknown>>(s: string) {
-  return (await pg.query<T>(s)).rows;
+async function rows<T = Record<string, unknown>>(s: string, args?: unknown[]) {
+  return (await pg.query<T>(s, args)).rows;
 }
 const card = (
   printing = "p1",
@@ -136,6 +136,21 @@ async function scrapeFlexible(
     }) as never,
   );
 }
+const GAME_LOCKER_FELL_ID = "47aea8b8-07dc-4df9-977c-b662dd47e953";
+const GAME_LOCKER_FELL_URL = `https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell/${GAME_LOCKER_FELL_ID}`;
+const gameLockerFixture = (name: string) =>
+  readFileSync(new URL(`../src/stores/fixtures/${name}`, import.meta.url), "utf8");
+
+async function insertGameLockerPageState(url: string, due: "now" | "later") {
+  await pg.query(
+    `INSERT INTO source_page_state(store_id, page_key, page_url, classification, next_due_at,
+       offer_count, last_verified_at, verifications)
+     VALUES ('game_locker', $1, $1, 'stable', ${due === "now" ? "now()" : "now() + INTERVAL '2 days'"}, 1,
+       now() - INTERVAL '1 hour', 1)`,
+    [url],
+  );
+}
+
 describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
   beforeAll(async () => {
     const { PGlite } = createRequire(import.meta.url)(
@@ -230,12 +245,17 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
       CREATE TABLE price_history(printing_id text,store_id text,price_type text,recorded_at date,price_aud text,
         UNIQUE(printing_id,store_id,price_type,recorded_at));
       CREATE TABLE sets(set_code text PRIMARY KEY,set_name text,set_type text,parent_set_code text);
-      CREATE TABLE card_searches(card_id text,searched_at timestamp);`);
+      CREATE TABLE card_searches(card_id text,searched_at timestamp);
+      CREATE TABLE card_listings(card_id text, retailer_key text, suppressed boolean);`);
     const migrations = [
       "0025_market_observations.sql",
       "0026_incremental_scraper.sql",
       "0027_durable_staging.sql",
       "0028_verified_empty.sql",
+      "0031_source_cooldown.sql",
+      "0033_messy_menace.sql",
+      "0034_source_schedule_failures.sql",
+      "0036_page_delist_reliability.sql",
     ].map((name) => readFileSync(new URL(`../drizzle/${name}`, import.meta.url), "utf8"));
     await (
       state.db as {
@@ -250,9 +270,10 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
         if (statement.trim()) await tx.execute(sql.raw(statement));
       }
     });
-    await pg.exec(
-      `CREATE TABLE card_listings AS SELECT 'c1'::text AS card_id, 'store:a'::text AS retailer_key, false AS suppressed, sp.* FROM store_prices sp`,
-    );
+    await pg.exec(`
+      DROP TABLE card_listings;
+      CREATE TABLE card_listings AS SELECT 'c1'::text AS card_id, 'store:a'::text AS retailer_key, false AS suppressed, sp.* FROM store_prices sp
+    `);
   }, 30000);
   beforeEach(async () => {
     await pg.exec(`TRUNCATE cards,printings,sets,stores,store_prices,unmatched_cards,marketplace_sellers,price_history,
@@ -1033,6 +1054,209 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     )).toEqual([{ offer_count: 1 }]);
   });
 
+  it("delists offers on a verified page even when the incremental crawl was partial", async () => {
+    const observation = (url: string, offers: number, fingerprint: string) => ({
+      pageKey: url, pageUrl: url, verified: true, offers, fingerprint,
+    });
+    const page1 = "https://a.test/page/1";
+    const page2 = "https://a.test/page/2";
+    const p1Card = card("p1", { sourceUrl: page1, sourceVariantId: "v1" });
+    const p3Card = card("p3", { sourceUrl: page1, sourceVariantId: "v3" });
+    const p2Card = card("p2", { sourceUrl: page2, sourceVariantId: "v2" });
+    await scrapeFlexible(
+      "a",
+      [p1Card, p3Card, p2Card],
+      {
+        schedule: true,
+        observations: [observation(page1, 2, "page-1-two"), observation(page2, 1, "page-2-one")],
+      },
+    );
+    // The crawl is incomplete because of budget/backlog elsewhere. The page we did
+    // verify is complete, so its missing offer must still be retired while the
+    // unfetched page keeps its stock.
+    const health = await scrapeFlexible("a", [p1Card], {
+      schedule: true,
+      complete: false,
+      observations: [observation(page1, 1, "page-1-one")],
+    });
+    expect(health.issue).toBe("partial");
+    expect(await rows("SELECT printing_id,in_stock FROM store_prices ORDER BY printing_id")).toEqual([
+      { printing_id: "p1", in_stock: true },
+      { printing_id: "p2", in_stock: true },
+      { printing_id: "p3", in_stock: false },
+    ]);
+  }, 30000);
+
+  it("delists a verified sold-out page even when the incremental run yields no offers", async () => {
+    const url = "https://a.test/sold-out";
+    await scrapeFlexible("a", [card("p1", { sourceUrl: url })], {
+      schedule: true,
+      observations: [{ pageKey: url, pageUrl: url, verified: true, offers: 1, fingerprint: "one" }],
+    });
+    await scrapeFlexible("a", [], {
+      schedule: true,
+      complete: false,
+      observations: [{ pageKey: url, pageUrl: url, verified: true, offers: 0, fingerprint: "empty" }],
+    });
+    expect(await rows("SELECT printing_id,in_stock FROM store_prices")).toEqual([
+      { printing_id: "p1", in_stock: false },
+    ]);
+    expect(await rows("SELECT printing_id FROM offer_events WHERE event_type='disappeared'")).toEqual([
+      { printing_id: "p1" },
+    ]);
+  }, 30000);
+
+  it("retires offers on a page removed from the sitemap even when the crawl is partial", async () => {
+    const url = "https://a.test/retired";
+    await scrapeFlexible("a", [card("p1", { sourceUrl: url })], {
+      schedule: true,
+      observations: [{ pageKey: url, pageUrl: url, verified: true, offers: 1, fingerprint: "one" }],
+    });
+    await scrapeFlexible("a", [], {
+      schedule: true,
+      complete: false,
+      observations: [{
+        pageKey: url, pageUrl: url, verified: false, offers: 0, fingerprint: null, retired: true,
+      }],
+    });
+    expect(await rows("SELECT printing_id,in_stock FROM store_prices")).toEqual([
+      { printing_id: "p1", in_stock: false },
+    ]);
+    expect(await rows("SELECT printing_id FROM offer_events WHERE event_type='disappeared'")).toEqual([
+      { printing_id: "p1" },
+    ]);
+  }, 30000);
+
+  it("keeps a page missing from a partial sitemap pending and verifies it instead of delisting", async () => {
+    const { GameLockerScraper } = await import("../src/stores/gamelocker.js");
+    const { runStore } = await import("../src/stores/run-all.js");
+    const scraper = new GameLockerScraper();
+    scraper.pageRate = 1000;
+    const internal = scraper as unknown as {
+      loadSellers(): Promise<never[]>;
+      fetchTextPlain(url: string, accept: string): Promise<string>;
+      fetchCardPage(url: string): Promise<string>;
+    };
+    vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
+    vi.spyOn(internal, "fetchTextPlain").mockImplementation(async (url) => {
+      if (url.endsWith("/sitemap-index.xml")) return gameLockerFixture("gamelocker-sitemap-index-partial.xml");
+      if (url.endsWith("/magic-the-gathering-0.xml")) return gameLockerFixture("gamelocker-sitemap-0.xml");
+      if (url.endsWith("/magic-the-gathering-1.xml")) return gameLockerFixture("gamelocker-sitemap-1.xml");
+      throw new Error(`Unexpected Game Locker sitemap request: ${url}`);
+    });
+    vi.spyOn(internal, "fetchCardPage").mockResolvedValue(gameLockerFixture("gamelocker-card-live.html"));
+    const variantId = "2a15dfbb-968f-4008-90ad-eddd2fb82658";
+    const sellerId = "9df84179-43dd-4fd2-b174-ce8bee5e544f";
+    await scrape("game_locker", [card("p1", {
+      price: "14.00", sourceUrl: GAME_LOCKER_FELL_URL, sourceVariantId: variantId, sellerId, sellerName: "Seller",
+    })]);
+    const present0 = "https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell-the-profane/11111111-1111-1111-1111-111111111111";
+    const present1 = "https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell-the-profane-two/22222222-2222-2222-2222-222222222222";
+    await insertGameLockerPageState(present0, "later");
+    await insertGameLockerPageState(present1, "later");
+    await insertGameLockerPageState(GAME_LOCKER_FELL_URL, "later");
+    await runStore("game_locker", scraper, {
+      match: () => ({ printingId: "p1", matchType: "exact", confidence: 1 }),
+    } as never);
+    // The omitted shard makes the shrink guard pass (2 of 3 pages remain), but the
+    // missing page must be re-verified rather than retired from the sitemap alone.
+    expect(await rows("SELECT printing_id,price_aud,in_stock FROM store_prices WHERE store_id='game_locker'")).toEqual([
+      { printing_id: "p1", price_aud: "0.90", in_stock: true },
+    ]);
+    expect(await rows(
+      "SELECT sitemap_absent,offer_count,last_verified_at IS NOT NULL AS verified FROM source_page_state WHERE page_key=$1",
+      [GAME_LOCKER_FELL_URL],
+    )).toEqual([{ sitemap_absent: true, offer_count: 1, verified: true }]);
+    expect(await rows("SELECT count(*)::int AS n FROM offer_events WHERE event_type='disappeared'")).toEqual([{ n: 0 }]);
+  }, 30000);
+
+  it("makes a page returning to the sitemap due immediately", async () => {
+    const { reconcileSitemapMembership } = await import("../src/lib/page-state.js");
+    await insertGameLockerPageState(GAME_LOCKER_FELL_URL, "later");
+    await pg.query(
+      `UPDATE source_page_state SET sitemap_absent = true,
+         next_due_at = now() + INTERVAL '7 days' WHERE page_key = $1`,
+      [GAME_LOCKER_FELL_URL],
+    );
+    const result = await reconcileSitemapMembership("game_locker", new Set([GAME_LOCKER_FELL_URL]), []);
+    expect(result.returned).toBe(1);
+    expect(await rows(
+      "SELECT sitemap_absent, next_due_at <= now() AS due FROM source_page_state WHERE page_key=$1",
+      [GAME_LOCKER_FELL_URL],
+    )).toEqual([{ sitemap_absent: false, due: true }]);
+  }, 30000);
+
+  it("preserves published stock when the requested card page has mismatched or incomplete inventory", async () => {
+    const { GameLockerScraper } = await import("../src/stores/gamelocker.js");
+    const { runStore } = await import("../src/stores/run-all.js");
+    const scraper = new GameLockerScraper();
+    scraper.pageRate = 1000;
+    const internal = scraper as unknown as {
+      loadSellers(): Promise<never[]>;
+      loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]>;
+      fetchCardPage(url: string): Promise<string>;
+    };
+    const otherId = "33333333-3333-3333-3333-333333333333";
+    const otherUrl = `https://gamelocker.co/cards/magic-the-gathering/bloomburrow/other/${otherId}`;
+    vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
+    vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
+      { setSlug: "bloomburrow", url: GAME_LOCKER_FELL_URL, lastmod: null },
+      { setSlug: "bloomburrow", url: otherUrl, lastmod: null },
+    ]);
+    const liveOther = gameLockerFixture("gamelocker-card-live.html").replaceAll(GAME_LOCKER_FELL_ID, otherId);
+    vi.spyOn(internal, "fetchCardPage").mockImplementation(async (url) =>
+      url === GAME_LOCKER_FELL_URL ? gameLockerFixture("gamelocker-card-mismatched-id.html") : liveOther);
+    await scrape("game_locker", [card("p1", {
+      price: "14.00", sourceUrl: GAME_LOCKER_FELL_URL, sourceVariantId: "old-variant",
+      sellerId: "old-seller", sellerName: "Old seller",
+    })]);
+    await insertGameLockerPageState(GAME_LOCKER_FELL_URL, "now");
+    await insertGameLockerPageState(otherUrl, "now");
+    await runStore("game_locker", scraper, {
+      match: () => ({ printingId: "p1", matchType: "exact", confidence: 1 }),
+    } as never);
+    expect(await rows(
+      "SELECT price_aud,in_stock FROM store_prices WHERE store_id='game_locker' AND seller_id='old-seller'",
+    )).toEqual([{ price_aud: "14.00", in_stock: true }]);
+    expect(await rows(
+      "SELECT classification,last_error,offer_count FROM source_page_state WHERE page_key=$1",
+      [GAME_LOCKER_FELL_URL],
+    )).toEqual([{ classification: "failed", last_error: "incomplete_inventory", offer_count: 1 }]);
+    expect(await rows("SELECT count(*)::int AS n FROM offer_events WHERE event_type='disappeared'")).toEqual([{ n: 0 }]);
+  }, 30000);
+
+  it("delists a requested card page only when its offers query explicitly returned null", async () => {
+    const { GameLockerScraper } = await import("../src/stores/gamelocker.js");
+    const { runStore } = await import("../src/stores/run-all.js");
+    const scraper = new GameLockerScraper();
+    scraper.pageRate = 1000;
+    const internal = scraper as unknown as {
+      loadSellers(): Promise<never[]>;
+      loadSitemapCards(): Promise<{ setSlug: string; url: string; lastmod: string | null }[]>;
+      fetchCardPage(url: string): Promise<string>;
+    };
+    vi.spyOn(internal, "loadSellers").mockResolvedValue([]);
+    vi.spyOn(internal, "loadSitemapCards").mockResolvedValue([
+      { setSlug: "bloomburrow", url: GAME_LOCKER_FELL_URL, lastmod: null },
+    ]);
+    vi.spyOn(internal, "fetchCardPage").mockResolvedValue(gameLockerFixture("gamelocker-card-soldout.html"));
+    await scrape("game_locker", [card("p1", {
+      price: "14.00", sourceUrl: GAME_LOCKER_FELL_URL, sourceVariantId: "old-variant",
+      sellerId: "old-seller", sellerName: "Old seller",
+    })]);
+    await insertGameLockerPageState(GAME_LOCKER_FELL_URL, "now");
+    await runStore("game_locker", scraper, {
+      match: () => ({ printingId: "p1", matchType: "exact", confidence: 1 }),
+    } as never);
+    expect(await rows(
+      "SELECT price_aud,in_stock FROM store_prices WHERE store_id='game_locker' AND seller_id='old-seller'",
+    )).toEqual([{ price_aud: "14.00", in_stock: false }]);
+    expect(await rows(
+      "SELECT classification,offer_count,last_error FROM source_page_state WHERE page_key=$1",
+      [GAME_LOCKER_FELL_URL],
+    )).toEqual([{ classification: "empty", offer_count: 0, last_error: null }]);
+  }, 30000);
+
   it("backs off a failed page without claiming it was verified", async () => {
     await scrapeFlexible("a", [], {
       schedule: true,
@@ -1163,7 +1387,7 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     await recordSourceRun("game_locker", "ok");
     expect((await dueSources(["a", "game_locker"])).has("game_locker")).toBe(false);
     const [row] = await rows("SELECT interval_minutes,last_status FROM source_schedule WHERE store_id='game_locker'");
-    expect(row).toMatchObject({ interval_minutes: 240, last_status: "ok" });
+    expect(row).toMatchObject({ interval_minutes: 180, last_status: "ok" });
   }, 30000);
 
   // ── Durable staging, crash recovery and incremental publication ─────────────
@@ -1171,7 +1395,7 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
   function stageCounters(overrides: Record<string, unknown> = {}) {
     return {
       total: 1, matched: 1, unmatched: 0, durationMs: 1, crawlComplete: true,
-      budgetExhausted: false, reliable: true, httpRequests: 1, httpRequestsSkipped: 0,
+      budgetExhausted: false, reliable: true, pagesReliable: true, verifiedEmpty: false, httpRequests: 1, httpRequestsSkipped: 0,
       targetsDiscovered: null, targetsVerified: null, targetsSkipped: null, targetsOverdue: null,
       matchCacheHits: 0, matchCacheMisses: 0, unmatchedReasons: {}, cacheLoadMs: null, cachePersistMs: null,
       ...overrides,
@@ -1445,5 +1669,18 @@ describe.skipIf(!enabled)("prospective market PostgreSQL integration", () => {
     expect(due).toBe(2);
     // Oldest due first, and a future page is not selected at all.
     expect(pages.map((page) => page.pageKey)).toEqual(["k-old", "k-new"]);
+  }, 30000);
+
+  it("brings a demanded page forward and matches the card slug before the product UUID", async () => {
+    const { applyDemandPriority, selectDuePages } = await import("../src/lib/page-state.js");
+    await pg.exec(`
+      INSERT INTO source_page_state(store_id, page_key, page_url, next_due_at, offer_count) VALUES
+        ('b', 'k-demand', 'https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell/47aea8b8-07dc-4df9-977c-b662dd47e953', now() + INTERVAL '2 days', 1),
+        ('b', 'k-other', 'https://gamelocker.co/cards/magic-the-gathering/bloomburrow/fell-the-profane/11111111-1111-1111-1111-111111111111', now() + INTERVAL '2 days', 1)
+    `);
+    const marked = await applyDemandPriority("b", ["fell"], 24);
+    expect(marked).toBe(1);
+    const { pages } = await selectDuePages("b", 10);
+    expect(pages.map((page) => page.pageKey)).toEqual(["k-demand"]);
   }, 30000);
 });

@@ -42,27 +42,35 @@ run:
 - Each run reads the sitemaps for **discovery only** (new cards are still found immediately) and
   then selects only pages whose `next_due_at` has arrived, ordered most-overdue first, capped by
   `GL_MAX_PAGES_PER_RUN`.
-- Refresh classes: changed `GL_CHANGED_REFRESH_HOURS` (24h), unchanged-with-offers
-  `GL_STABLE_REFRESH_HOURS` (48h), verified-empty `GL_EMPTY_REFRESH_HOURS` (168h). Every
-  offer-bearing page is bounded by `GL_MAX_VERIFICATION_AGE_HOURS` (72h).
+- Refresh classes: changed `GL_CHANGED_REFRESH_HOURS` (18h), unchanged-with-offers
+  `GL_STABLE_REFRESH_HOURS` (18h), verified-empty `GL_EMPTY_REFRESH_HOURS` (18h). Every
+  page is bounded by `GL_MAX_VERIFICATION_AGE_HOURS` (24h), the 24h freshness SLA.
 - Failed pages back off exponentially (`GL_FAILURE_RETRY_MINUTES`, capped at 24h) and are retried
   once within the same run before being recorded as failed.
 - A page returning to the sitemap after retirement starts due immediately.
-- Sitemap membership is not treated as inventory: a page that disappears from a *complete*
-  sitemap is retired deliberately (its offers are marked out of stock). A sitemap that shrinks by
-  more than half is treated as broken and retires nothing.
+- Sitemap membership is not treated as inventory: a page absent from the current sitemap is only
+  flagged `sitemap_absent` and made due, so its own card page confirms whether it is still
+  stocked. Sitemap absence never retires offers by itself, so a missing shard cannot bulk-delist a
+  third of the catalogue even when the shrink guard passes. Published in-stock URLs whose
+  page-state row is gone are registered the same way, so a retirement lost by an earlier partial
+  run still heals. A sitemap that shrinks by more than half is treated as broken and queues
+  nothing.
+- A fetched page is only verified when the requested catalogue ID has a complete inventory or an
+  explicit sold-out response: the card page's detail query and `marketplace/sell-prices` query
+  must both match the catalogue UUID in the URL, offer rows must be well formed, and a sold-out
+  page requires an empty `prices` map **and** `data: null` from the offers query. A missing,
+  mismatched, ambiguous or malformed inventory is retried/backed off and preserves old offers.
 
-**Why 72h is the ceiling.** The web app already treats an offer as non-current after three days:
-`search-v2`, `similar.ts` and the `refresh-market` legacy branch all filter `scraped_at >= now() -
-3 days`. Extending a page's interval beyond that would not show a stale price — it would remove
-in-stock stock from those views. Raising the ceiling requires moving those readers to page-level
-verification first; that is listed as remaining work rather than done silently.
+**Why the intervals are 18h and the ceiling is 24h.** The freshness SLA is to scrape every store,
+source and Game Locker page within 24h. An 18h page interval plus the 3-hourly Game Locker cron
+leaves room for publication and queue slack while still landing inside 24h. The web app's wider
+3-day `scraped_at` filter remains as an outage safety net, not the scheduling target.
 
-`SCRAPE_CRON_GAME_LOCKER` (default every four hours) runs the lane separately from the daily
-5 AM pool. With due pages spread across the day, a 72h ceiling is enforced within hours instead of
-within a day, and a crawl still running at 5 AM no longer makes the whole next run a no-op. The
-page state is the resume cursor, and the staged offers are what make that cursor safe to advance
-(§2.2).
+`SCRAPE_CRON_GAME_LOCKER` (default every three hours) runs the lane separately from the store
+pool so the whole catalogue can be refreshed inside a day. With due pages spread across the day,
+the 24h ceiling is enforced within hours, and a crawl still running at the next tick no longer
+makes the whole next run a no-op. The page state is the resume cursor, and the staged offers are
+what make that cursor safe to advance (§2.2).
 
 ### 2.2 Durable staging, and two separate checkpoints
 
@@ -94,21 +102,32 @@ crash-resumable: one failure discarded every page the crawl had fetched. Retriev
 
 Staged rows are never read by the web app, so a partial crawl cannot look like published
 inventory. One consequence is documented rather than hidden: a crawl that throws now publishes
-the offers it did retrieve (run status `partial`, `crawl_complete=false`, no disappearance
-inferred) instead of rolling everything back.
+the offers it did retrieve (run status `partial`, `crawl_complete=false`) instead of rolling
+everything back. Whole-store disappearance is not inferred, but a page this run completely
+verified can still retire its own missing offers when the run's match health passed. That
+page-level permission is stored as `scrape_runs.pages_reliable` (migration 0036),
+separate from the whole-run `reliable` flag.
 
 ### 2.3 Verified-scope disappearance
 
 `runStore` previously inferred disappearance from `crawlComplete` alone: complete → every unseen
 offer out of stock; incomplete → nothing. An incremental crawl is neither. It now writes the
-pages it verified into a transaction-local `verified_pages` table:
+pages it verified/retired into `verified_pages`, and the subset eligible for delisting into
+`delistable_pages`:
 
-- An unseen offer is marked out of stock **only** when its URL is in that set.
+- An unseen offer is marked out of stock **only** when its URL is in `delistable_pages`.
+- A retired page is authoritative; a verified page is added only when `pages_reliable` is true
+  (the run's match health passed). A partial crawl caused by budget/backlog therefore still
+  retires offers on the pages it did verify, even if those pages lost most of their old offers.
+  Sitemap absence is not a retirement: Game Locker queues those pages for verification instead.
+- A verified page's delisting is still scoped to the exact URL; failed/unfetched pages keep their
+  stock, including when a card page returns a mismatched or incomplete inventory.
 - `observeOffers(..., pageScoped)` applies the same scope to `offer_state` disappearance events.
 - Offers on pages that were not fetched keep their real `in_stock` and `scraped_at`.
-- The catastrophic-shrink guard compares matched offers against the previous in-stock count
-  **within the verified scope**, not the whole store. Comparing 40k observed offers to yesterday's
-  400k would fail every incremental run and suppress every legitimate change event.
+- The catastrophic-shrink guard still protects full crawls; incremental page-level delisting
+  relies on each verified page's completeness instead of comparing new offers to the stale
+  offers being removed. Comparing 40k observed offers to yesterday's 400k would fail every
+  incremental run and suppress every legitimate change event.
 
 ### 2.4 Reconciliation instead of `DELETE`-then-`INSERT`
 
@@ -223,9 +242,12 @@ every page has a bounded max age — while the real verification age silently dr
 Every offer-bearing class is additionally bounded by `GL_MAX_VERIFICATION_AGE_HOURS`, and demand
 (`GL_DEMAND_REFRESH_HOURS`, from recent `card_searches`) can shorten — never lengthen — an
 interval. The demand pass is authoritative each run (a page that stops being demanded loses the
-boost), so a one-off spike cannot keep a page on the short interval indefinitely. Pages are
-selected most-overdue-first, and a test asserts the oldest due page is always in the first
-selection. The run log reports the actual distribution per class.
+boost), so a one-off spike cannot keep a page on the short interval indefinitely. It matches the
+card-slug path segment (the segment before Game Locker's product UUID), and when a demanded page
+is scheduled further out than the demand horizon it is made due immediately, so a search brings a
+scheduled check forward. Demanded due pages are selected before other due pages; within a
+priority they remain most-overdue-first, and a test asserts the oldest due page is always in the
+first selection. The run log reports the actual distribution per class.
 
 ### 2.11 Incremental `card_listings`
 
@@ -314,6 +336,8 @@ Modified:
 - `apps/scraper/src/lib/page-state.test.ts`, `apps/scraper/src/stores/gamelocker.test.ts` — budget and class coverage
 - `apps/scraper/src/matching/card-matcher.ts` — `diagnose()` and the unmatched-reason vocabulary
 - `apps/scraper/src/index.ts` — Game Locker cron, match-cache and page-state retention
+- `apps/scraper/src/lib/job-queue.ts`, `semaphore.ts`, `card-matcher-cache.ts` — serialised
+  scheduler jobs, global lane concurrency, shared matcher index
 - tests for Game Locker, run-all and lane publication adjusted to the new interfaces
 - `CLAUDE.md`, `.env.example`, `docker-compose*.yml` — new behaviour and settings
 
@@ -321,15 +345,15 @@ Modified:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SCRAPE_CRON_GAME_LOCKER` | `0 */4 * * *` | Game Locker incremental lane; empty disables |
-| `GL_CHANGED_REFRESH_HOURS` | `24` | Page whose offers changed |
-| `GL_STABLE_REFRESH_HOURS` | `48` | Unchanged page with offers |
-| `GL_EMPTY_REFRESH_HOURS` | `168` | Verified page with no offers |
-| `GL_MAX_VERIFICATION_AGE_HOURS` | `72` | Hard ceiling for offer-bearing pages |
+| `SCRAPE_CRON_GAME_LOCKER` | `0 */3 * * *` | Game Locker incremental lane; empty disables |
+| `GL_CHANGED_REFRESH_HOURS` | `18` | Page whose offers changed |
+| `GL_STABLE_REFRESH_HOURS` | `18` | Unchanged page with offers |
+| `GL_EMPTY_REFRESH_HOURS` | `18` | Verified page with no offers |
+| `GL_MAX_VERIFICATION_AGE_HOURS` | `24` | Hard ceiling for every page |
 | `GL_MAX_PAGES_PER_RUN` | `40000` | Per-run page cap; remainder reported overdue |
 | `GL_MAX_RUN_MINUTES` | `120` | Wall-clock budget per run; stops new requests, publishes what was fetched |
-| `GL_RESTOCK_REFRESH_HOURS` | `48` | Verified-empty page that has restocked before |
-| `GL_DEMAND_REFRESH_HOURS` | `24` | Shortest interval for a page with recent demand |
+| `GL_RESTOCK_REFRESH_HOURS` | `18` | Verified-empty page that has restocked before |
+| `GL_DEMAND_REFRESH_HOURS` | `18` | Shortest interval for a page with recent demand |
 | `GL_DEMAND_WINDOW_DAYS` / `GL_DEMAND_MAX_CARDS` | `30` / `5000` | How far back, and how many names, demand is read from |
 | `STAGE_BATCH_SIZE` | `1000` | Offers per durable staging statement |
 | `STAGE_MAX_AGE_HOURS` | `48` | Age after which an unpublished stage is discarded and re-crawled |
@@ -527,8 +551,8 @@ logic or its inputs change.
 - Only verified URLs can lose stock; failed and unfetched pages retain their real inventory.
 - Sitemap shrink guard (>50%) prevents a broken sitemap from retiring the catalogue.
 - A crawl where the first screenful of pages all fail aborts, retaining yesterday's inventory.
-- The shrink guard is scoped to the verified pages, so an incremental run can still detect
-  delistings without failing against the whole store.
+- Incremental page-level delisting trusts the verified page rather than a store-wide shrink
+  ratio; the whole-store shrink guard remains for full crawls.
 - Matching cache: verified match types only, identity fingerprints, matcher revision, stale
   printing filtering, negative TTL and a per-store size cap.
 - Never infer a match from an unresolvable set: unchanged from the existing matcher rules.

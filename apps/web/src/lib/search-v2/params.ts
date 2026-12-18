@@ -15,9 +15,9 @@ const SEARCH_VIEWS = ["card", "printing", "listings"] as const;
 export type SearchView = (typeof SEARCH_VIEWS)[number];
 const DEFAULT_VIEW: SearchView = "printing";
 
-export const SEARCH_SORTS = ["price_asc", "price_desc", "name", "set"] as const;
+export const SEARCH_SORTS = ["relevance", "price_asc", "price_desc", "name", "set"] as const;
 export type SearchSort = (typeof SEARCH_SORTS)[number];
-const DEFAULT_SORT: SearchSort = "price_asc";
+const DEFAULT_SORT: SearchSort = "relevance";
 
 export const FACET_KEYS = ["store", "location", "set", "condition", "finish", "treatment", "language"] as const;
 export type FacetKey = (typeof FACET_KEYS)[number];

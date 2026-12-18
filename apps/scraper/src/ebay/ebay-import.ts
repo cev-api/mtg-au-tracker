@@ -29,8 +29,10 @@ import { sql, eq } from "drizzle-orm";
 import { db, schema } from "../lib/db.js";
 import { EBAY_STORE_ID, EBAY_DAILY_TARGET, BATCH_SIZE } from "../lib/config.js";
 import { todayISO, matchRate } from "../lib/utils.js";
-import { CardMatcher } from "../matching/card-matcher.js";
+import type { CardMatcher } from "../matching/card-matcher.js";
+import { getSharedCardMatcher } from "../lib/card-matcher-cache.js";
 import { searchEbayByCardName } from "./browse-client.js";
+import { getAccessToken } from "./oauth.js";
 import { transformEbayItem } from "./transform.js";
 import { buildSetRecognizer, type SetRecognizer } from "./set-recognizer.js";
 import type { EbayItemSummary } from "./browse-client.js";
@@ -228,6 +230,9 @@ function processItem(
 
 export async function runEbayImport(): Promise<void> {
   log.info("Starting tiered eBay AU price import");
+  // Fail fast on missing/expired credentials instead of swallowing one error per
+  // card and then reporting a successful zero-search run.
+  await getAccessToken();
 
   const today = todayISO();
 
@@ -243,10 +248,8 @@ export async function runEbayImport(): Promise<void> {
     .where(eq(schema.unmatchedCards.storeId, EBAY_STORE_ID));
   log.info({ store: EBAY_STORE_ID, cleared: cleared.count }, "Cleared previous unmatched listings");
 
-  // Build card matcher index and set recognizer once
-  log.info("Building card matcher index");
-  const matcher = new CardMatcher();
-  await matcher.build();
+  // Reuse the scheduler's matcher index where one exists.
+  const matcher = await getSharedCardMatcher();
   const setRecognizer = await buildSetRecognizer();
 
   // Determine which cards to search today
@@ -319,6 +322,10 @@ export async function runEbayImport(): Promise<void> {
 
   // Final flush
   await flushAll(batches);
+
+  if (cardsToSearch.length > 0 && stats.cardSearches === 0) {
+    throw new Error("eBay searches failed for every due card; previous prices retained");
+  }
 
   // ── Summary ───────────────────────────────────────────────────────────────
   log.info(

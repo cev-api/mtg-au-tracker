@@ -19,6 +19,7 @@ type GalleryEntry = {
   href: string;
   imageUri: string | null;
   price: number | null;
+  stale: boolean;
   storeName: string | null;
   /** Other tracked stores with this printing in stock, and their cheapest price. */
   otherStores: number;
@@ -31,7 +32,7 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
 }) {
   return (
     <ul aria-label="Set catalogue gallery" className={`grid ${density.grid} gap-x-2 gap-y-4 sm:gap-x-3 sm:gap-y-6`}>
-      {entries.map(({ card, entryKey, names, href, imageUri, price, storeName, otherStores, otherMin, wishlistItem }) => {
+      {entries.map(({ card, entryKey, names, href, imageUri, price, stale, storeName, otherStores, otherMin, wishlistItem }) => {
         const badge = wishlistItem && variantBadgeWithFoil(wishlistItem);
         return (
           <li key={entryKey} className="group flex min-w-0 flex-col rounded-lg border border-subtle bg-surface p-2 hover:border-accent-border">
@@ -56,6 +57,7 @@ export function SetCatalogueGallery({ entries, filtered, density, setName, setCo
             <div className="mt-auto flex items-end justify-between gap-1 pt-3">
               <div className="min-w-0">
                 {price !== null && <div className="text-sm font-semibold text-price tabular-nums">{fmtAUD(price)}</div>}
+                {stale && <span className="mt-0.5 inline-block rounded bg-amber-900/40 px-1.5 py-px text-[10px] text-amber-300" title="The source has not re-confirmed this offer recently; check the store before buying">Unconfirmed</span>}
                 <a href={href} className="block break-words text-xs leading-tight text-cream-dim [overflow-wrap:anywhere] hover:text-accent-light">
                   {price !== null && storeName ? <RetailerName label={retailerLabel(storeName, wishlistItem?.storeId)} /> : filtered ? "Unavailable here" : "No in-stock listing"}
                 </a>

@@ -46,15 +46,39 @@ export default async function SealedProductPage({ params, searchParams }: { para
   const { sort = "lowest" } = await searchParams;
   const [product] = await sql`SELECT * FROM sealed_products WHERE id = ${id}`;
   if (!product) notFound();
-  const related = product.set_code ? await sql`SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.booster_count,
-    MIN(l.price_aud) AS cheapest, MIN(l.price_aud) AS wishlist_price,
-    (array_agg(l.image_url ORDER BY l.price_aud) FILTER (WHERE l.image_url IS NOT NULL))[1] AS image_url,
-    COUNT(DISTINCT COALESCE(ms.linked_store_id, l.seller_id, l.store_id)) AS stores,
-    bool_or(l.preorder IS TRUE) AS has_preorder
-    FROM sealed_products p JOIN sealed_listings l ON l.product_id = p.id AND l.in_stock = true AND (${freshSealedListing("l")})
+  type RelatedRow = {
+    id: string; name: string; set_name: string | null; set_code: string | null; category: string | null;
+    subtype: string | null; booster_count: number | null; price_aud: string | null; in_stock: boolean | null;
+    image_url: string | null; preorder: boolean | null; retailer_key: string; fresh: boolean | null;
+  };
+  const relatedRows = product.set_code ? await sql<RelatedRow[]>`
+    SELECT p.id, p.name, p.set_name, p.set_code, p.category, p.subtype, p.booster_count,
+      l.price_aud, l.in_stock, l.image_url, l.preorder,
+      COALESCE(ms.linked_store_id, l.seller_id, l.store_id) AS retailer_key,
+      (${freshSealedListing("l")}) AS fresh
+    FROM sealed_products p JOIN sealed_listings l ON l.product_id = p.id
     LEFT JOIN marketplace_sellers ms ON ms.marketplace_store_id = l.store_id AND ms.seller_id = l.seller_id
     WHERE p.set_code = ${product.set_code} AND p.id <> ${id}
-    GROUP BY p.id ORDER BY MIN(l.price_aud), p.name LIMIT 12` : [];
+  ` : [];
+  const relatedGroups = new Map<string, RelatedRow[]>();
+  for (const row of relatedRows) relatedGroups.set(row.id, [...(relatedGroups.get(row.id) ?? []), row]);
+  const related = [...relatedGroups.values()].flatMap((rows) => {
+    const hasFresh = rows.some((row) => row.fresh === true);
+    const usable = rows.filter((row) => row.in_stock === true && (hasFresh ? row.fresh === true : row.fresh !== true));
+    if (usable.length === 0) return [];
+    const prices = usable.map((row) => Number(row.price_aud)).filter(Number.isFinite);
+    if (prices.length === 0) return [];
+    const first = rows[0];
+    const image = [...usable].filter((row) => row.image_url).sort((a, b) => Number(a.price_aud) - Number(b.price_aud))[0]?.image_url ?? null;
+    return [{
+      id: first.id, name: first.name, set_name: first.set_name, set_code: first.set_code,
+      category: first.category, subtype: first.subtype, booster_count: first.booster_count,
+      cheapest: String(Math.min(...prices)), wishlist_price: String(Math.min(...prices)), image_url: image,
+      stores: new Set(usable.map((row) => row.retailer_key)).size,
+      has_preorder: usable.some((row) => row.preorder === true),
+      stale: !hasFresh,
+    }];
+  }).sort((a, b) => Number(a.cheapest) - Number(b.cheapest) || a.name.localeCompare(b.name)).slice(0, 12);
   const offers = await sql`SELECT l.*, s.name AS store_name, s.sealed_shipping_aud, s.sealed_free_shipping_threshold_aud FROM sealed_listings l JOIN stores s ON s.id = l.store_id WHERE l.product_id = ${id} ORDER BY l.in_stock DESC NULLS LAST, CASE WHEN ${sort} = 'highest' THEN l.price_aud END DESC NULLS LAST, CASE WHEN ${sort} <> 'highest' THEN l.price_aud END ASC NULLS LAST`;
   const contents = contentsLines(product.contents);
   const image = offers.find((offer) => offer.image_url)?.image_url ?? null;
@@ -62,8 +86,11 @@ export default async function SealedProductPage({ params, searchParams }: { para
   const freshCutoff = Date.now() - SEALED_FRESHNESS_HOURS * 3_600_000;
   const isFresh = (offer: unknown) =>
     new Date(String((offer as { observed_at?: unknown }).observed_at)).getTime() >= freshCutoff;
-  const fresh = offers.filter((offer) => offer.in_stock === true && offer.price_aud != null && isFresh(offer));
+  const hasFreshOffers = offers.some((offer) => isFresh(offer));
+  const usableOffers = hasFreshOffers ? offers.filter((offer) => isFresh(offer)) : offers;
+  const fresh = usableOffers.filter((offer) => offer.in_stock === true && offer.price_aud != null);
   const cheapest = fresh.reduce<typeof offers[number] | undefined>((best, offer) => !best || Number(offer.price_aud) < Number(best.price_aud) ? offer : best, undefined);
+  const stale = offers.length > 0 && !hasFreshOffers;
   const category = sealedLabel(product.category);
   const subtype = sealedSubtypeLabel(product.subtype, product.category, product.set_name);
   const setName = product.set_name as string | null;
@@ -85,7 +112,8 @@ export default async function SealedProductPage({ params, searchParams }: { para
           {subtype && <><span aria-hidden="true">·</span><span>{subtype}</span></>}
         </p>
         {product.booster_count ? <p className="text-sm text-cream-dim">{product.booster_count} booster packs</p> : null}
-        {cheapest ? <p className="font-semibold">Cheapest ${Number(cheapest.price_aud).toFixed(2)} · {new Set(fresh.map((offer) => offer.store_id)).size} {fresh.length === 1 ? "retailer" : "retailers"}{Number(product.booster_count) > 1 ? ` · $${(Number(cheapest.price_aud) / product.booster_count).toFixed(2)} per booster` : ""}</p> : <p className="text-cream-dim">No current in-stock offer recorded.</p>}
+        {stale && <p role="status" className="rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-200">Price data for this product hasn&rsquo;t refreshed recently. Showing the last-known offers; availability is unconfirmed.</p>}
+        {cheapest ? <p className="font-semibold">{stale ? "Last known cheapest" : "Cheapest"} ${Number(cheapest.price_aud).toFixed(2)} · {new Set(fresh.map((offer) => offer.store_id)).size} {fresh.length === 1 ? "retailer" : "retailers"}{Number(product.booster_count) > 1 ? ` · $${(Number(cheapest.price_aud) / product.booster_count).toFixed(2)} per booster` : ""}</p> : <p className="text-cream-dim">No current in-stock offer recorded.</p>}
         {contents.length > 0 && <section><h2 className="font-semibold">Product contents</h2><ul className="list-disc pl-5 text-sm text-cream-dim">{contents.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul></section>}
       </div>
     </div>

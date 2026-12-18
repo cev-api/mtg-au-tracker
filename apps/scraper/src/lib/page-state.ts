@@ -232,7 +232,7 @@ function intervalHours(
   return Number.isFinite(demanded) && demanded > 0 ? demanded : config.maxAgeHours;
 }
 
-/** Page keys due now, most overdue first. New pages are due immediately. */
+/** Page keys due now. Demanded pages go first, then most overdue. New pages are due immediately. */
 export async function selectDuePages(
   storeId: string,
   limit: number,
@@ -241,7 +241,7 @@ export async function selectDuePages(
     SELECT page_key, page_url, last_verified_at, offer_count, count(*) OVER ()::int AS due
     FROM source_page_state
     WHERE store_id = ${storeId} AND next_due_at <= now()
-    ORDER BY next_due_at, offer_count DESC, page_key
+    ORDER BY priority DESC, next_due_at, offer_count DESC, page_key
     LIMIT ${limit}
   `);
   return {
@@ -272,6 +272,74 @@ export async function registerDiscoveredPages(
       ON CONFLICT(store_id, page_key) DO NOTHING
     `);
   }
+}
+
+/**
+ * Insert pages that are absent from the sitemap but still have published offers
+ * (for example a row whose state was lost). They start due immediately and
+ * flagged absent, so the next page fetch confirms what happened to them; sitemap
+ * absence alone never retires their offers.
+ */
+export async function registerPendingSitemapPages(
+  storeId: string,
+  pages: readonly { pageKey: string; pageUrl: string; sitemapLastmod?: string | null }[],
+): Promise<void> {
+  for (let at = 0; at < pages.length; at += 1000) {
+    const batch = pages.slice(at, at + 1000);
+    await db.execute(sql`
+      INSERT INTO source_page_state(store_id, page_key, page_url, classification, next_due_at,
+        sitemap_lastmod, sitemap_absent)
+      VALUES ${sql.join(batch.map((page) => sql`(${storeId}, ${page.pageKey}, ${page.pageUrl}, 'new', now(),
+        ${page.sitemapLastmod ?? null}, TRUE)`), sql`, `)}
+      ON CONFLICT(store_id, page_key) DO NOTHING
+    `);
+  }
+}
+
+/**
+ * Keep sitemap membership separate from inventory truth.
+ *
+ * A newly absent page is flagged `sitemap_absent` and made due so its own card
+ * page independently confirms whether it is still stocked. It is never retired
+ * from the sitemap alone, so a missing shard cannot bulk-delist a third of the
+ * catalogue. Pages that reappear clear the flag and are made due immediately —
+ * a returning URL is usually a restock and should not wait out an empty-page
+ * refresh interval.
+ */
+export async function reconcileSitemapMembership(
+  storeId: string,
+  presentKeys: ReadonlySet<string>,
+  absentKeys: readonly string[],
+): Promise<{ pending: number; returned: number }> {
+  const previouslyAbsent = await db.execute<{ page_key: string }>(sql`
+    SELECT page_key FROM source_page_state
+    WHERE store_id = ${storeId} AND sitemap_absent
+  `);
+  const returned = previouslyAbsent.map((row) => row.page_key).filter((key) => presentKeys.has(key));
+  for (let at = 0; at < returned.length; at += 1000) {
+    const batch = returned.slice(at, at + 1000);
+    await db.execute(sql`
+      UPDATE source_page_state SET sitemap_absent = FALSE,
+        next_due_at = least(next_due_at, now())
+      WHERE store_id = ${storeId}
+        AND page_key = ANY(ARRAY[${sql.join(batch.map((key) => sql`${key}`), sql`, `)}]::text[])
+    `);
+  }
+  let pending = 0;
+  for (let at = 0; at < absentKeys.length; at += 1000) {
+    const batch = absentKeys.slice(at, at + 1000);
+    const updated = await db.execute<{ page_key: string }>(sql`
+      UPDATE source_page_state
+      SET sitemap_absent = TRUE,
+          next_due_at = least(next_due_at, now())
+      WHERE store_id = ${storeId}
+        AND sitemap_absent = FALSE
+        AND page_key = ANY(ARRAY[${sql.join(batch.map((key) => sql`${key}`), sql`, `)}]::text[])
+      RETURNING page_key
+    `);
+    pending += updated.length;
+  }
+  return { pending, returned: returned.length };
 }
 
 /**
@@ -426,26 +494,50 @@ export async function persistPageObservations(
  * Mark pages with recorded demand, so their next refresh is brought forward.
  *
  * Takes URL slugs (a normalised card name with spaces as dashes) and matches the
- * page URL's final path segment exactly. Updating priority is not correctness —
- * a page with no match is scheduled exactly as it was — and the pass is skipped
- * entirely when no searches exist.
+ * card-slug segment of the page URL — the segment before the product UUID on
+ * Game Locker, or the final segment on a URL without one. A page that becomes
+ * demanded is made due immediately, because the stored due time may be a day or
+ * more away. Updating priority is not correctness — a page with no match is
+ * scheduled exactly as it was — and the pass is skipped entirely when no
+ * searches exist.
  */
-export async function applyDemandPriority(storeId: string, slugs: readonly string[]): Promise<number> {
+export async function applyDemandPriority(
+  storeId: string,
+  slugs: readonly string[],
+  demandHours = 24,
+): Promise<number> {
   // Authoritative: a page that is no longer demanded loses its boost, so a one-off
   // spike cannot keep a page on the short interval indefinitely. The predicate is
   // also the write guard, so only pages whose flag actually changes are written.
   // `ARRAY[…]` is spelled out rather than relying on driver array serialisation:
   // the parameter type then never depends on how the client encodes an array.
-  const demanded = slugs.length > 0
-    ? sql`(regexp_match(page_url, '/([^/]+)/?$'))[1] = ANY(ARRAY[${sql.join(slugs.map((slug) => sql`${slug}`), sql`, `)}]::text[])`
-    : sql`false`;
-  const result = await db.execute(sql`
-    UPDATE source_page_state
-    SET priority = CASE WHEN ${demanded} THEN 1 ELSE 0 END
-    WHERE store_id = ${storeId}
-      AND priority IS DISTINCT FROM CASE WHEN ${demanded} THEN 1 ELSE 0 END
+  const slugList = slugs.length > 0
+    ? sql`ARRAY[${sql.join(slugs.map((slug) => sql`${slug}`), sql`, `)}]::text[]`
+    : sql`ARRAY[]::text[]`;
+  const updated = await db.execute<{ page_key: string }>(sql`
+    WITH eval AS MATERIALIZED (
+      SELECT page_key,
+        ARRAY[
+          lower(COALESCE((regexp_match(regexp_replace(page_url, '/+$', ''), '/([^/]+)/[^/]+$'))[1], '')),
+          lower(COALESCE((regexp_match(regexp_replace(page_url, '/+$', ''), '/([^/]+)$'))[1], ''))
+        ] && ${slugList} AS demanded,
+        next_due_at > now() + (${demandHours})::int * INTERVAL '1 hour' AS beyond_horizon
+      FROM source_page_state
+      WHERE store_id = ${storeId}
+    )
+    UPDATE source_page_state s
+    SET priority = CASE WHEN e.demanded THEN 1 ELSE 0 END,
+        next_due_at = CASE WHEN e.demanded AND e.beyond_horizon THEN now() ELSE s.next_due_at END
+    FROM eval e
+    WHERE s.store_id = ${storeId}
+      AND s.page_key = e.page_key
+      AND (
+        s.priority IS DISTINCT FROM CASE WHEN e.demanded THEN 1 ELSE 0 END
+        OR (e.demanded AND e.beyond_horizon)
+      )
+    RETURNING s.page_key
   `);
-  return result.count ?? 0;
+  return updated.length;
 }
 
 /** Drop state for pages no longer seen at all, so a removed catalogue cannot leak rows forever. */

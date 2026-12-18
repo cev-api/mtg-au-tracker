@@ -162,11 +162,33 @@ export async function scrapeSealedStore(storeId: string): Promise<void> {
   if (!ran) log.warn({ storeId }, "Sealed scrape already running");
 }
 
-export async function scrapeAllSealed(): Promise<void> {
-  for (const store of sealedStores()) {
-    try { await scrapeSealedStore(store.id); } catch (err) { log.error({ err, store: store.id }, "Sealed scrape failed; previous observations retained"); }
+function sealedPriority(store: ReturnType<typeof sealedStores>[number]): number {
+  if (store.sealedMarketplace) return 3;
+  if (store.sealedShopify) return 0;
+  if (store.sealedWooCommerce) return 1;
+  return 2;
+}
+
+export async function scrapeAllSealed(): Promise<{ attempted: number; succeeded: number }> {
+  let attempted = 0;
+  let succeeded = 0;
+  // Fast Shopify/WooCommerce sources go first so the public page repopulates
+  // quickly; the large Game Locker marketplace scrape runs last.
+  const stores = [...sealedStores()].sort((a, b) => sealedPriority(a) - sealedPriority(b));
+  for (const store of stores) {
+    attempted++;
+    try {
+      await scrapeSealedStore(store.id);
+      succeeded++;
+    } catch (err) {
+      log.error({ err, store: store.id }, "Sealed scrape failed; previous observations retained");
+    }
   }
   await refreshInventorySnapshot().catch((err) => log.error({ err }, "Inventory snapshot refresh failed after sealed scan"));
+  if (attempted > 0 && succeeded === 0) {
+    throw new Error("Sealed scrape failed for every store; previous observations retained");
+  }
+  return { attempted, succeeded };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const scan = process.argv[2]

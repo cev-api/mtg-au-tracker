@@ -88,7 +88,9 @@ import {
   assessRefreshBudget,
   classificationDistribution,
   loadTrackedPages,
+  reconcileSitemapMembership,
   registerDiscoveredPages,
+  registerPendingSitemapPages,
   selectDuePages,
   verificationAges,
   type PageScheduleConfig,
@@ -111,6 +113,8 @@ export interface GameLockerItem {
   productType: string;
   isSingle: boolean;
   isFoil: boolean;
+  /** Aggregate price guide on the detail entry; not a stock signal. */
+  prices?: Record<string, number>;
   /** Set listing pages use `listings`; individual card pages use `locations`. */
   listings?: GameLockerListing[];
   locations?: GameLockerListing[];
@@ -209,74 +213,160 @@ function flightViews(html: string): string[] {
   return unescaped === flight ? [flight] : [flight, unescaped];
 }
 
-/** Brace-match every JSON object that begins with `marker` at its `{`. */
-function jsonObjectsWith(text: string, marker: string): string[] {
-  const out: string[] = [];
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf(marker, from);
-    if (at === -1) return out;
-    const start = text.lastIndexOf("{", at);
-    if (start === -1) return out;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i++) {
-      const ch = text[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === "\\") escaped = true;
-        else if (ch === '"') inString = false;
-        continue;
-      }
-      if (ch === '"') inString = true;
-      else if (ch === "{") depth++;
-      else if (ch === "}") {
-        depth--;
-        if (depth === 0) {
-          out.push(text.slice(start, i + 1));
-          from = i + 1;
-          break;
+/** Bracket-match each dehydrated react-query array in the flight stream. */
+function readDehydratedQueries(html: string): { key: unknown[]; data: unknown }[] {
+  const out: { key: unknown[]; data: unknown }[] = [];
+  const seen = new Set<string>();
+  for (const flight of flightViews(html)) {
+    let from = 0;
+    for (;;) {
+      const marker = flight.indexOf('"queries":', from);
+      if (marker === -1) break;
+      from = marker + 10;
+      const start = flight.indexOf("[", from);
+      if (start === -1) break;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let end = -1;
+      for (let i = start; i < flight.length; i++) {
+        const ch = flight[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === "[") depth++;
+        else if (ch === "]") {
+          depth--;
+          if (depth === 0) {
+            end = i + 1;
+            break;
+          }
         }
       }
-    }
-    if (from <= at) return out; // defensive: no progress
-  }
-}
-
-/** Pull every catalogue item out of a set or card page. */
-export function readCatalogueItems(html: string): GameLockerItem[] {
-  const byId = new Map<string, GameLockerItem>();
-  for (const flight of flightViews(html)) {
-    for (const raw of jsonObjectsWith(flight, '"catalogueId":"')) {
-      let item: GameLockerItem;
+      if (end === -1) continue;
+      from = end;
+      const raw = flight.slice(start, end);
+      if (seen.has(raw)) continue;
+      seen.add(raw);
+      let queries: unknown;
       try {
-        item = JSON.parse(raw) as GameLockerItem;
+        queries = JSON.parse(raw);
       } catch {
         continue;
       }
-      if (!item.catalogueId) continue;
-      // A page dehydrates the same catalogue id more than once: a card page has
-      // a detail entry (name, `prices`) and a separate offers entry that carries
-      // only `catalogueId` + `locations`. Merge them, or the card loses every
-      // seller it has.
-      const prior = byId.get(item.catalogueId);
-      if (!prior) {
-        if (!item.itemName) continue;
-        byId.set(item.catalogueId, item);
-        continue;
+      if (!Array.isArray(queries)) continue;
+      for (const query of queries) {
+        if (!query || typeof query !== "object") continue;
+        const candidate = query as { queryKey?: unknown; state?: unknown };
+        if (!Array.isArray(candidate.queryKey)) continue;
+        const state = candidate.state as { data?: unknown } | null | undefined;
+        if (!state || typeof state !== "object" || !("data" in state)) continue;
+        out.push({ key: candidate.queryKey, data: state.data });
       }
-      const offers = [...(prior.listings ?? []), ...(prior.locations ?? []), ...(item.listings ?? []), ...(item.locations ?? [])];
-      if (offers.length > 0) {
-        prior.listings = dedupeOffers(offers);
-        delete prior.locations;
-      }
-      if (!prior.variant && item.variant) prior.variant = item.variant;
-      if (!prior.language && item.language) prior.language = item.language;
-      if (!prior.isFoil && item.isFoil) prior.isFoil = true;
     }
   }
-  return [...byId.values()];
+  return out;
+}
+
+/** Game Locker's card URL ends in the catalogue UUID; it is the expected item. */
+export function catalogueIdFromPageUrl(url: string): string | null {
+  try {
+    const path = new URL(url).pathname.replace(/\/+$/, "");
+    const last = path.slice(path.lastIndexOf("/") + 1);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(last)
+      ? last.toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface GameLockerCardPage {
+  items: GameLockerItem[];
+  /**
+   * The requested catalogue item was found with a complete offer payload, or
+   * explicitly reported itself sold out. Anything missing, mismatched,
+   * ambiguous or malformed preserves the published stock.
+   */
+  inventoryComplete: boolean;
+}
+
+function isGameLockerDetail(data: unknown, expectedCatalogueId: string): data is GameLockerItem {
+  if (!data || typeof data !== "object") return false;
+  const item = data as Partial<GameLockerItem>;
+  return typeof item.catalogueId === "string"
+    && item.catalogueId.toLowerCase() === expectedCatalogueId
+    && typeof item.itemName === "string" && item.itemName.trim().length > 0;
+}
+
+function validOffers(offers: unknown): offers is GameLockerListing[] {
+  return Array.isArray(offers) && offers.every((offer) => {
+    if (offer === null || typeof offer !== "object") return false;
+    const row = offer as Partial<GameLockerListing>;
+    return typeof row.locationId === "string"
+      && typeof row.sellPrice === "number" && Number.isFinite(row.sellPrice)
+      && typeof row.available === "number" && Number.isFinite(row.available)
+      && typeof row.currency === "string";
+  });
+}
+
+function offerRowsFor(data: unknown, expectedCatalogueId: string): unknown[] | null {
+  if (!data || typeof data !== "object") return null;
+  const payload = data as { catalogueId?: unknown; locations?: unknown; listings?: unknown };
+  if (typeof payload.catalogueId !== "string"
+    || payload.catalogueId.toLowerCase() !== expectedCatalogueId) return null;
+  const hasLocations = Array.isArray(payload.locations);
+  const hasListings = Array.isArray(payload.listings);
+  if (!hasLocations && !hasListings) return null;
+  return [
+    ...(hasLocations ? payload.locations as unknown[] : []),
+    ...(hasListings ? payload.listings as unknown[] : []),
+  ];
+}
+
+/** Pull the requested catalogue item and whether its offer payload is trustworthy. */
+export function readCardPage(html: string, expectedCatalogueId: string): GameLockerCardPage {
+  const expected = expectedCatalogueId.toLowerCase();
+  const details = new Map<string, unknown>();
+  const offers = new Map<string, unknown>();
+  for (const { key, data } of readDehydratedQueries(html)) {
+    if (key.length < 3 || typeof key[2] !== "string" || key[2].toLowerCase() !== expected) continue;
+    const bucket = key[0] === "catalogue" && key[1] === "item" ? details
+      : key[0] === "marketplace" && key[1] === "sell-prices" ? offers
+        : null;
+    if (!bucket) continue;
+    const signature = data === undefined ? "undefined" : JSON.stringify(data);
+    if (!bucket.has(signature)) bucket.set(signature, data);
+  }
+  const detailValues = [...details.values()];
+  const offerValues = [...offers.values()];
+  if (detailValues.length !== 1) return { items: [], inventoryComplete: false };
+  const detail = detailValues[0];
+  if (!isGameLockerDetail(detail, expected)) return { items: [], inventoryComplete: false };
+  const item = detail;
+  if (offerValues.length !== 1) return { items: [item], inventoryComplete: false };
+  const offerData = offerValues[0];
+  if (offerData === null) {
+    // A null offers result is the API saying this printing has no seller offers.
+    // The detail price guide may still be populated, so it cannot gate this.
+    return { items: [item], inventoryComplete: true };
+  }
+  const rows = offerRowsFor(offerData, expected);
+  if (!rows || !validOffers(rows)) return { items: [item], inventoryComplete: false };
+  if (rows.length > 0) {
+    item.listings = dedupeOffers(rows);
+    delete item.locations;
+  }
+  return { items: [item], inventoryComplete: true };
+}
+
+/** Pull every catalogue item out of a set or card page. */
+export function readCatalogueItems(html: string, expectedCatalogueId: string): GameLockerItem[] {
+  return readCardPage(html, expectedCatalogueId).items;
 }
 
 /** Both flight views can surface the same seller row; keep one of each. */
@@ -593,30 +683,50 @@ export class GameLockerScraper extends BaseScraper {
     const demand = await this.loadDemandNames();
     if (demand.size > 0) {
       const slugs = [...demand].map((name) => name.replace(/\s+/g, "-"));
-      const marked = await applyDemandPriority(GAMELOCKER_STORE_ID, slugs).catch(() => 0);
+      const marked = await applyDemandPriority(GAMELOCKER_STORE_ID, slugs, GL_DEMAND_REFRESH_HOURS).catch(() => 0);
       this.crawlStats.demandPages = marked;
     }
 
-    // A URL that vanished from the sitemap is evidence the product is gone — but
-    // only when the sitemap itself came back complete. A truncated response must
-    // not retire half the catalogue.
+    // Sitemap absence is only a prompt to re-verify the exact page, never proof
+    // that its offers disappeared. A missing sitemap shard must not bulk-delist a
+    // third of the catalogue. Newly absent pages are flagged pending and made due
+    // so their own card page confirms; orphaned published URLs are registered the
+    // same way so a retirement lost to an earlier partial run still heals.
+    const published = await db.execute<{ url: string | null }>(sql`
+      SELECT DISTINCT url FROM store_prices
+      WHERE store_id = ${GAMELOCKER_STORE_ID} AND in_stock AND url IS NOT NULL
+    `).catch((err) => {
+      this.log.warn({ err }, "Could not load published Game Locker URLs for sitemap check");
+      return [] as { url: string | null }[];
+    });
+    const publishedKeys = new Map<string, string>();
+    for (const row of published) {
+      if (!row.url) continue;
+      const pageKey = canonicalPageKey(row.url);
+      if (!discoveredKeys.has(pageKey)) publishedKeys.set(pageKey, row.url);
+    }
     let retireGuardTripped = false;
-    const retired = new Map<string, string>();
-    if (tracked.size > 0) {
-      if (discovered.length < tracked.size / 2) {
+    let sitemapPending = 0;
+    let sitemapReturned = 0;
+    const baseline = Math.max(tracked.size, publishedKeys.size);
+    if (baseline > 0) {
+      if (discovered.length < baseline / 2) {
         retireGuardTripped = true;
-        this.log.warn({ discovered: discovered.length, tracked: tracked.size },
-          "Game Locker sitemap shrank sharply — not retiring any page");
+        this.log.warn({ discovered: discovered.length, tracked: tracked.size, published: publishedKeys.size },
+          "Game Locker sitemap shrank sharply — not queueing any sitemap absence");
       } else {
-        for (const [pageKey, pageUrl] of tracked) if (!discoveredKeys.has(pageKey)) retired.set(pageKey, pageUrl);
+        const absentTracked = [...tracked.keys()].filter((pageKey) => !discoveredKeys.has(pageKey));
+        const orphanPublished = [...publishedKeys.entries()].filter(([pageKey]) => !tracked.has(pageKey));
+        const membership = await reconcileSitemapMembership(GAMELOCKER_STORE_ID, discoveredKeys, absentTracked);
+        sitemapPending = membership.pending + orphanPublished.length;
+        sitemapReturned = membership.returned;
+        if (orphanPublished.length > 0) {
+          await registerPendingSitemapPages(GAMELOCKER_STORE_ID,
+            orphanPublished.map(([pageKey, pageUrl]) => ({ pageKey, pageUrl })));
+        }
       }
     }
-    for (const [pageKey, pageUrl] of retired) {
-      this.pageObservations.push({ pageKey, pageUrl, verified: false, offers: 0, fingerprint: null, retired: true });
-    }
-    const knownCount = retireGuardTripped
-      ? new Set([...tracked.keys(), ...discoveredKeys]).size
-      : discoveredKeys.size;
+    const knownCount = new Set([...tracked.keys(), ...discoveredKeys, ...publishedKeys.keys()]).size;
 
     // Pre-run freshness, so "how stale was the catalogue" is visible in the log
     // rather than only "how many pages did this run fetch".
@@ -685,12 +795,24 @@ export class GameLockerScraper extends BaseScraper {
       // Checked by the worker before it touches the network, so an expired budget
       // costs no request at all — not even the first one after it passes.
       if (!this.hasTimeRemaining()) return { page, items: [], failed: false, skipped: true };
+      const expectedCatalogueId = catalogueIdFromPageUrl(page.pageUrl);
+      if (!expectedCatalogueId) {
+        this.log.warn({ url: page.pageUrl }, "Game Locker page URL has no catalogue id — deferring");
+        return { page, items: [], failed: true, error: "missing_catalogue_id" };
+      }
       try {
-        return { page, items: readCatalogueItems(await this.fetchCardPage(page.pageUrl, limiter)), failed: false };
+        const parsed = readCardPage(await this.fetchCardPage(page.pageUrl, limiter), expectedCatalogueId);
+        if (!parsed.inventoryComplete) {
+          this.log.warn({ url: page.pageUrl, items: parsed.items.length },
+            "Game Locker card page returned incomplete inventory — deferring");
+          return { page, items: [], failed: true, error: "incomplete_inventory" };
+        }
+        return { page, items: parsed.items, failed: false };
       } catch (err) {
-        if (!isTransientFetchError(err)) throw err;
-        this.log.warn({ url: page.pageUrl, err: String(err) }, "Game Locker page exhausted transient retries — deferring");
-        return { page, items: [], failed: true, error: String(err) };
+        const notFound = err instanceof Error && /^HTTP (404|410)\b/.test(err.message);
+        if (!isTransientFetchError(err) && !notFound) throw err;
+        this.log.warn({ url: page.pageUrl, err: String(err) }, "Game Locker page could not be confirmed — deferring");
+        return { page, items: [], failed: true, error: notFound ? "not_found" : String(err) };
       }
     };
 
@@ -830,7 +952,7 @@ export class GameLockerScraper extends BaseScraper {
         failed_pages: stillFailing.length, retried, overdue: overAge, offers,
         pre_run_oldest_hours: before.oldestHours === null ? null : Math.round(before.oldestHours),
         pre_run_overdue: before.overdue,
-        retired: retired.size, complete: this.crawlComplete,
+        sitemap_pending: sitemapPending, sitemap_returned: sitemapReturned, complete: this.crawlComplete,
         budget_exhausted: this.budgetExhausted,
         sellers: sellers.filter((s) => s.games.includes(1)).length,
         http_requests: this.crawlStats.httpRequests,

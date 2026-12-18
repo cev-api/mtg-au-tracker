@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareListings, initialListingStock } from "./listing-stock";
+import { compareListings, initialListingStock, preferFresh } from "./listing-stock";
 
 describe("listing stock selection", () => {
   it("shows every offer once a printing is selected", () => {
@@ -30,5 +30,24 @@ describe("listing stock selection", () => {
     ];
     rows.sort((a, b) => compareListings(a, b, (x, y) => x.price - y.price));
     expect(rows.map((row) => row.name)).toEqual(["current-dear", "unverified-cheap", "unverified-dear", "out"]);
+  });
+});
+
+describe("freshness fallback", () => {
+  it("uses only fresh observations when any exist", () => {
+    const rows = [
+      { id: "fresh", fresh: true },
+      { id: "stale", fresh: false },
+    ];
+    expect(preferFresh(rows)).toEqual({ rows: [rows[0]], stale: false });
+  });
+
+  it("falls back to last-known observations and flags them stale when none are fresh", () => {
+    const rows = [{ id: "stale", fresh: false }];
+    expect(preferFresh(rows)).toEqual({ rows, stale: true });
+  });
+
+  it("does not flag stale for an empty result", () => {
+    expect(preferFresh([])).toEqual({ rows: [], stale: false });
   });
 });

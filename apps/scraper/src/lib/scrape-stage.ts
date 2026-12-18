@@ -87,6 +87,8 @@ export interface StageCounters {
   /** The source positively verified an empty catalogue; the only state that may delist. */
   verifiedEmpty: boolean;
   reliable: boolean;
+  /** Health/shrink sanity for verified pages, even when the crawl was partial. */
+  pagesReliable: boolean;
   httpRequests: number;
   httpRequestsSkipped: number;
   targetsDiscovered: number | null;
@@ -248,7 +250,7 @@ export async function completeStagedRun(runId: string, counters: StageCounters):
       stage_complete = true, stage_completed_at = clock_timestamp(), staged_offers = ${staged[0]?.count ?? 0},
       completed_at = clock_timestamp(), crawl_complete = ${counters.crawlComplete},
       budget_exhausted = ${counters.budgetExhausted}, reliable = ${counters.reliable},
-      verified_empty = ${counters.verifiedEmpty === true},
+      pages_reliable = ${counters.pagesReliable === true}, verified_empty = ${counters.verifiedEmpty === true},
       total = ${counters.total}, matched = ${counters.matched}, unmatched = ${counters.unmatched},
       matching_rate = ${matchRate(counters.matched, counters.total)},
       duration_ms = ${counters.durationMs},
@@ -303,9 +305,10 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
 
       const [run] = await tx.execute<{
         store_id: string; status: string; mode: string; reliable: boolean; crawl_complete: boolean;
+        pages_reliable: boolean;
         total: number; matched: number; unmatched: number; published: boolean; verified_empty: boolean;
-      }>(sql`SELECT store_id, status, mode, reliable, crawl_complete, total, matched, unmatched, published,
-                   verified_empty
+      }>(sql`SELECT store_id, status, mode, reliable, crawl_complete, pages_reliable,
+                   total, matched, unmatched, published, verified_empty
              FROM scrape_runs WHERE id = ${runId} FOR UPDATE`);
       if (!run) return null;
       const storeId = run.store_id;
@@ -317,7 +320,9 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
       const incremental = run.mode === "incremental";
       // A run recovered mid-crawl has no trustworthy completeness or match rate, so
       // it never infers disappearance. Offers it did stage are still published.
-      const reliable = run.status === "staged" && run.reliable && run.crawl_complete;
+      const stagedComplete = run.status === "staged";
+      const reliable = stagedComplete && run.reliable && run.crawl_complete;
+      const pageDelistReliable = stagedComplete && run.pages_reliable;
 
       await tx.execute(sql`
         CREATE TEMP TABLE scraped_offer_input ON COMMIT DROP AS
@@ -334,6 +339,22 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
         WHERE run_id = ${runId} AND (verified OR retired)
         ON CONFLICT DO NOTHING
       `);
+      // Which pages may retire their own missing offers. A retained retirement is
+      // always authoritative; a fetched page is only authoritative when the page
+      // completed AND the run's health/shrink sanity passed. A partially fetched
+      // crawl still publishes and delists the pages it did verify.
+      await tx.execute(sql`
+        CREATE TEMP TABLE delistable_pages(url text PRIMARY KEY) ON COMMIT DROP
+      `);
+      if (stagedComplete) {
+        await tx.execute(sql`
+          INSERT INTO delistable_pages(url)
+          SELECT DISTINCT page_url FROM scrape_stage_pages
+          WHERE run_id = ${runId}
+            AND (retired OR (verified AND ${pageDelistReliable}))
+          ON CONFLICT DO NOTHING
+        `);
+      }
       await tx.execute(sql`
         CREATE TEMP TABLE affected_cards(card_id text PRIMARY KEY) ON COMMIT DROP
       `);
@@ -420,10 +441,11 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
           last_seen_at = now()
       `);
 
-      // Change history. An incremental run scopes disappearance to the pages it
-      // actually verified; a full crawl verified the catalogue, so its scope is the
-      // whole store. Either way disappearance is inferred only from a reliable run.
-      await observeOffers(tx, storeId, runId, reliable, reliable, incremental);
+      // Change history. An incremental run scopes disappearance to the pages that
+      // were actually verified (or retired); a full crawl verified the catalogue, so
+      // its scope is the whole store and still requires whole-run reliability.
+      const disappearanceAllowed = incremental ? stagedComplete : reliable;
+      await observeOffers(tx, storeId, runId, disappearanceAllowed, disappearanceAllowed, incremental);
 
       await tx.execute(sql`
         INSERT INTO price_history(printing_id, store_id, price_type, recorded_at, price_aud)
@@ -483,11 +505,11 @@ export async function publishStagedRun(runId: string): Promise<PublicationSummar
               AND s.condition IS NOT DISTINCT FROM sp.condition
               AND s.seller_id IS NOT DISTINCT FROM sp.seller_id)
       `);
-      const delisted = reliable
+      const delisted = disappearanceAllowed
         ? await removal(sql`
             UPDATE store_prices sp SET in_stock = false
             WHERE sp.store_id = ${storeId} AND sp.in_stock
-              ${incremental ? sql`AND EXISTS (SELECT 1 FROM verified_pages v WHERE v.url = sp.url)` : sql``}
+              ${incremental ? sql`AND EXISTS (SELECT 1 FROM delistable_pages v WHERE v.url = sp.url)` : sql``}
               AND NOT EXISTS (
                 SELECT 1 FROM scraped_public_offers s
                 WHERE s.printing_id = sp.printing_id AND s.price_type = sp.price_type
